@@ -1,0 +1,182 @@
+/* The server owns all run state. This UI never simulates hardware or authorizes a run locally. */
+const $ = id => document.getElementById(id);
+const client = globalThis.crypto?.randomUUID?.() || 'browser-'+Array.from(crypto.getRandomValues(new Uint32Array(4)), n=>n.toString(16)).join('-');
+let state, busy = false, online = false, chartRun, lastSeq = -1, finalChart = false, renderKey = '', formRevision = '', chartReady = false, shownReport = '', pagePath = '';
+const fixtureNames = {none:'無負荷 / アームなし',symmetric:'左右対称おもり',single:'右側おもり'};
+const stateNames = {COMMISSIONING:'00：機器確認待ち',HARDWARE_PENDING:'実機エンジン待ち',SETUP:'調整・確認待ち',READY:'開始できます',RUNNING:'模擬計測中',SAVING:'保存・解析中',RESULT:'計測完了',ABORTED:'中断',SAVE_FAILED:'保存失敗',COMPLETE:'全工程完了'};
+const phaseIndex = {SETUP:0,READY:1,RUNNING:2,SAVING:3,RESULT:4,ABORTED:4,SAVE_FAILED:3,COMPLETE:5};
+const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Explicit local tools only: do not expose Plotly's external sharing action.
+const chartConfig = {responsive:true,displaylogo:false,modeBarButtons:[['zoom2d','pan2d','zoomIn2d','zoomOut2d','autoScale2d','resetScale2d','toImage']]};
+
+async function api(path, data) {
+  const response = await fetch(path, {method:data ? 'POST':'GET', headers:{'X-MotorLab-Client':client,...(data?{'Content-Type':'application/json'}:{})}, body:data?JSON.stringify(data):undefined, signal:AbortSignal.timeout(data?30000:4000)});
+  if(!response.ok){const body=await response.json();throw new Error(typeof body.detail==='string'?body.detail:'条件の範囲・入力値を確認してください。');}
+  return response.json();
+}
+function error(message){$('error').textContent=message;$('error').hidden=false;}
+async function action(name, extra={}) {
+  if(busy || !online || !state) return;
+  busy=true;document.querySelectorAll('#actions button, #save-config').forEach(b=>b.disabled=true);
+  try{state=await api('/api/actions/'+name,{revision:state.revision,...extra});$('error').hidden=true;renderKey='';render();}
+  catch(e){error(e.message);}finally{busy=false;renderKey='';render();}
+}
+function button(label,name,cls='primary',extra={}){
+  const b=document.createElement('button');b.className='button '+cls;b.textContent=label;b.disabled=busy||!online||!state.can_control;b.addEventListener('click',()=>action(name,extra));$('actions').appendChild(b);
+}
+function setupCopy(){
+  const f=state.test.fixture;
+  return [
+    ['模擬接続を確認してください','デモエンジンと模擬軸の接続を確認します。画面右上の「接続済み」を確認してOKを押してください。実機への接続・励磁は行いません。'],
+    [f==='none'?'無負荷の状態に調整してください':f==='symmetric'?'左右のおもりを調整してください':'右側だけにおもりを取り付けてください',f==='none'?'実機では回転アームを取り外し、残存部品と固定状態を確認する工程です。デモでは作業を想定し、完了後にOKを押してください。':`実機での停止・物理的隔離・落下防止を想定した調整工程です。${f==='symmetric'?'左右それぞれ':'右側に'} ${state.config.mass_g} g、半径 ${state.config.radius_mm} mm の構成を確認してください。これは運転許容値ではありません。`],
+    ['原点・可動範囲を確認してください','原点、正方向、回転部のクリアランスと停止手段を確認する工程です。調整が終わるまでOKを押さず、この画面で待機してください。'],
+    ['今回の試験条件を確認してください',`「${state.test.name}」、指令値 ${state.config.target} ${state.test.unit}、計測時間 ${state.config.duration_s} s。条件変更が必要な場合は下の設定を適用してください。すべてのOKが解除されます。`]
+  ][state.acknowledgements.length];
+}
+function fixture(){
+  const f=state.test.fixture,load=f!=='none',left=f==='symmetric';
+  $('fixture-diagram').innerHTML=`<svg viewBox="0 0 300 145" role="img" aria-label="${fixtureNames[f]}の概念図"><defs><pattern id="grid" width="15" height="15" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".6" fill="#d9e3d8"/></pattern></defs><rect width="300" height="145" rx="5" fill="#f8faf6"/><rect width="300" height="145" fill="url(#grid)"/><path d="M107 106h86l10 16H97Z" fill="#d7e1d5"/><rect x="123" y="45" width="54" height="61" rx="8" fill="#c5d1c1" stroke="#97ac98"/><circle cx="150" cy="70" r="25" fill="#edf2e9" stroke="#9fb49d"/>${load?'<rect x="49" y="62" width="202" height="16" rx="6" fill="#bccab7" stroke="#8ea68a"/>':''}<circle cx="150" cy="70" r="11" fill="#4b7160"/><circle cx="150" cy="70" r="4" fill="#d9e5d1"/>${load?'<circle cx="226" cy="70" r="17" fill="#e6c48d" stroke="#bf9c62"/><circle cx="226" cy="70" r="3" fill="#8c754e"/>':''}${left?'<circle cx="74" cy="70" r="17" fill="#e6c48d" stroke="#bf9c62"/><circle cx="74" cy="70" r="3" fill="#8c754e"/>':''}${load?`<path d="M150 30h76m-76-4v8m76-8v8" stroke="#89a17e"/><text x="188" y="22" text-anchor="middle" font-size="10" fill="#6a8060">${state.config.radius_mm} mm</text>`:''}<text x="150" y="138" text-anchor="middle" font-size="9" fill="#8a9b85">水平軸・正面図 / 寸法は概念表示</text></svg>`;
+  $('fixture-caption').innerHTML=`<strong>${fixtureNames[f]}</strong><br>${load?`${left?'左右各':'右側'} ${state.config.mass_g} g / 半径 ${state.config.radius_mm} mm`:'回転アーム・追加おもりなし'}<br>実物の適合性・固定状態は別途確認が必要です。`;
+}
+function render(){
+  if(!state)return;
+  const s=state;
+  renderCommissioning(s);
+  renderPage(s);
+  $('report-summary').hidden = s.state !== 'COMPLETE' || !s.report;
+  if(s.state==='COMPLETE' && s.report && shownReport!==s.report.report_id){
+    shownReport=s.report.report_id;
+    const r=s.report;
+    $('report-summary').innerHTML=`<div class="report-overview-header"><div><div class="eyebrow">SESSION REPORT · SIMULATED</div><h2>全工程の結果レポート</h2><p>${r.completed_tests}工程完了 / 全${r.total_attempts}試行 / 中断${r.aborted_attempts}件</p></div><div class="report-links"><a class="button primary" href="/reports/${r.report_id}" target="_blank" rel="noopener">詳細レポートを開く →</a>${r.pdf_available?`<a class="button secondary" href="/api/reports/${r.report_id}/report.pdf">PDFをダウンロード ↓</a>`:'<span>PDF未作成。詳細レポートから再試行できます。</span>'}</div></div><div class="report-table-wrap"><table class="report-overview-table"><thead><tr><th>試験</th><th>状態 / 試行</th><th>取得パラメータ</th></tr></thead><tbody>${r.summary.map(row=>`<tr><td><strong>${row.test_id}</strong> ${esc(row.name)}</td><td>模擬計測済み / ${row.attempts}回</td><td>${row.metrics.map(m=>`${esc(m.label)}: <strong>${m.value==null?'算出不可':Number(m.value).toPrecision(4)}</strong> ${esc(m.unit)}`).join('<br>')}</td></tr>`).join('')}</tbody></table></div><p class="report-note">${esc(r.acceptance)} 実機の測定値ではありません。</p>`;
+    $('report-summary').scrollIntoView({behavior:'smooth',block:'start'});
+  }
+  $('connection').textContent=online?(s.can_control?'● 接続済み':'○ 閲覧モード'):'接続が切れました';
+  $('test-code').textContent=s.test.id;$('test-progress').textContent=`試験 ${s.test_index+1} / ${s.tests.length}`;
+  $('test-name').textContent=s.test.name;$('test-purpose').textContent=s.test.purpose;
+  $('phase-badge').textContent=stateNames[s.state];$('mode-label').textContent=s.test.mode==='position'?'位置 / CSP相当':'速度 / CSV相当';
+  $('duration-label').textContent=`${s.config.duration_s.toFixed(1)} s`;$('fixture-label').textContent=fixtureNames[s.test.fixture];
+  $('run-id').textContent=s.run_id||'RUN —';$('sample-count').textContent=s.sample_count.toLocaleString()+' samples';
+  $('phase-list').innerHTML=['準備・調整','開始','計測中','保存・解析','結果',s.state==='COMPLETE'?'レポート':'次の試験'].map((n,i)=>`<div class="phase ${i===phaseIndex[s.state]?'active':i<phaseIndex[s.state]?'done':''}"><b>${i<phaseIndex[s.state]?'✓':i+1}</b>${n}</div>`).join('');
+  $('test-list').innerHTML=`<li class="${!s.setup_complete?'active':''}"><span class="test-number">${s.setup_complete?'✓':'00'}</span><div><strong>セットアップ・機器確認</strong><small>${s.backend==='igh'?'IgH / TLC57E':'デモ / 模擬機器'}</small></div></li>`+s.tests.map((t,i)=>`<li class="${s.setup_complete&&i===s.test_index?'active':''}"><span class="test-number">${i<s.test_index||s.state==='COMPLETE'?'✓':String(i+1).padStart(2,'0')}</span><div><strong>${esc(t.name)}</strong><small>${t.id} · ${s.state==='COMPLETE'?'完了':s.setup_complete&&i===s.test_index?'現在の試験':i<s.test_index?'完了':'待機'}</small></div></li>`).join('');
+  $('chart-kind').textContent=s.state==='RUNNING'?'LIVE · 模擬':s.result?'保存済み波形':'計測待機';
+  $('chart-subtitle').textContent=s.result?'自動保存されたCSVから再読込した確定波形':s.state==='RUNNING'?'合成データを経過時間に合わせて追記しています':'計測開始後に指令とフィードバックを表示します';
+  $('metrics').innerHTML=(s.metrics.length?s.metrics:[{label:'追従誤差 RMS'},{label:'立上り時間'},{label:'整定時間'},{label:'定常偏差'}]).map(m=>`<div class="metric"><div class="metric-label">${esc(m.label)}</div><div class="metric-value">${m.value==null?'—':Number(m.value).toPrecision(4)}<small>${esc(m.unit||'')}</small></div><div class="metric-note">${esc(m.reason||(s.result?'模擬データから算出':'計測完了後に算出'))}</div></div>`).join('');
+  $('history').innerHTML=s.history.length?s.history.slice().reverse().map(h=>`<div class="history-row"><span>${h.test_id} ${esc(h.name)}<br><small>${h.status==='MEASURED'?'模擬計測済み':'中断'} · ${h.count} samples</small></span><a href="/api/runs/${h.run_id}/samples.csv">CSV ↓</a><a href="/api/runs/${h.run_id}/result.json">JSON ↓</a></div>`).join(''):'<div class="history-empty">計測結果はここに追加されます。実測値との混同を防ぐため、すべて模擬データとして保存します。</div>';
+  if(formRevision!==s.revision){formRevision=s.revision;$('target').value=s.config.target;$('duration').value=s.config.duration_s;$('mass').value=s.config.mass_g;$('radius').value=s.config.radius_mm;fixture();}
+  $('target-unit').textContent=s.test.unit;
+  $('config-form').querySelectorAll('input,select,button').forEach(e=>e.disabled=busy||!online||!s.can_control||!['SETUP','READY'].includes(s.state));
+  const key=[s.state,s.revision,s.acknowledgements.length,s.can_control,online,busy].join('|');
+  if(key!==renderKey){renderKey=key;renderActions();}
+  if(s.state==='RUNNING'){
+    if($('elapsed'))$('elapsed').textContent=s.elapsed_s.toFixed(1);
+    if($('progress-bar'))$('progress-bar').style.width=(100*s.elapsed_s/s.config.duration_s)+'%';
+  }
+}
+function renderActions(){
+  const s=state,body=$('action-body');$('actions').replaceChildren();$('check-count').textContent=`${s.acknowledgements.length} / 4`;
+  $('action-title').textContent=s.state==='SETUP'?'調整・準備':stateNames[s.state];
+  if(s.state==='COMMISSIONING'||s.state==='HARDWARE_PENDING'){
+    body.innerHTML=`<p class="task-copy">${esc(s.message)}</p>`;
+  }else if(s.state==='SETUP'){
+    const [title,copy]=setupCopy();
+    body.innerHTML=`<div class="task-caption">OPERATOR CHECK ${String(s.acknowledgements.length+1).padStart(2,'0')}</div><h4 class="task-title">${esc(title)}</h4><p class="task-copy">${esc(copy)}</p><ol class="check-list">${s.steps.map((step,i)=>`<li class="${i<s.acknowledgements.length?'checked':i===s.acknowledgements.length?'current':''}"><i>${i<s.acknowledgements.length?'✓':i+1}</i>${esc(step)}</li>`).join('')}</ol>`;
+    button('調整完了・OK →','confirm','primary',{step:s.acknowledgements.length});
+    const note=document.createElement('p');note.className='wait-note';note.textContent='OKを押すまで、この工程で待機します';$('actions').appendChild(note);
+  }else if(s.state==='READY'){
+    body.innerHTML='<div class="task-caption">READY TO MEASURE</div><h4 class="task-title">すべての確認が完了しました</h4><p class="task-copy">開始ボタンで今回の模擬試験を開始します。条件を変更する場合は、調整確認をやり直してください。</p>';
+    button('▶ 計測開始','start');
+  }else if(s.state==='RUNNING'){
+    body.innerHTML=`<div class="task-caption">SIMULATED MEASUREMENT</div><h4 class="task-title">応答を記録しています</h4><div class="big-count"><span id="elapsed">${s.elapsed_s.toFixed(1)}</span> <small>/ ${s.config.duration_s.toFixed(1)} s</small></div><div class="progress-track"><div id="progress-bar"></div></div><p class="task-copy">計測終了後に模擬停止を確認し、原波形と解析結果を自動保存します。</p>`;
+    button('■ 計測を停止する','stop','danger');button('通信断を模擬する','fault','quiet');
+  }else if(s.state==='RESULT'||s.state==='ABORTED'){
+    body.innerHTML=`<div class="task-caption">${s.state==='RESULT'?'MEASUREMENT SAVED':'MEASUREMENT INTERRUPTED'}</div><h4 class="task-title">${s.state==='RESULT'?'波形とパラメータを確認':'中断したデータを保存しました'}</h4><p class="task-copy">${esc(s.message)}</p><div class="state-detail">✓ 模擬停止を確認<br>✓ 原波形CSV・結果JSONを保存<br>${s.state==='RESULT'?'✓ 合成データの解析完了':'! 中断データは正常結果に含めません'}</div><div class="result-links"><a href="/api/runs/${s.run_id}/samples.csv">CSV ↓</a><a href="/api/runs/${s.run_id}/result.json">JSON ↓</a></div>`;
+    if(s.state==='RESULT')button(s.test_index===s.tests.length-1?'全工程の結果を確認 →':'次の試験の準備へ →','next');
+    button('調整からやり直す・再試験','retry','secondary');
+  }else if(s.state==='COMPLETE'){
+    body.innerHTML='<div class="task-caption">REPORT SAVED</div><h4 class="task-title">総合レポートを保存しました</h4><p class="task-copy">画面上部に全工程の結果を一覧表示しています。詳細レポートとPDFには、条件・指標・各試験の応答波形を掲載します。</p>';
+  }else if(s.state==='SAVE_FAILED'){
+    body.innerHTML=`<h4 class="task-title">保存を完了できませんでした</h4><p class="task-copy">${esc(s.message)}</p>`;button('保存を再試行','resave');
+  }else{body.innerHTML='<p class="task-copy">停止確認・保存・解析を行っています。</p>';}
+  if(!s.can_control){const note=document.createElement('p');note.className='wait-note';note.textContent='別の画面が操作中です。この画面は閲覧専用です。';$('actions').appendChild(note);}
+}
+function layout(){return {paper_bgcolor:'transparent',plot_bgcolor:'#fff',margin:{l:60,r:20,t:18,b:43},font:{family:'Segoe UI, Meiryo, sans-serif',size:10,color:'#839387'},showlegend:false,xaxis:{title:{text:'経過時間 [s]',font:{size:10}},gridcolor:'#edf1eb',zeroline:false,range:[0,state?.config.duration_s||4]},yaxis:{title:{text:state?.test.unit||'rad',font:{size:10}},gridcolor:'#edf1eb',zerolinecolor:'#e1e7df'},hovermode:'x unified',uirevision:state?.run_id||state?.revision};}
+function traces(rows){return [{x:rows.map(r=>r[1]),y:rows.map(r=>r[2]),name:'指令',mode:'lines',line:{color:'#d99a43',width:1.5,dash:'dash'}},{x:rows.map(r=>r[1]),y:rows.map(r=>r[3]),name:'フィードバック',mode:'lines',line:{color:'#167565',width:2}}];}
+async function updateChart(){
+  const run=state.run_id;
+  if(!chartReady||chartRun!==run){chartRun=run;lastSeq=-1;finalChart=false;await Plotly.react('chart',traces([]),layout(),chartConfig);chartReady=true;}
+  if(!run){await Plotly.relayout('chart',{'xaxis.range':[0,state.config.duration_s],'yaxis.title.text':state.test.unit});return;}
+  if(state.result&&!finalChart){
+    const response=await fetch(`/api/runs/${run}/samples.csv`);if(!response.ok)throw new Error('確定波形を読み込めませんでした。');
+    const rows=(await response.text()).trim().split(/\r?\n/).slice(1).filter(Boolean).map(line=>line.split(',').map(Number));
+    await Plotly.react('chart',traces(rows),layout(),chartConfig);finalChart=true;return;
+  }
+  if(!finalChart){const batch=await api(`/api/series?run_id=${run}&after=${lastSeq}`);if(batch.run_id!==chartRun)return;const rows=batch.rows;if(rows.length){await Plotly.extendTraces('chart',{x:[rows.map(r=>r[1]),rows.map(r=>r[1])],y:[rows.map(r=>r[2]),rows.map(r=>r[3])]},[0,1],3000);lastSeq=rows.at(-1)[0];}}
+}
+$('config-form').addEventListener('submit',e=>{e.preventDefault();action('configure',{config:{target:Number($('target').value),duration_s:Number($('duration').value),mass_g:Number($('mass').value),radius_mm:Number($('radius').value)}});});
+async function poll(){
+  try{if(!busy){state=await api('/api/state');online=true;render();await updateChart();}}
+  catch(e){online=false;renderKey='';render();error('通信を確認してください。操作は無効になっています。 '+e.message);}
+  finally{setTimeout(poll,100);}
+}
+poll();
+
+function renderCommissioning(s){
+  if($('backend').dataset.current!==s.backend){$('backend').value=s.backend;$('backend').dataset.current=s.backend;}
+  const locked=busy||!online||!s.can_control||['RUNNING','SAVING','SAVE_FAILED'].includes(s.state);
+  $('apply-backend').disabled=locked;$('backend').disabled=locked;
+  $('discover').disabled=locked||s.setup_complete;
+  $('setup-confirm').disabled=locked||s.setup_complete||(s.backend==='igh'&&!s.discovery?.ok);
+  $('discover').hidden=s.backend==='demo';
+  $('backend').querySelector('[value=igh]').disabled=!s.igh?.available;
+  $('backend').querySelector('[value=igh]').hidden=!s.igh?.available;
+  $('backend-availability').textContent=s.igh?.reason||'';
+  $('setup-guide').hidden=s.backend==='demo';
+  $('setup-reset').disabled=locked||!s.setup_complete;
+  $('setup-status').textContent=s.setup_complete?'確認完了':'未完了';
+  if($('setup-guide').dataset.completed!==String(s.setup_complete)){$('setup-guide').open=!s.setup_complete;$('setup-guide').dataset.completed=String(s.setup_complete);}
+  document.querySelector('.page-footer').lastElementChild.textContent=s.backend==='igh'?'IgH READ ONLY · MOTION LOCKED':'SIMULATED · NO PHYSICAL I/O';
+  const d=s.discovery;
+  const key=JSON.stringify([s.backend,d]);
+  if($('discovery-result').dataset.key!==key){
+    $('discovery-result').dataset.key=key;
+    $('discovery-result').innerHTML=d?`<p><strong>${d.ok?'✓ 確認済み':'確認が必要です'}</strong> · ${esc(d.message)}</p><small>${esc(d.host)} / ${esc(d.checked_at)}</small>${d.devices.length?`<div class="report-table-wrap"><table><thead><tr><th>位置</th><th>Vendor ID</th><th>Product Code</th><th>Revision</th><th>AL状態</th></tr></thead><tbody>${d.devices.map(x=>`<tr><td>${x.position}</td><td>${esc(x.vendor_id)}</td><td>${esc(x.product_code)}</td><td>${esc(x.revision)}</td><td>${esc(x.state)} / ${esc(x.flag)}</td></tr>`).join('')}</tbody></table></div>`:''}${d.raw?`<details><summary>IgHの読み取り結果</summary><pre>${esc(d.raw)}</pre></details>`:''}`:s.backend==='demo'?'<p>デモでは機器確認を省略できます。「確認完了・OK」で01へ進んでください。</p>':'<p>機器確認はまだ実施していません。</p>';
+  }
+  document.querySelector('.content-grid').hidden=!s.setup_complete||s.backend==='igh';
+  $('phase-list').hidden=!s.setup_complete||s.backend==='igh';
+  document.querySelector('.demo-badge').textContent=s.backend==='igh'?'IgH · READ ONLY':'SIMULATED';
+  document.querySelector('.demo-notice').textContent=s.backend==='igh'?(s.setup_complete?s.message:'IgHモード：CM4上の機器情報を読み取ります。機器確認が完了するまで01へ進めません。'):'DEMO：画面・操作確認用の合成データです。実機の検出・運転は行いません。';
+  document.querySelector('.device-id').innerHTML=s.backend==='igh'?'<span>DUT / 接続確認対象</span><strong>TLC57E</strong><small>実機試験エンジン：未接続</small>':'<span>DUT / 模擬個体</span><strong>TLC57E · DEMO-001</strong><small>CSP・CSV相当の模擬応答</small>';
+  document.querySelector('.sidebar-bottom').textContent=s.backend==='igh'?'IgH EtherCAT / 読み取り専用 / 運転未実装':'Python デモエンジン / 合成データ';
+}
+$('apply-backend').addEventListener('click',()=>action('backend',{backend:$('backend').value}));
+$('discover').addEventListener('click',()=>action('discover'));
+$('setup-confirm').addEventListener('click',()=>action('setup_confirm'));
+$('setup-reset').addEventListener('click',()=>action('setup_reset'));
+
+function renderPage(s){
+  const setup=!s.setup_complete, complete=s.state==='COMPLETE';
+  const path=setup?'/setup':complete?'/summary':'/tests/'+s.test.id;
+  const title=setup?'00 · セットアップ・機器確認':complete?'全工程の結果一覧':String(s.test_index+1).padStart(2,'0')+' · '+s.test.name;
+  if(location.pathname!==path)history.replaceState(null,'',path);
+  if(pagePath!==path){
+    pagePath=path;
+    document.title=title+' | MotorLab';
+    document.querySelector('.page-heading h1').textContent=title;
+    document.querySelector('.page-heading p').textContent=setup?'実行モードを選択し、試験を準備します。':complete?'各試験の結果を確認し、レポートを保存できます。':s.test.purpose;
+    $('page-breadcrumb').textContent=title;
+    window.scrollTo(0,0);
+    if(chartReady)requestAnimationFrame(()=>Plotly.Plots.resize('chart'));
+  }
+  document.querySelector('.commissioning-panel').hidden=!setup;
+  document.querySelector('.content-grid').hidden=setup||complete||s.backend==='igh';
+  $('phase-list').hidden=setup||complete||s.backend==='igh';
+  $('summary-actions').hidden=!complete;
+  $('summary-restart').disabled=busy||!online||!s.can_control;
+  $('page-navigation').hidden=setup||complete;
+  $('return-setup').disabled=busy||!online||!s.can_control||['RUNNING','SAVING','SAVE_FAILED'].includes(s.state);
+  $('hardware-pending').hidden=s.state!=='HARDWARE_PENDING';
+  $('hardware-pending').textContent=s.state==='HARDWARE_PENDING'?s.message:'';
+}
+$('return-setup').addEventListener('click',()=>action('setup_reset'));
+$('summary-restart').addEventListener('click',()=>action('restart'));
+window.addEventListener('popstate',()=>{if(state)render();});

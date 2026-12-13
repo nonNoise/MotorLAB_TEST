@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ja">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MotorLab · 試験ワークベンチ</title><link rel="stylesheet" href="/style.css"><script src="/vendor/plotly.min.js" defer></script><script src="/app.js" defer></script></head>
+<body>
+<aside class="sidebar">
+  <a class="brand" href="/"><span class="brand-icon">M<span>↗</span></span><span>MotorLab<small>ARTIFACTNOISE / SPEC</small></span></a>
+  <div class="workspace-label">WORKSPACE <span>01</span></div>
+  <div class="nav-active">◈ <span>試験ワークベンチ</span></div>
+  <div class="section-label">DEMO TEST SEQUENCE <span id="suite-count">6</span></div>
+  <ol id="test-list" class="test-list"></ol>
+  <div class="sidebar-bottom"><span class="connection-dot"></span> Python デモエンジン<small>EtherCAT I/O：無効<br>実機には接続しません</small><div class="sidebar-version">MotorLab_SPEC <span>UI DEMO 0.1</span></div></div>
+</aside>
+<div class="workspace">
+  <header class="topbar"><div>評価ラボ <span>/</span> <span id="page-breadcrumb">セットアップ</span></div><div class="top-right"><span class="demo-badge">SIMULATED</span><span id="connection">接続中…</span></div></header>
+  <main>
+    <div class="page-heading"><div><div class="eyebrow">MOTOR CHARACTERIZATION</div><h1>試験ワークベンチ</h1><p>調整を確認し、一つずつ測定。応答を見ながら、次の試験へ。</p></div><div class="device-id"><span>DUT / 模擬個体</span><strong>TLC57-E · DEMO-001</strong><small>単軸 / CSP・CSV相当の模擬応答</small></div></div>
+    <div class="demo-notice"><span>DEMO</span> 画面・操作確認用の合成データです。実機の性能値・運転条件ではありません。</div>
+    <div id="error" class="error" role="alert" hidden></div>
+    <section class="panel commissioning-panel">
+      <div class="panel-title"><h2>00 · EtherCATセットアップ・機器確認</h2><span id="setup-status"></span></div>
+      <div class="backend-controls"><label>実行モード <select id="backend"><option value="demo">デモ（模擬TLC57E）</option><option value="igh">EtherCAT / IgH（CM4 / TLC57E）</option></select></label><button id="apply-backend" class="button secondary">モードを適用・00から開始</button></div>
+      <p>切り替えると現在の工程・調整OKをリセットします。保存済みの結果とレポートは残ります。</p>
+      <p id="backend-availability"></p>
+      <details id="setup-guide" open><summary>CM4のセットアップ手順</summary><ol>
+      <li>CM4のOS・カーネル・専用EtherCAT NICを確認。管理用ネットワークとEtherCAT配線を分けます。</li>
+      <li>使用カーネルに対応するIgHをインストールし、マスターのMACアドレスとNICドライバを設定してサービスを起動します。</li>
+      <li>CM4で <code>ethercat master</code> と <code>ethercat slaves --master 0 --verbose</code> を確認。アプリ実行ユーザーにマスターの読み取り権限を設定します。</li>
+      <li>TLC57Eの電源・INポートへの配線と銘板を確認。ESIからVendor ID・Product Code・Revisionを確認し、CM4の機器プロファイルに設定します。</li>
+      <li>CM4でMotorLabを起動し、「機器を確認」を押します。一致確認後、「確認完了・OK」で01へ進みます。</li>
+      </ol><p>詳細：プロジェクトの docs/cm4-setup.md。ブラウザからOS設定・インストール・励磁は行いません。</p></details>
+      <div id="discovery-result" role="status"></div>
+      <div class="backend-controls"><button id="discover" class="button secondary">機器を確認</button><button id="setup-confirm" disabled class="button primary">確認完了・OK → 01へ</button><button id="setup-reset" class="button quiet">00から確認し直す</button></div>
+    </section>
+    <div id="page-navigation" class="backend-controls" hidden><button id="return-setup" class="button quiet">モード変更・00からやり直す</button></div>
+    <section id="hardware-pending" class="panel commissioning-panel" hidden></section>
+    <nav class="steps" aria-label="計測工程" id="phase-list"></nav>
+    <section id="report-summary" class="panel" hidden></section>
+    <div id="summary-actions" class="backend-controls" hidden><button id="summary-restart" class="button primary">新しい一巡を準備する</button></div>
+    <div class="content-grid">
+      <section class="left-column">
+        <section class="panel test-panel"><div class="test-heading"><div><span class="test-code" id="test-code"></span><span class="muted" id="test-progress"></span><h2 id="test-name"></h2></div><span id="phase-badge" class="status-badge"></span></div><p id="test-purpose"></p><div class="spec-strip"><div>制御モード<strong id="mode-label"></strong></div><div>仮想サンプル周期<strong>1.000 <small>ms</small></strong></div><div>計測時間<strong id="duration-label"></strong></div><div>治具構成<strong id="fixture-label"></strong></div></div></section>
+        <section class="panel chart-panel"><div class="panel-title"><div><h3>応答波形 <span id="chart-kind">計測待機</span></h3><p id="chart-subtitle">計測開始後に指令とフィードバックを表示します</p></div><div class="chart-key"><span class="key-cmd"></span> 指令 <span class="key-fb"></span> フィードバック</div></div><div id="chart"></div><div class="chart-footer"><span id="run-id">RUN —</span><span id="sample-count">0 samples</span><span id="chart-source">表示用200 Hz / 原波形1 kHz（仮想）</span></div></section>
+        <section class="metrics" id="metrics"></section>
+        <section class="panel history-panel"><div class="panel-title"><h3>このセッションの計測履歴</h3><span class="muted">CSV / JSON 自動保存</span></div><div id="history"></div></section>
+      </section>
+      <aside class="right-column">
+        <section class="panel adjustment-panel"><div class="panel-title"><h3 id="action-title">調整・準備</h3><span id="check-count" class="counter">0 / 4</span></div><div id="action-body"></div><div id="actions"></div></section>
+        <section class="panel fixture-panel"><div class="panel-title"><h3>取付ガイド</h3><span class="muted">概念図</span></div><div id="fixture-diagram"></div><div id="fixture-caption"></div></section>
+        <section class="panel condition-panel"><div class="panel-title"><h3>デモ試験条件</h3><span class="muted">仮想値</span></div><form id="config-form"><label>指令値 <span id="target-unit">rad</span><input id="target" type="number" min="-5" max="5" step="0.01" required></label><label>計測時間 <span>s</span><input id="duration" type="number" min="2" max="12" step="0.5" required></label><label>おもり質量 / 個 <span>g</span><input id="mass" type="number" min="1" max="200" step="0.1" required></label><label>取付半径 <span>mm</span><select id="radius"><option>30</option><option>40</option><option>50</option></select></label><button type="submit" class="button secondary full" id="save-config">条件を適用・確認をやり直す</button></form><p class="tiny">条件を変更すると、すべての調整OKが解除されます。</p></section>
+      </aside>
+    </div>
+    <footer class="page-footer"><span>MotorLab_SPEC / ブラウザー表示・操作デモ</span><a href="/reports" target="_blank" rel="noopener">保存済みレポート一覧 →</a><span>LOCAL ONLY · NO PHYSICAL I/O</span></footer>
+  </main>
+</div>
+</body></html>

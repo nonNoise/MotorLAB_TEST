@@ -1,0 +1,177 @@
+import asyncio
+import os
+import re
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import plotly
+from fastapi import FastAPI, Request, HTTPException
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from .runner import DemoRunner, Conflict
+from .workbench import WorkbenchRunner
+from .demo import TESTS
+from .reports import get_report, list_reports, build_pdf, REPORT_ID
+
+ROOT = Path(__file__).resolve().parent.parent
+runner = WorkbenchRunner(os.environ.get("MOTORLAB_RESULTS", str(ROOT / "results")))
+
+
+@asynccontextmanager
+async def lifespan(app):
+    async def ticks():
+        while True:
+            await asyncio.to_thread(runner.tick)
+            await asyncio.sleep(0.05)
+    task = asyncio.create_task(ticks())
+    yield
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    if runner.state == "RUNNING":
+        with runner.lock:
+            runner._collect()
+            runner._finish(False, "デモサーバー終了による中断")
+
+
+app = FastAPI(title="MotorLab SPEC", lifespan=lifespan)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver", *os.environ.get("MOTORLAB_ALLOWED_HOSTS", "").split(",")])
+
+
+class Config(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    target: float = Field(ge=-5, le=5)
+    duration_s: float = Field(ge=2, le=12)
+    radius_mm: int = Field(ge=30, le=50)
+    mass_g: float = Field(ge=1, le=200)
+
+
+class Action(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: str
+    step: int | None = None
+    backend: str | None = None
+    config: Config | None = None
+
+
+def client_id(request):
+    value = request.headers.get("x-motorlab-client", "")
+    if not re.fullmatch(r"[a-zA-Z0-9-]{8,80}", value):
+        raise HTTPException(403, "操作画面から接続してください。")
+    return value
+
+
+@app.middleware("http")
+async def local_only(request, call_next):
+    origin = request.headers.get("origin")
+    if origin and origin != str(request.base_url).rstrip("/"):
+        return JSONResponse({"detail": "別Originからのアクセスは禁止です。"}, status_code=403)
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@app.get("/api/state")
+def state(request: Request):
+    return runner.snapshot(client_id(request))
+
+
+@app.post("/api/actions/{action}")
+def act(action: str, data: Action, request: Request):
+    if action == "configure" and data.config is None:
+        raise HTTPException(422, "条件を指定してください。")
+    try:
+        return runner.action(client_id(request), action, data.model_dump())
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(507, "保存先を準備できません: " + str(exc)) from exc
+
+
+@app.get("/api/series")
+def series(request: Request, run_id: str, after: int = -1):
+    client_id(request)
+    with runner.lock:
+        if run_id != runner.run_id:
+            raise HTTPException(409, "別のrunです。")
+        # 200 Hz display only; full 1 kHz virtual series is saved in CSV.
+        rows = [row for row in runner.samples[::5] if row[0] > after]
+        return dict(run_id=run_id, rows=rows, source="synthetic", display_decimation=5)
+
+
+@app.get("/api/runs/{run_id}/{filename}")
+def saved(run_id: str, filename: str):
+    if not re.fullmatch(r"DEMO-[0-9a-f]{32}", run_id) or filename not in ("samples.csv", "result.json", "manifest.json"):
+        raise HTTPException(404)
+    file = runner.root / run_id / filename
+    if not file.is_file():
+        raise HTTPException(404)
+    return FileResponse(file, filename=filename)
+
+
+@app.get("/vendor/plotly.min.js")
+def chart_library():
+    return FileResponse(Path(plotly.__file__).parent / "package_data" / "plotly.min.js", media_type="application/javascript")
+
+
+@app.get("/api/reports")
+def report_list():
+    return list_reports(runner.root)
+
+
+def checked_report(report_id):
+    try:
+        return get_report(runner.root, report_id)
+    except (ValueError, OSError):
+        raise HTTPException(404, "レポートが見つかりません。")
+
+
+@app.get("/api/reports/{report_id}/report.json")
+def report_json(report_id: str):
+    return checked_report(report_id)
+
+
+@app.get("/api/reports/{report_id}/report.pdf")
+def report_pdf(report_id: str):
+    report = checked_report(report_id)
+    if not report["pdf_available"]:
+        raise HTTPException(409, report["pdf_error"] or "PDFの準備が完了していません。")
+    return FileResponse(runner.root / "reports" / report_id / "report.pdf", media_type="application/pdf", filename=f"MotorLab_{report_id}.pdf")
+
+
+@app.post("/api/reports/{report_id}/pdf")
+def retry_pdf(report_id: str, request: Request):
+    client_id(request)
+    report = checked_report(report_id)
+    # A successful report is immutable; don't overwrite an already published PDF.
+    if not report["pdf_available"]:
+        report = build_pdf(runner.root, report_id)
+    return report
+
+
+@app.get("/reports")
+@app.get("/reports/{report_id}")
+def report_page(report_id: str | None = None):
+    if report_id is not None:
+        checked_report(report_id)
+    return FileResponse(ROOT / "motorlab" / "static" / "report.html", media_type="text/html")
+
+
+@app.get("/setup")
+@app.get("/summary")
+@app.get("/tests/{test_id}")
+def workbench_page(test_id: str | None = None):
+    if test_id is not None and test_id not in {test["id"] for test in TESTS}:
+        raise HTTPException(404, "試験が見つかりません。")
+    return FileResponse(ROOT / "motorlab" / "static" / "index.html", media_type="text/html")
+
+
+app.mount("/", StaticFiles(directory=ROOT / "motorlab" / "static", html=True), name="ui")

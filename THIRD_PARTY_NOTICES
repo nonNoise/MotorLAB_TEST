@@ -1,0 +1,7 @@
+Third-party Python packages are listed in requirements.lock.
+Package-provided license and notice files are copied to docs/licenses/<distribution>/.
+Plotly.js is served unchanged from the installed Plotly Python package.
+Playwright and Chrome are external test tools and are not bundled.
+This inventory is not a completed redistribution or vulnerability audit.
+Noto Sans JP is bundled under SIL Open Font License 1.1; see motorlab/assets/OFL.txt.
+Its source revision and derived regular-weight font hashes are recorded in motorlab/assets/.

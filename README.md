@@ -48,6 +48,12 @@ python -m venv .venv
 
 ### Linux／CM4
 
+CM4の管理用IPが 192.168.1.4 の場合は、インストール後に
+`.venv/bin/python -m motorlab --host 192.168.1.4` で起動し、
+[http://192.168.1.4:8876/](http://192.168.1.4:8876/) にアクセスします。
+指定したIPは自動で許可されます。別名で開く場合は `--allowed-host motorlab.local` を追加します。
+`--host 0.0.0.0` の場合はアクセス先のIPや名前を `--allowed-host` で明示してください。
+
 ```sh
 git clone https://github.com/nonNoise/MotorLAB_TEST.git
 cd MotorLAB_TEST

@@ -1,64 +1,77 @@
-# 工程00：CM4 / IgH / TLC57E
+# CM4でTLC57-Eを試す
 
-ブラウザの「デモ／IgH」切替は、MotorLabサーバーが動作するホストのバックエンドを変更します。Windowsで起動したサーバーから、ネットワーク越しにCM4のIgHへ接続する機能ではありません。CM4上でPythonサーバーを起動してください。
+対象は専用NICのMaster 0、位置0の1台。Linux ARM64、IgH **1.6** のユーザー空間APIを使用します。CM4実機での動作確認は未実施です。最初は無負荷、アームなしで、電源を独立して遮断できる状態で試してください。画面の停止ボタンは非常停止の代用にはなりません。
 
-現在はデモ6試験と、IgHの機器情報読み取り・識別照合まで実装しています。IgHのインストール、マスター設定、PDO設定、励磁、周期制御はブラウザから行いません。01への移行は接続確認の完了を意味し、実機試験開始は周期制御エンジン接続・検証までロックされます。
+## 1. 機器資料と対応範囲
 
-## 00-1 ホストとIgHの準備
+[メーカー製品ページ](https://www.xlichuan.com/product-xq/179.html) の資料ダウンロード欄で次の3点を確認しました。直リンクが403の場合は製品ページからダウンロードしてください。
 
-1. CM4のOS、CPUアーキテクチャ、カーネル、専用NICを `cat /etc/os-release`、`uname -a`、`ip link` で確認します。仕様書のOS・IgHバージョンは予定値であり、動作確認済み構成ではありません。
-2. 使用カーネルに対応するIgH EtherCAT Masterを導入します。専用NICに対応するドライバとビルド方法はIgHの公式マニュアルに従います。
-3. インストール先の `ethercat.conf` の `MASTER0_DEVICE` に専用NICのMACアドレス、`DEVICE_MODULES` に適合するドライバを指定します。ファイルの配置場所とサービス名は導入方式に依存します。管理用ネットワークには別のインターフェースを使います。
-4. インストールしたサービスを起動し、`ethercat master` を確認します。CLIのPATHと、MotorLab実行ユーザーの `/dev/EtherCAT0` の読み取り権限を設定します。アプリ全体をrootで実行する必要はありません。
-5. TLC57Eの電源とEtherCAT INポートへの配線を確認して、次を実行します。
+- [LC-EH_V1.2.xml](https://omo-oss-file110.thefastfile.com/portal-saas/pg2024121216272237966/cms/file/lc-eh_v1.2.xml) の TLC57-E。Vendor ID 0xA79、Product Code 0x3000、Revision 1。確認したXMLのSHA-256は `147407a48fc7b730a3ec749bcf15c704e7c427e2078250e81f6c234725e9ae28`。
+- [TL57-E 使用手冊](<https://omo-oss-file110.thefastfile.com/portal-saas/pg2024121216272237966/cms/file/tl57-e%20ethercat总线型一体机使用手册.pdf>) の4.1、4.2節。CSPは6060h=8、6061hで確認。PP、PV、HMも記載があります。CSVは確認できていません。
+- [TL57-E 操作手冊](<https://omo-oss-file110.thefastfile.com/portal-saas/pg2024121216272237966/cms/file/tl57-e%20ethercat总线型一体机操作手册.pdf>) のPA_002、PA_003、PA_014を参照。閉ループ設定、1回転の指令パルス数、エンコーダ分解能は個別に確認します。
+
+メーカー原本は再配布せず、対応する識別値とPDO定義を実装しています。実行時にXMLの読み込みは不要です。異なる機種やRevisionでは試験を開始しません。
+
+## 2. IgHとビルド
+
+使用カーネルとNICに合った[IgH 1.6](https://docs.etherlab.org/ethercat/1.6/pdf/ethercat_doc.pdf)のマスター、開発ヘッダー、libethercat、CLIを導入してください。管理用LANとは別のNICをethercat.confのMASTER0_DEVICEに割り当て、対応するDEVICE_MODULESを指定します。サービス名やパスは導入先によります。
 
 ```sh
+ethercat master
 ethercat slaves --master 0 --verbose
+ethercat pdos -m 0 -p 0
+make IGH_PREFIX=/opt/etherlab
+ldd build/tlc57e
 ```
 
-現在の単軸確認はMaster 0、位置0、検出台数1台を対象とします。PREOP / SAFEOP / OPかつエラーフラグなしを要求します。AL状態はモーターの停止・無励磁を証明しません。接続確認時にOPへの強制遷移は行いません。
+パッケージ版で /usr/include/ecrt.h の場合は `make IGH_PREFIX=/usr`。ビルドにはmakeとCコンパイラが必要です。アプリ実行ユーザーに /dev/EtherCAT0 の読み書き権限と、SCHED_FIFO優先度50、メモリ固定の権限を付与してください。systemdではサービスのLimitRTPRIOとLimitMEMLOCK、対話シェルでは `ulimit -r` と `ulimit -l` を確認します。RT設定ができない場合は終了コード69で中断します。
 
-公式資料：<https://docs.etherlab.org/ethercat/1.6/pdf/ethercat_doc.pdf>
-機器メーカー資料入口：<https://www.xlichuan.com/product-xq/179.html>
+## 3. ブラウザーを開く
 
-## 00-2 TLC57Eの識別プロファイル
-
-銘板・メーカーESIと読み取り結果を照合し、以下のJSONを作ります。数字は推測で設定せず、手元の機器の値を記入します。下記のnullは未設定を表し、そのままでは確認を通過できません。
-
-```json
-{
-  "model": "TLC57E",
-  "vendor_id": null,
-  "product_code": null,
-  "revision": null
-}
-```
-
-各識別値には `"0x12345678"` の形式で確認した値を記入します。メーカーの名称表記TLC57-Eも本アプリのプロファイルではTLC57Eと記載します。名称だけで機種判定しません。シリアル番号は読み取って表示しますが、個体固定の照合は未実装です。
-
-## 00-3 CM4でMotorLabを起動
-
-プロジェクトをCM4へ配置して、そのディレクトリで実行します。Windowsの `.venv` はコピーせず作り直します。Python依存のARM64環境でのインストール・動作は実機未検証です。
+READMEのPython環境を作成し、リポジトリ直下で実行します。
 
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install -e .
-export MOTORLAB_DEVICE_PROFILE=/absolute/path/tlc57e.json
-python -m motorlab --host 0.0.0.0 --allowed-host motorlab.local --allowed-host 192.168.1.50
+mkdir -p ~/.config/motorlab
+cp -n profiles/tlc57e.json ~/.config/motorlab/tlc57e.json
+export MOTORLAB_DEVICE_PROFILE="$HOME/.config/motorlab/tlc57e.json"
+.venv/bin/python -m motorlab
 ```
 
-ホスト名とIPは実際のCM4に置き換えます。ブラウザから `http://motorlab.local:8876/` を開きます。認証は未実装なので管理用の信頼できるLAN内で使用します。localhost既定のままSSHポート転送で開く方法も使えます。HTTPのLANアクセスでもブラウザクライアントIDを生成できます。
+別PCからはSSH転送 `ssh -L 8876:127.0.0.1:8876 USER@192.168.1.4` を使い、http://127.0.0.1:8876/ を開けます。CM4のlocalhostでは操作キー入力は不要です。外部からの転送を許すリバースプロキシをlocalhostに置かないでください。
 
-## 00-4 ブラウザでの確認
+管理LANで直接開く場合は、上の起動コマンドを次に置き換えます。HTTPではキーも平文のため隔離された信頼できるLANでのみ使用します。
 
-1. IgHを選び「モードを適用・00から開始」を押す。
-2. セットアップと配線・銘板照合が終わったら「機器を確認」を押す。
-3. 検出したVendor ID / Product Code / Revision / AL状態と生ログを確認する。
-4. 「確認完了・OK → 01へ」を押す。その時点で再度読み取り、照合成功時だけ01へ進む。
+```sh
+export MOTORLAB_OPERATOR_KEY="$(.venv/bin/python -c 'import secrets; print(secrets.token_hex(24))')"
+printf '%s\n' "$MOTORLAB_OPERATOR_KEY"
+.venv/bin/python -m motorlab --host 192.168.1.4
+```
 
-コマンド未導入、権限不足、タイムアウト、0台、複数台、識別不一致、エラー状態では移行しません。デモは「機器を確認」を省略し、00の「確認完了・OK」で直接01へ進めます。Linux以外、またはPATH上にIgHのethercatコマンドがない環境ではデモのみ選択できます。Linuxでコマンドが見つかればEtherCATを選択できますが、機器の接続確認は別途必要です。判定対象はブラウザ端末ではなくサーバーの環境です。サーバー再起動・モード変更・新しい一巡では00から再確認します。切替前の保存データは残ります。
+http://192.168.1.4:8876/ を開き、実機試験の操作時に端末に表示したキーを入力します。キーは24文字以上必要です。キーは実機試験の選択・確認・開始に適用され、結果閲覧や通常のデモには適用されません。
 
-## 次の実機実装に必要なもの
+## 4. 段階試験
 
-TLC57EのESI・FW・PDOマッピング・CSP/CSV対応、換算係数、停止とウォッチドッグ、実機許容値、IgHの動作確認済みCコードを確認し、周期制御エンジンへ接続します。現在の読み取り成功だけでは、これらが検証済みとは判定しません。
+1. 工程00でEtherCATを適用し、機器を確認。銘板と識別値を照合してOKを押します。
+2. **無励磁PDO通信**を確認・開始。モーターの有効化指令は出しませんが、マスターを占有し、PDO構成とCSPを設定してOPへ移行し、制御語と補助出力をゼロにします。他の制御ソフトを停止し、ブレーキ等に出力を使用していない状態で行ってください。通信中に位置・速度・状態・WKCを確認します。
+3. 実機でDC 1 ms対応、通信ウォッチドッグ、電源遮断、閉ループ設定、指令と実位置のパルス単位・向きの一致を確認します。値が不明なら励磁を有効にしないでください。設定ファイルを変更したら工程00からやり直し、無励磁試験を再実行します。
+4. **現在位置保持**を選択。OK後、励磁開始を押すと現在位置を目標に4秒間保持します。停止と無効状態を現場でも確認します。
+5. **相対位置移動**を選択。開始位置を基準に、1秒静止、1秒の滑らかな移動、2秒保持を行います。移動後は元の位置に戻りません。再試験のたびに位置が累積します。負荷試験、速度指令、理想ステップ入力は対象外です。
+
+| JSON項目 | 設定する値 |
+|---|---|
+| allow_enable | 現場確認後に限り true。初期値は false |
+| pulses_per_rev | 確認済み1回転パルス数。記録・表示用 |
+| max_travel_pulses | 開始位置からの相対実位置上限 |
+| max_velocity_pps | 実速度上限（pulse/s） |
+| max_following_pulses | 目標と実位置の許容差（pulse） |
+| move_pulses | 符号付き相対移動量。絶対値は移動上限未満、2倍が速度上限以下 |
+
+数値は整数で指定します。移動量以外は正数です。設備固有の上限をメーカー定格やデモ値から推定しないでください。設定値はソフト監視用で、機械の絶対端や加速度を直接制限しません。
+
+## 5. 記録と異常時
+
+実測は results/IGH-…/samples.csv と result.json に保存します。CSVは受信後の時刻差（ns）、その周期に出す位置指令、受信した実位置と速度、状態語、モード、エラー、WKC、起床遅延を含みます。通信試験の指令欄は無効時の保持用内部値です。結果画面に確定波形を表示します。デモ6試験のPDFとは別管理です。
+
+C側はSM2 1600h、SM3 1A00h、DC 0300hを使用します。6060hはSDOで設定し、6061hと状態語を確認します。通信異常、モード逸脱、監視上限超過、周期超過、操作画面の切断で中断します。Python監視が途切れると子プロセスも停止処理に入ります。異常リセットは自動実行しません。通信断やプロセス異常では停止指令が届かない場合があります。停止未確認時は独立停止と現物確認を行ってください。停止表示はPDO上の無効状態と速度ゼロに基づき、物理的な電源遮断の証明にはなりません。
+
+実機検証前の開発版です。ARM64オブジェクトのコンパイルと模擬プロセスによる制御フローを検証しました。実際のIgHライブラリとのリンク、DC同期精度、機器のWatchdog動作、運転・停止は実機未検証です。

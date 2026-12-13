@@ -1,0 +1,12 @@
+{
+  "model": "TLC57E",
+  "vendor_id": "0x00000a79",
+  "product_code": "0x3000",
+  "revision": "0x0001",
+  "allow_enable": false,
+  "pulses_per_rev": null,
+  "max_travel_pulses": null,
+  "max_velocity_pps": null,
+  "max_following_pulses": null,
+  "move_pulses": null
+}

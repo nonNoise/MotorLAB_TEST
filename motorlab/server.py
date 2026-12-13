@@ -1,4 +1,5 @@
 import asyncio
+import secrets
 import os
 import re
 from contextlib import asynccontextmanager
@@ -33,10 +34,8 @@ async def lifespan(app):
         await task
     except asyncio.CancelledError:
         pass
-    if runner.state == "RUNNING":
-        with runner.lock:
-            runner._collect()
-            runner._finish(False, "デモサーバー終了による中断")
+    if hasattr(runner,"shutdown"):
+        await asyncio.to_thread(runner.shutdown)
 
 
 app = FastAPI(title="MotorLab SPEC", lifespan=lifespan)
@@ -84,6 +83,10 @@ def state(request: Request):
 
 @app.post("/api/actions/{action}")
 def act(action: str, data: Action, request: Request):
+    if action.startswith("hw_") and request.client.host not in ("127.0.0.1","::1","testclient"):
+        key = os.environ.get("MOTORLAB_OPERATOR_KEY","")
+        if len(key)<24 or not secrets.compare_digest(key.encode(),request.headers.get("x-motorlab-key","").encode()):
+            raise HTTPException(403, "操作キーが無効です。CM4のlocalhostまたはSSH転送でも操作できます。")
     if action == "configure" and data.config is None:
         raise HTTPException(422, "条件を指定してください。")
     try:
@@ -109,7 +112,7 @@ def series(request: Request, run_id: str, after: int = -1):
 
 @app.get("/api/runs/{run_id}/{filename}")
 def saved(run_id: str, filename: str):
-    if not re.fullmatch(r"DEMO-[0-9a-f]{32}", run_id) or filename not in ("samples.csv", "result.json", "manifest.json"):
+    if not re.fullmatch(r"(?:DEMO|IGH)-[0-9a-f]{32}", run_id) or filename not in ("samples.csv", "result.json", "manifest.json"):
         raise HTTPException(404)
     file = runner.root / run_id / filename
     if not file.is_file():
@@ -165,6 +168,7 @@ def report_page(report_id: str | None = None):
     return FileResponse(ROOT / "motorlab" / "static" / "report.html", media_type="text/html")
 
 
+@app.get("/hardware")
 @app.get("/setup")
 @app.get("/summary")
 @app.get("/tests/{test_id}")

@@ -2,9 +2,9 @@
 
 **モーターの特性試験を、ブラウザーで「調整 → 計測 → グラフ確認 → 次の試験」と進めるソフトウェアです。**
 
-対象は **Raspberry Pi Compute Module 4（CM4）＋ IgH EtherCAT Master ＋ TLC57E**。現在は、実機に先行して操作を確認できるデモと、IgHの機器検出・識別照合を実装しています。
+対象は **Raspberry Pi Compute Module 4（CM4）＋ IgH EtherCAT Master 1.6 ＋ TLC57-E** です。
 
-> デモの波形・数値は合成データです。実機の周期制御・運転はまだ実装していません。IgHモードは接続確認までで、実機の計測開始はロックされています。
+**[実機試験の準備と操作手順](docs/cm4-setup.md)** にメーカーESI・マニュアル、ビルド、設定、操作キー、確認項目をまとめています。無励磁PDO通信、現在位置保持、相対位置移動を順に実行します。実機未検証の開発版です。初期設定では励磁しません。
 
 ## できること
 
@@ -79,28 +79,21 @@ Linux／ARM64でのインストール・動作は未検証です。依存パッ�
 
 ## CM4でEtherCATを使う
 
-詳しい準備手順は **[CM4／IgH／TLC57Eセットアップ](docs/cm4-setup.md)** を参照してください。
-
-1. CM4に、使用カーネルと専用NICに対応したIgHを導入し、マスターを設定・起動します。
-2. `ethercat slaves --master 0 --verbose`で機器情報を読み取れる状態にします。
-3. TLC57Eの銘板・メーカーESIと照合し、Vendor ID／Product Code／Revisionを記入したJSONプロファイルを用意します。
-4. CM4で`MOTORLAB_DEVICE_PROFILE`にそのファイルの絶対パスを設定してMotorLabを起動します。
-5. ブラウザーでEtherCATを選択して適用し、「機器を確認」→「確認完了・OK」で01へ進みます。
-
-IgHの有無を判定するのは**ブラウザー端末ではなくMotorLabサーバー**です。Windows側サーバーからCM4へ遠隔接続する構成ではありません。CM4側でサーバーを動かしてください。
-
-機器確認はMaster 0・位置0・1台構成が対象です。識別不一致、未検出、複数台、読み取り失敗では01へ進めません。OK時にも再照合します。接続確認は運転許可を意味しません。
-
-別PCのブラウザーから開く場合の例（実際のホスト名・IPに置き換え）：
+[CM4実機手順](docs/cm4-setup.md)に従い、IgHのマスターと開発環境を用意します。無負荷で、独立した停止手段を準備してください。
 
 ```sh
-export MOTORLAB_DEVICE_PROFILE=/absolute/path/tlc57e.json
-.venv/bin/python -m motorlab --host 0.0.0.0 --allowed-host motorlab.local --allowed-host 192.168.1.50
+make IGH_PREFIX=/opt/etherlab
+export MOTORLAB_DEVICE_PROFILE="$PWD/profiles/tlc57e.json"
+export MOTORLAB_OPERATOR_KEY="$(.venv/bin/python -c 'import secrets; print(secrets.token_hex(24))')"
+printf '%s\n' "$MOTORLAB_OPERATOR_KEY"
+.venv/bin/python -m motorlab --host 192.168.1.4
 ```
 
-認証は未実装です。信頼できる管理用LAN内で利用してください。既定ではlocalhostのみで待ち受けます。
+[CM4の画面](http://192.168.1.4:8876/) でEtherCATを選択・適用し、機器確認 → OK → 無励磁PDO通信試験へ進みます。IPは実際の管理用アドレスに変更してください。HTTPでの直接操作は隔離した管理LANに限定してください。SSH転送も利用できます。
 
-## 結果とPDF
+実測のCSVとJSONは `results/IGH-<UUID>/` に保存します。位置・速度はpulse、pulse/sで表示します。励磁を伴う試験には機器別設定を別途作成し、実機の許容値を記入してください。詳細は[設定表](docs/cm4-setup.md)を参照してください。
+
+## デモの結果とPDF
 
 | 保存先 | 内容 |
 | --- | --- |
@@ -125,7 +118,7 @@ export MOTORLAB_DEVICE_PROFILE=/absolute/path/tlc57e.json
 | --- | --- |
 | 6試験のデモ、確認ゲート、グラフ、CSV／JSON、PDF | 実装・Windowsで検証済み |
 | IgH読み取り、機器プロファイル照合、00→01のゲート | 実装済み。CM4／TLC57E実機では未検証 |
-| 実機用C周期制御、HAL／IPC、PDO制御、励磁・停止 | 未実装 |
+| IgH用C周期制御、PDO、励磁・停止、ブラウザー操作 | 無負荷CSP用を実装、実機未検証 |
 | 周波数応答、モデル係数推定、独立データによるモデル検証 | 未実装 |
 | 仕様書の残り30試験、負荷・角度の自動掃引 | 未実装 |
 
@@ -137,7 +130,7 @@ export MOTORLAB_DEVICE_PROFILE=/absolute/path/tlc57e.json
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-2026-12-13時点で**26件成功**。確認ゲート、環境判定、識別照合、保存・停止、レポート、PDFなどを検証しています。TestClient由来のhttpx非推奨警告が1件あります。
+2026-12-14時点で**35件成功**。確認ゲート、環境判定、識別照合、保存・停止、レポート、PDFなどを検証しています。TestClient由来のhttpx非推奨警告が1件あります。
 
 ブラウザー試験には、別途Node.js・Playwright・Chromeが必要です。現在のE2EはWindowsのデモ環境向けです。
 
@@ -152,7 +145,10 @@ node tests/browser.cjs
 ## ファイル構成
 
 ```text
+native/tlc57e.c      IgH 1.6 周期制御
+profiles/            TLC57-E設定例
 motorlab/
+  hardware.py        実機プロセス監視と記録
   commissioning.py   IgH環境判定・機器情報読み取り
   workbench.py       モード切替・工程00のゲート
   runner.py          試験進行・操作権・確認・保存

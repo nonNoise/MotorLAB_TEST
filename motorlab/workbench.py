@@ -1,4 +1,7 @@
 import uuid
+import time
+from .hardware import Hardware, NAMES
+from datetime import datetime, timezone
 
 from .commissioning import probe_demo, probe_igh, igh_availability
 from .runner import DemoRunner, Conflict
@@ -6,6 +9,7 @@ from .runner import DemoRunner, Conflict
 
 class WorkbenchRunner(DemoRunner):
     def __init__(self, root):
+        self.hw = None
         self.backend = "demo"
         self.setup_complete = False
         self.discovery = None
@@ -24,6 +28,7 @@ class WorkbenchRunner(DemoRunner):
                     raise Conflict("デモまたはIgHを選択してください。")
                 if backend == "igh" and not igh_availability()["available"]:
                     raise Conflict("この環境ではIgHを利用できません。デモを選択してください。")
+                self.hw = None
                 self.backend = backend
                 self.setup_complete = False
                 self.discovery = None
@@ -39,13 +44,40 @@ class WorkbenchRunner(DemoRunner):
                 self.discovery = probe_demo() if self.backend == "demo" else probe_igh()
                 self.revision = uuid.uuid4().hex
                 if action == "setup_confirm" and self.discovery["ok"]:
+                    if self.backend == "igh":
+                        self.hw = Hardware()
                     self.setup_complete = True
                 self.last_seen = __import__("time").monotonic()
             else:
                 if not self.setup_complete:
                     raise Conflict("工程00の機器確認と確認完了・OKが必要です。")
                 if self.backend == "igh":
-                    raise Conflict("IgHの機器確認まで実装済みです。実機周期制御エンジンの接続・検証が完了するまで計測できません。")
+                    hw = self.hw
+                    if action == "hw_select" and self.state != "RUNNING" and not hw.blocked:
+                        k = payload.get("step")
+                        if type(k) is not int or k not in range(len(NAMES)) or k > hw.passed+1:
+                            raise Conflict("前の試験が未完了です。")
+                        hw.kind = k
+                        hw.run_id = None
+                        hw.rows = []
+                        hw.message = "試験前の確認を行ってください。"
+                        self._invalidate()
+                    elif action == "hw_confirm" and self.state=="SETUP" and not hw.info()["problem"]:
+                        self.acks = ["無負荷・固定・独立停止・条件確認"]
+                        self.events.append(dict(step=self.acks[0],at=datetime.now(timezone.utc).isoformat()))
+                        self.state="READY"
+                    elif action == "hw_start" and self.state=="READY" and self.acks:
+                        try:
+                            hw.start(self)
+                        except Exception:
+                            self._invalidate()
+                            raise
+                    elif action == "stop" and self.state=="RUNNING":
+                        hw.request_stop()
+                    else:
+                        raise Conflict("実機試験の順序を確認してください。")
+                    self.revision=uuid.uuid4().hex
+                    return self.snapshot(client)
                 result = super().action(client, action, payload)
                 if action != "restart":
                     return result
@@ -62,6 +94,24 @@ class WorkbenchRunner(DemoRunner):
             if not self.setup_complete:
                 result.update(state="COMMISSIONING", message="工程00：セットアップと機器確認を完了してください。")
             elif self.backend == "igh":
-                result.update(state="HARDWARE_PENDING", stop_status="UNKNOWN",
-                              message="01：機器接続確認済み。実機周期制御エンジン未接続のため試験開始はロックされています。")
+                result.update(state="HARDWARE_PENDING", hardware=self.hw.info(),
+                              hardware_state=self.state, stop_status=self.hw.stop,
+                              message=self.hw.message, motion_available=not self.hw.info()["problem"] and self.hw.kind>0)
             return result
+
+    def tick(self):
+        with self.lock:
+            if self.hw:
+                self.hw.tick(self)
+            else:
+                super().tick()
+
+    def shutdown(self):
+        if self.hw and self.hw.process:
+            self.hw.request_stop()
+            while self.hw.process:
+                self.tick()
+                time.sleep(.02)
+        elif self.state=="RUNNING":
+            self._collect()
+            self._finish(False,"デモサーバー終了による中断")

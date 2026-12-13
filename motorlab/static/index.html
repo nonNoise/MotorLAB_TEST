@@ -27,7 +27,7 @@
       <li>CM4で <code>ethercat master</code> と <code>ethercat slaves --master 0 --verbose</code> を確認。アプリ実行ユーザーにマスターの読み取り権限を設定します。</li>
       <li>TLC57Eの電源・INポートへの配線と銘板を確認。ESIからVendor ID・Product Code・Revisionを確認し、CM4の機器プロファイルに設定します。</li>
       <li>CM4でMotorLabを起動し、「機器を確認」を押します。一致確認後、「確認完了・OK」で01へ進みます。</li>
-      </ol><p>詳細：プロジェクトの docs/cm4-setup.md。ブラウザからOS設定・インストール・励磁は行いません。</p></details>
+      </ol><p>詳細：プロジェクトの docs/cm4-setup.md。この工程では励磁しません。実機試験には専用エンジンが必要です。</p></details>
       <div id="discovery-result" role="status"></div>
       <div class="backend-controls"><button id="discover" class="button secondary">機器を確認</button><button id="setup-confirm" disabled class="button primary">確認完了・OK → 01へ</button><button id="setup-reset" class="button quiet">00から確認し直す</button></div>
     </section>

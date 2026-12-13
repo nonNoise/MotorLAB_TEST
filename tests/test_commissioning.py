@@ -28,7 +28,8 @@ def act(r, name, **extra):
 
 
 @patch("motorlab.workbench.igh_availability", return_value=dict(available=True, reason="test"))
-def test_gate_and_switch_reset(availability, tmp_path):
+def test_gate_and_switch_reset(availability, tmp_path, monkeypatch):
+    monkeypatch.setenv("MOTORLAB_DEVICE_PROFILE","profiles/tlc57e.json")
     r = WorkbenchRunner(tmp_path)
     assert r.snapshot("operator-001")["state"] == "COMMISSIONING"
     for name in ("confirm", "start", "next"):

@@ -1,0 +1,96 @@
+import io
+import json
+from unittest.mock import patch
+import pytest
+from fastapi.testclient import TestClient
+from motorlab import hardware, server
+from motorlab.runner import Conflict
+from motorlab.workbench import WorkbenchRunner
+
+PROFILE = dict(model="TLC57E", vendor_id="0xa79", product_code="0x3000", revision=1,
+               allow_enable=True, pulses_per_rev=10000, max_travel_pulses=60,
+               max_velocity_pps=100, max_following_pulses=20, move_pulses=10)
+
+
+@pytest.mark.parametrize("change", [dict(allow_enable=False),dict(move_pulses=0),
+                                    dict(move_pulses=60),dict(max_velocity_pps=19),
+                                    dict(max_following_pulses=None),dict(pulses_per_rev=True)])
+def test_motion_rejects_invalid_profile(change):
+    with pytest.raises(Conflict):
+        hardware.arguments(2,PROFILE|change)
+
+
+class Child:
+    def __init__(self,command,**kwargs):
+        self.stdin=io.BytesIO()
+        self.stdout=io.BytesIO(b"".join(hardware.ROW.pack(i,i*1000000,7,7,0,
+             64 if command[2]=="0" else 39,8,0,3,5) for i in range(4000)))
+        self.code=0
+    def poll(self):
+        return self.code
+
+
+@pytest.fixture
+def bench(tmp_path,monkeypatch):
+    profile=tmp_path/"profile.json"
+    profile.write_text(json.dumps(PROFILE))
+    monkeypatch.setenv("MOTORLAB_DEVICE_PROFILE",str(profile))
+    monkeypatch.setattr(hardware,"ENGINE",profile)
+    r=WorkbenchRunner(tmp_path)
+    def act(name,**kw):
+        return r.action("operator-001",name,dict(revision=r.revision,**kw))
+    check=dict(ok=True,devices=[dict(position=0)])
+    with patch("motorlab.workbench.igh_availability",return_value={"available":True}), \
+         patch("motorlab.workbench.probe_igh",return_value=check), \
+         patch("motorlab.hardware.probe_igh",return_value=check), \
+         patch("motorlab.hardware.os.access",return_value=True), \
+         patch("motorlab.hardware.subprocess.Popen",Child):
+        act("backend",backend="igh")
+        act("discover")
+        act("setup_confirm")
+        yield r,act
+
+
+def test_real_protocol_requires_each_stage(bench):
+    r,act=bench
+    with pytest.raises(Conflict):
+        act("hw_select",step=1)
+    for kind in range(3):
+        act("hw_select",step=kind)
+        with pytest.raises(Conflict):
+            act("hw_start")
+        act("hw_confirm")
+        act("hw_start")
+        r.hw.reader.join()
+        r.tick()
+        assert r.state=="RESULT" and r.hw.passed==kind
+        result=json.loads((r.hw.folder/"result.json").read_text(encoding="utf-8"))
+        assert not result["simulated"] and result["count"]==4000
+        assert (r.hw.folder/"samples.csv").read_text().count("\n")==4001
+
+
+def test_unknown_stop_blocks_retry(bench):
+    r,act=bench
+    act("hw_confirm")
+    act("hw_start")
+    act("stop")
+    assert r.hw.process.stdin.closed
+    r.hw.process.code=70
+    r.hw.reader.join()
+    r.tick()
+    assert r.state=="ABORTED" and r.hw.blocked
+    with pytest.raises(Conflict):
+        act("hw_select",step=0)
+
+
+def test_remote_key(bench,monkeypatch):
+    r,_=bench
+    monkeypatch.setattr(server,"runner",r)
+    monkeypatch.setenv("MOTORLAB_OPERATOR_KEY","x"*32)
+    with TestClient(server.app,client=("192.168.1.2",1234)) as c:
+        headers={"X-MotorLab-Client":"operator-001"}
+        url="/api/actions/hw_confirm"
+        data={"revision":r.revision}
+        assert c.post(url,headers=headers,json=data).status_code==403
+        headers["X-MotorLab-Key"]="x"*32
+        assert c.post(url,headers=headers,json=data).status_code==200

@@ -1,5 +1,6 @@
 /* The server owns all run state. This UI never simulates hardware or authorizes a run locally. */
 const $ = id => document.getElementById(id);
+let operatorToken='';
 const client = globalThis.crypto?.randomUUID?.() || 'browser-'+Array.from(crypto.getRandomValues(new Uint32Array(4)), n=>n.toString(16)).join('-');
 let state, busy = false, online = false, chartRun, lastSeq = -1, finalChart = false, renderKey = '', formRevision = '', chartReady = false, shownReport = '', pagePath = '';
 const fixtureNames = {none:'無負荷 / アームなし',symmetric:'左右対称おもり',single:'右側おもり'};
@@ -10,16 +11,20 @@ const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&
 const chartConfig = {responsive:true,displaylogo:false,modeBarButtons:[['zoom2d','pan2d','zoomIn2d','zoomOut2d','autoScale2d','resetScale2d','toImage']]};
 
 async function api(path, data) {
-  const response = await fetch(path, {method:data ? 'POST':'GET', headers:{'X-MotorLab-Client':client,...(data?{'Content-Type':'application/json'}:{})}, body:data?JSON.stringify(data):undefined, signal:AbortSignal.timeout(data?30000:4000)});
+  const response = await fetch(path, {method:data ? 'POST':'GET', headers:{'X-MotorLab-Client':client,...(data&&operatorToken?{'X-MotorLab-Key':operatorToken}:{}),...(data?{'Content-Type':'application/json'}:{})}, body:data?JSON.stringify(data):undefined, signal:AbortSignal.timeout(data?30000:4000)});
   if(!response.ok){const body=await response.json();throw new Error(typeof body.detail==='string'?body.detail:'条件の範囲・入力値を確認してください。');}
   return response.json();
 }
 function error(message){$('error').textContent=message;$('error').hidden=false;}
 async function action(name, extra={}) {
   if(busy || !online || !state) return;
+  if(name.startsWith('hw_')&&!['localhost','127.0.0.1'].includes(location.hostname)&&!operatorToken){
+    operatorToken=prompt('CM4で設定した実機操作キーを入力してください。')||'';
+    if(!operatorToken)return;
+  }
   busy=true;document.querySelectorAll('#actions button, #save-config').forEach(b=>b.disabled=true);
   try{state=await api('/api/actions/'+name,{revision:state.revision,...extra});$('error').hidden=true;renderKey='';render();}
-  catch(e){error(e.message);}finally{busy=false;renderKey='';render();}
+  catch(e){operatorToken='';error(e.message);}finally{busy=false;renderKey='';render();}
 }
 function button(label,name,cls='primary',extra={}){
   const b=document.createElement('button');b.className='button '+cls;b.textContent=label;b.disabled=busy||!online||!state.can_control;b.addEventListener('click',()=>action(name,extra));$('actions').appendChild(b);
@@ -58,6 +63,14 @@ function render(){
   $('run-id').textContent=s.run_id||'RUN —';$('sample-count').textContent=s.sample_count.toLocaleString()+' samples';
   $('phase-list').innerHTML=['準備・調整','開始','計測中','保存・解析','結果',s.state==='COMPLETE'?'レポート':'次の試験'].map((n,i)=>`<div class="phase ${i===phaseIndex[s.state]?'active':i<phaseIndex[s.state]?'done':''}"><b>${i<phaseIndex[s.state]?'✓':i+1}</b>${n}</div>`).join('');
   $('test-list').innerHTML=`<li class="${!s.setup_complete?'active':''}"><span class="test-number">${s.setup_complete?'✓':'00'}</span><div><strong>セットアップ・機器確認</strong><small>${s.backend==='igh'?'IgH / TLC57E':'デモ / 模擬機器'}</small></div></li>`+s.tests.map((t,i)=>`<li class="${s.setup_complete&&i===s.test_index?'active':''}"><span class="test-number">${i<s.test_index||s.state==='COMPLETE'?'✓':String(i+1).padStart(2,'0')}</span><div><strong>${esc(t.name)}</strong><small>${t.id} · ${s.state==='COMPLETE'?'完了':s.setup_complete&&i===s.test_index?'現在の試験':i<s.test_index?'完了':'待機'}</small></div></li>`).join('');
+  document.querySelector('.section-label').firstChild.textContent=s.backend==='igh'?'ETHERCAT TEST SEQUENCE ':'DEMO TEST SEQUENCE ';
+  $('suite-count').textContent=s.backend==='igh'?'3':s.tests.length;
+  if(s.backend==='igh'){
+    const h=s.hardware;
+    $('test-list').innerHTML='<li class="'+(h?'':'active')+'"><span class="test-number">00</span>機器確認</li>'+
+      (h?.names||['無励磁PDO通信','無負荷・現在位置保持','無負荷・相対位置移動']).map((name,i)=>
+        `<li class="${h?.kind===i?'active':''}"><span class="test-number">${h?.passed>=i?'✓':'0'+(i+1)}</span>${esc(name)}</li>`).join('');
+  }
   $('chart-kind').textContent=s.state==='RUNNING'?'LIVE · 模擬':s.result?'保存済み波形':'計測待機';
   $('chart-subtitle').textContent=s.result?'自動保存されたCSVから再読込した確定波形':s.state==='RUNNING'?'合成データを経過時間に合わせて追記しています':'計測開始後に指令とフィードバックを表示します';
   $('metrics').innerHTML=(s.metrics.length?s.metrics:[{label:'追従誤差 RMS'},{label:'立上り時間'},{label:'整定時間'},{label:'定常偏差'}]).map(m=>`<div class="metric"><div class="metric-label">${esc(m.label)}</div><div class="metric-value">${m.value==null?'—':Number(m.value).toPrecision(4)}<small>${esc(m.unit||'')}</small></div><div class="metric-note">${esc(m.reason||(s.result?'模擬データから算出':'計測完了後に算出'))}</div></div>`).join('');
@@ -102,6 +115,7 @@ function renderActions(){
 function layout(){return {paper_bgcolor:'transparent',plot_bgcolor:'#fff',margin:{l:60,r:20,t:18,b:43},font:{family:'Segoe UI, Meiryo, sans-serif',size:10,color:'#839387'},showlegend:false,xaxis:{title:{text:'経過時間 [s]',font:{size:10}},gridcolor:'#edf1eb',zeroline:false,range:[0,state?.config.duration_s||4]},yaxis:{title:{text:state?.test.unit||'rad',font:{size:10}},gridcolor:'#edf1eb',zerolinecolor:'#e1e7df'},hovermode:'x unified',uirevision:state?.run_id||state?.revision};}
 function traces(rows){return [{x:rows.map(r=>r[1]),y:rows.map(r=>r[2]),name:'指令',mode:'lines',line:{color:'#d99a43',width:1.5,dash:'dash'}},{x:rows.map(r=>r[1]),y:rows.map(r=>r[3]),name:'フィードバック',mode:'lines',line:{color:'#167565',width:2}}];}
 async function updateChart(){
+  if(state.backend==='igh')return;
   const run=state.run_id;
   if(!chartReady||chartRun!==run){chartRun=run;lastSeq=-1;finalChart=false;await Plotly.react('chart',traces([]),layout(),chartConfig);chartReady=true;}
   if(!run){await Plotly.relayout('chart',{'xaxis.range':[0,state.config.duration_s],'yaxis.title.text':state.test.unit});return;}
@@ -124,8 +138,8 @@ function renderCommissioning(s){
   if($('backend').dataset.current!==s.backend){$('backend').value=s.backend;$('backend').dataset.current=s.backend;}
   const locked=busy||!online||!s.can_control||['RUNNING','SAVING','SAVE_FAILED'].includes(s.state);
   $('apply-backend').disabled=locked;$('backend').disabled=locked;
-  $('discover').disabled=locked||s.setup_complete;
-  $('setup-confirm').disabled=locked||s.setup_complete||(s.backend==='igh'&&!s.discovery?.ok);
+  $('discover').disabled=$('backend').value!==s.backend||locked||s.setup_complete;
+  $('setup-confirm').disabled=$('backend').value!==s.backend||locked||s.setup_complete||(s.backend==='igh'&&!s.discovery?.ok);
   $('discover').hidden=s.backend==='demo';
   $('backend').querySelector('[value=igh]').disabled=!s.igh?.available;
   $('backend').querySelector('[value=igh]').hidden=!s.igh?.available;
@@ -134,7 +148,7 @@ function renderCommissioning(s){
   $('setup-reset').disabled=locked||!s.setup_complete;
   $('setup-status').textContent=s.setup_complete?'確認完了':'未完了';
   if($('setup-guide').dataset.completed!==String(s.setup_complete)){$('setup-guide').open=!s.setup_complete;$('setup-guide').dataset.completed=String(s.setup_complete);}
-  document.querySelector('.page-footer').lastElementChild.textContent=s.backend==='igh'?'IgH READ ONLY · MOTION LOCKED':'SIMULATED · NO PHYSICAL I/O';
+  document.querySelector('.page-footer').lastElementChild.textContent=s.backend==='igh'?'IgH · CSP':'SIMULATED · NO PHYSICAL I/O';
   const d=s.discovery;
   const key=JSON.stringify([s.backend,d]);
   if($('discovery-result').dataset.key!==key){
@@ -143,10 +157,10 @@ function renderCommissioning(s){
   }
   document.querySelector('.content-grid').hidden=!s.setup_complete||s.backend==='igh';
   $('phase-list').hidden=!s.setup_complete||s.backend==='igh';
-  document.querySelector('.demo-badge').textContent=s.backend==='igh'?'IgH · READ ONLY':'SIMULATED';
+  document.querySelector('.demo-badge').textContent=s.backend==='igh'?'IgH · TLC57-E':'SIMULATED';
   document.querySelector('.demo-notice').textContent=s.backend==='igh'?(s.setup_complete?s.message:'IgHモード：CM4上の機器情報を読み取ります。機器確認が完了するまで01へ進めません。'):'DEMO：画面・操作確認用の合成データです。実機の検出・運転は行いません。';
-  document.querySelector('.device-id').innerHTML=s.backend==='igh'?'<span>DUT / 接続確認対象</span><strong>TLC57E</strong><small>実機試験エンジン：未接続</small>':'<span>DUT / 模擬個体</span><strong>TLC57E · DEMO-001</strong><small>CSP・CSV相当の模擬応答</small>';
-  document.querySelector('.sidebar-bottom').textContent=s.backend==='igh'?'IgH EtherCAT / 読み取り専用 / 運転未実装':'Python デモエンジン / 合成データ';
+  document.querySelector('.device-id').innerHTML=s.backend==='igh'?'<span>DUT / 接続確認対象</span><strong>TLC57E</strong><small>CM4 / 単軸 CSP</small>':'<span>DUT / 模擬個体</span><strong>TLC57E · DEMO-001</strong><small>CSP・CSV相当の模擬応答</small>';
+  document.querySelector('.sidebar-bottom').textContent=s.backend==='igh'?'IgH EtherCAT / 実機試験':'Python デモエンジン / 合成データ';
 }
 $('apply-backend').addEventListener('click',()=>action('backend',{backend:$('backend').value}));
 $('discover').addEventListener('click',()=>action('discover'));
@@ -155,14 +169,14 @@ $('setup-reset').addEventListener('click',()=>action('setup_reset'));
 
 function renderPage(s){
   const setup=!s.setup_complete, complete=s.state==='COMPLETE';
-  const path=setup?'/setup':complete?'/summary':'/tests/'+s.test.id;
-  const title=setup?'00 · セットアップ・機器確認':complete?'全工程の結果一覧':String(s.test_index+1).padStart(2,'0')+' · '+s.test.name;
+  const path=s.hardware?'/hardware':setup?'/setup':complete?'/summary':'/tests/'+s.test.id;
+  const title=s.hardware?'実機 · '+s.hardware.names[s.hardware.kind]:setup?'00 · セットアップ・機器確認':complete?'全工程の結果一覧':String(s.test_index+1).padStart(2,'0')+' · '+s.test.name;
   if(location.pathname!==path)history.replaceState(null,'',path);
-  if(pagePath!==path){
+  if(pagePath!==path||document.title!==title+' | MotorLab'){
     pagePath=path;
     document.title=title+' | MotorLab';
     document.querySelector('.page-heading h1').textContent=title;
-    document.querySelector('.page-heading p').textContent=setup?'実行モードを選択し、試験を準備します。':complete?'各試験の結果を確認し、レポートを保存できます。':s.test.purpose;
+    document.querySelector('.page-heading p').textContent=s.hardware?'無負荷で通信・保持・位置応答を確認します。':setup?'実行モードを選択し、試験を準備します。':complete?'各試験の結果を確認し、レポートを保存できます。':s.test.purpose;
     $('page-breadcrumb').textContent=title;
     window.scrollTo(0,0);
     if(chartReady)requestAnimationFrame(()=>Plotly.Plots.resize('chart'));
@@ -173,10 +187,50 @@ function renderPage(s){
   $('summary-actions').hidden=!complete;
   $('summary-restart').disabled=busy||!online||!s.can_control;
   $('page-navigation').hidden=setup||complete;
-  $('return-setup').disabled=busy||!online||!s.can_control||['RUNNING','SAVING','SAVE_FAILED'].includes(s.state);
+  $('return-setup').disabled=s.hardware_state==='RUNNING'||busy||!online||!s.can_control||['RUNNING','SAVING','SAVE_FAILED'].includes(s.state);
   $('hardware-pending').hidden=s.state!=='HARDWARE_PENDING';
-  $('hardware-pending').textContent=s.state==='HARDWARE_PENDING'?s.message:'';
+  renderHardware(s);
 }
 $('return-setup').addEventListener('click',()=>action('setup_reset'));
 $('summary-restart').addEventListener('click',()=>action('restart'));
 window.addEventListener('popstate',()=>{if(state)render();});
+let hardwareKey = '';
+function renderHardware(s){
+  const h=s.hardware, panel=$('hardware-pending');
+  if(!h){hardwareKey='';panel.replaceChildren();return;}
+  const running=s.hardware_state==='RUNNING';
+  const key=[s.revision,s.hardware_state,s.can_control,busy,online,h.message].join('|');
+  if(key!==hardwareKey){
+    hardwareKey=key;
+    panel.innerHTML=`<div class="eyebrow">TLC57-E · IgH / CSP</div>
+    <h2>実機試験 · ${esc(h.names[h.kind])}</h2>
+    <div id="hw-select" class="backend-controls"></div>
+    <p>無負荷専用。通信試験でもOPへ移行し、出力をゼロにします。独立した非常停止を用意してください。</p>
+    <p>移動量 ${h.profile.move_pulses??'未設定'} pulse ／ 1回転 ${h.profile.pulses_per_rev??'未設定'} pulse<br>
+    移動上限 ${h.profile.max_travel_pulses??'—'} pulse ／ 速度上限 ${h.profile.max_velocity_pps??'—'} pulse/s ／ 偏差上限 ${h.profile.max_following_pulses??'—'} pulse</p>
+    <p>${esc(h.problem||h.message)} · ${esc(h.stop)}</p>
+    <div id="hw-data" class="state-detail"></div><div id="hw-controls" class="backend-controls"></div>
+    <p id="hw-links"></p><div id="hw-plot"></div>`;
+    function add(parent,label,name,disabled,extra={},cls='primary'){
+      const b=document.createElement('button');b.textContent=label;b.className='button '+cls;
+      b.disabled=disabled||busy||!online||!s.can_control;
+      b.onclick=()=>action(name,extra);$(parent).append(b);
+    }
+    h.names.forEach((name,i)=>add('hw-select',name,'hw_select',running||i>h.passed+1||i===h.kind,{step:i},'secondary'));
+    if(running)add('hw-controls','■ 停止を要求','stop',false,{},'danger');
+    else if(s.hardware_state==='SETUP')add('hw-controls','無負荷・固定・独立停止・試験条件を確認しました・OK','hw_confirm',!!h.problem);
+    else if(s.hardware_state==='READY')add('hw-controls',h.kind?'励磁して実機試験開始':'無励磁の通信試験開始','hw_start',!!h.problem);
+    else add('hw-controls','再試験の準備','hw_select',!!h.problem,{step:h.kind},'secondary');
+    if(h.run_id&&!running&&['RESULT','ABORTED'].includes(s.hardware_state)){
+      const url='/api/runs/'+h.run_id+'/';
+      $('hw-links').innerHTML=`<a href="${url}samples.csv">実測CSV ↓</a>　<a href="${url}result.json">結果JSON ↓</a>`;
+      const plot=$('hw-plot');
+      fetch(url+'samples.csv').then(r=>{if(!r.ok)throw Error();return r.text()}).then(csv=>{
+        if(!plot.isConnected)return;
+        const rows=csv.trim().split(/\r?\n/).slice(1).map(line=>line.split(',').map(Number));
+        if(rows.length)Plotly.newPlot(plot,[2,3].map(i=>({x:rows.map(r=>r[1]/1e9),y:rows.map(r=>r[i]),name:i===2?'目標位置':'実位置',mode:'lines'})),{xaxis:{title:{text:'時間 [s]'}},yaxis:{title:{text:'位置 [pulse]'}}},chartConfig);
+      }).catch(()=>{plot.textContent='保存波形を取得できません。'});
+    }
+  }
+  $('hw-data').textContent=h.last?`${h.count} samples ／ 位置 ${h.last[3]} pulse ／ 速度 ${h.last[4]} pulse/s ／ 状態 0x${h.last[5].toString(16)} ／ WKC ${h.last[8]}`:'サンプル待ち';
+}

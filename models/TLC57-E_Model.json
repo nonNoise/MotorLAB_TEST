@@ -156,9 +156,139 @@
       "unit": "bit",
       "source": "scanned"
     },
+    "coe": {
+      "value": true,
+      "unit": null,
+      "source": "scanned"
+    },
+    "sdo_info": {
+      "value": false,
+      "unit": null,
+      "source": "scanned"
+    },
     "sdo_objects": {
+      "2301:00": {
+        "name": "運転方式 PA_002（1 開ループ / 2 閉ループ）",
+        "esi_name": "Func RunModeSet",
+        "datatype": "uint16",
+        "target": "drive_parameters.loop_mode",
+        "raw": null,
+        "value": null,
+        "unit": "code",
+        "source": "unknown"
+      },
+      "2302:00": {
+        "name": "指令分解能 PA_003",
+        "esi_name": "Func DivSet",
+        "datatype": "uint16",
+        "target": "resolution.command_per_rev",
+        "raw": null,
+        "value": null,
+        "unit": "pulse/rev",
+        "source": "unknown"
+      },
+      "230C:00": {
+        "name": "エンコーダ分解能",
+        "esi_name": "Func Encoder",
+        "datatype": "uint16",
+        "target": "resolution.encoder_per_rev",
+        "raw": null,
+        "value": null,
+        "unit": "counts/rev",
+        "source": "unknown"
+      },
+      "2303:00": {
+        "name": "最大実効電流",
+        "esi_name": "Func MaxCurrent",
+        "datatype": "uint16",
+        "target": "configured_limits.current",
+        "raw": null,
+        "value": null,
+        "unit": "mA",
+        "source": "unknown"
+      },
+      "230D:00": {
+        "name": "位置偏差アラーム閾値",
+        "esi_name": "Func EnAlmPos",
+        "datatype": "uint16",
+        "target": "configured_limits.following_error",
+        "raw": null,
+        "value": null,
+        "unit": null,
+        "source": "unknown"
+      },
+      "2400:00": {
+        "name": "CSPリミット警報（0 無効 / 1 有効）",
+        "esi_name": "Func SensorErr",
+        "datatype": "uint16",
+        "target": "drive_parameters.csp_limit_alarm",
+        "raw": null,
+        "value": null,
+        "unit": "code",
+        "source": "unknown"
+      },
+      "2402:00": {
+        "name": "PP/PVリミット時（0 停止 / 1 急停止）",
+        "esi_name": "Func LimitStop",
+        "datatype": "uint16",
+        "target": "drive_parameters.limit_stop",
+        "raw": null,
+        "value": null,
+        "unit": "code",
+        "source": "unknown"
+      },
+      "2305:00": {
+        "name": "閉ループ最大電流比",
+        "esi_name": "Func CloseIMaxPer",
+        "datatype": "uint16",
+        "target": "drive_parameters.closed_current",
+        "raw": null,
+        "value": null,
+        "unit": "%",
+        "source": "unknown"
+      },
+      "2306:00": {
+        "name": "開ループ最大電流比",
+        "esi_name": "Func OpenIMaxPer",
+        "datatype": "uint16",
+        "target": "drive_parameters.open_current",
+        "raw": null,
+        "value": null,
+        "unit": "%",
+        "source": "unknown"
+      },
+      "230B:00": {
+        "name": "指令フィルタ係数",
+        "esi_name": "Func FilterTime",
+        "datatype": "uint16",
+        "target": "drive_parameters.filter",
+        "raw": null,
+        "value": null,
+        "unit": null,
+        "source": "unknown"
+      },
+      "2309:00": {
+        "name": "位置決め完了幅",
+        "esi_name": "Func InPosErr",
+        "datatype": "uint16",
+        "target": "drive_parameters.in_position",
+        "raw": null,
+        "value": null,
+        "unit": null,
+        "source": "unknown"
+      },
+      "2300:00": {
+        "name": "回転方向",
+        "esi_name": "Func DefaultDir",
+        "datatype": "uint16",
+        "target": "drive_parameters.direction",
+        "raw": null,
+        "value": null,
+        "unit": "code",
+        "source": "unknown"
+      },
       "6502:00": {
-        "name": "modes",
+        "name": "対応モード",
         "datatype": "uint32",
         "raw": null,
         "value": null,
@@ -166,7 +296,7 @@
         "source": "unknown"
       },
       "6061:00": {
-        "name": "mode",
+        "name": "現在の制御モード",
         "datatype": "int8",
         "raw": null,
         "value": null,
@@ -174,7 +304,7 @@
         "source": "unknown"
       },
       "6081:00": {
-        "name": "profile_velocity",
+        "name": "PP 設定速度",
         "datatype": "uint32",
         "raw": null,
         "value": null,
@@ -182,7 +312,7 @@
         "source": "unknown"
       },
       "6083:00": {
-        "name": "profile_acceleration",
+        "name": "PP/PV 設定加速度",
         "datatype": "uint32",
         "raw": null,
         "value": null,
@@ -190,7 +320,7 @@
         "source": "unknown"
       },
       "6084:00": {
-        "name": "profile_deceleration",
+        "name": "PP/PV 設定減速度",
         "datatype": "uint32",
         "raw": null,
         "value": null,
@@ -219,16 +349,6 @@
         "unit": "mode id",
         "source": "datasheet"
       }
-    },
-    "coe": {
-      "value": true,
-      "unit": null,
-      "source": "scanned"
-    },
-    "sdo_info": {
-      "value": false,
-      "unit": null,
-      "source": "scanned"
     }
   },
   "capabilities": {
@@ -451,6 +571,41 @@
     "vendor_specific": {
       "value": null,
       "unit": null,
+      "source": "unknown"
+    },
+    "loop_mode": {
+      "value": null,
+      "unit": "code",
+      "source": "unknown"
+    },
+    "csp_limit_alarm": {
+      "value": null,
+      "unit": "code",
+      "source": "unknown"
+    },
+    "limit_stop": {
+      "value": null,
+      "unit": "code",
+      "source": "unknown"
+    },
+    "closed_current": {
+      "value": null,
+      "unit": "%",
+      "source": "unknown"
+    },
+    "open_current": {
+      "value": null,
+      "unit": "%",
+      "source": "unknown"
+    },
+    "in_position": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "direction": {
+      "value": null,
+      "unit": "code",
       "source": "unknown"
     }
   },

@@ -96,3 +96,49 @@ def test_identification():
     bad=new_model(DEVICE)["identified_model"]
     fit_position(rows[:800]+[(i,t,u,-y) for i,t,u,y in rows[800:]],bad)
     assert bad["gain"]["value"] is None
+
+def test_every_scan_refreshes_settings(monkeypatch,tmp_path):
+    from motorlab.inventory import inventory
+    from motorlab.hardware import Hardware
+    from motorlab.runner import Conflict
+    values={"0x2301":2,"0x2302":1000,"0x2303":0,"0x230D":32,"0x607D":-500}
+    def read(args,**kwargs):
+        assert args[1] in ("pdos","upload")
+        if args[-2] not in values:
+            return SimpleNamespace(returncode=1,stderr=b"unsupported")
+        return SimpleNamespace(returncode=0,stdout=str(values[args[-2]]).encode())
+    monkeypatch.setattr("motorlab.inventory.subprocess.run",read)
+    report=dict(devices=[DEVICE],executable="mock",exit_code=0)
+    def scan():
+        return inventory(tmp_path,report,label="A")[0]
+    first=scan()
+    assert first["settings"]["configured_limits"]["current"]["value"]==0
+    assert first["details"]["sdo_objects"]["607D:01"]["raw_number"]==-500
+    assert first["details"]["sdo_objects"]["230D:00"]["value"] is None
+    assert "safety_limits" not in first["settings"]
+    hw=Hardware()
+    hw.scanned=first["settings"]
+    hw.check_scan(dict(pulses_per_rev=1000))
+    with pytest.raises(Conflict):
+        hw.check_scan(dict(pulses_per_rev=5000))
+    values.update({"0x2301":1,"0x2302":5000})
+    second=scan()
+    assert second["settings"]["resolution"]["command_per_rev"]["value"]==5000
+    hw.scanned=second["settings"]
+    with pytest.raises(Conflict):
+        hw.check_scan(dict(pulses_per_rev=5000))
+    values.clear()
+    latest=scan()
+    assert not latest["settings"] and latest["read_errors"]
+    assert latest["details"]["sdo_objects"]["2302:00"]["value"] is None
+    assert len({first["scan"],second["scan"],latest["scan"]})==3
+
+
+def test_unregistered_cia402_uses_only_standard_candidates(monkeypatch):
+    calls=[]
+    def run(args,**kwargs):
+        calls.append(args[-2])
+        return SimpleNamespace(returncode=0,stdout=b"0x00000192 402" if args[-2]=="0x1000" else b"0")
+    monkeypatch.setattr("motorlab.inventory.subprocess.run",run)
+    read_details("tool",DEVICE|dict(coe=True),None,time.monotonic()+5)
+    assert "0x607D" in calls and "0x2302" not in calls

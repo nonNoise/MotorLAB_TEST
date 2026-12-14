@@ -1,0 +1,83 @@
+{
+  "607D:01": {
+    "name": "ソフト位置下限",
+    "datatype": "int32",
+    "optional": true,
+    "raw": null,
+    "value": null,
+    "unit": null,
+    "source": "unknown"
+  },
+  "607D:02": {
+    "name": "ソフト位置上限",
+    "datatype": "int32",
+    "optional": true,
+    "raw": null,
+    "value": null,
+    "unit": null,
+    "source": "unknown"
+  },
+  "607F:00": {
+    "name": "最大プロファイル速度",
+    "datatype": "uint32",
+    "optional": true,
+    "raw": null,
+    "value": null,
+    "unit": null,
+    "source": "unknown"
+  },
+  "6080:00": {
+    "name": "モーター最高速度",
+    "datatype": "uint32",
+    "optional": true,
+    "raw": null,
+    "value": null,
+    "unit": null,
+    "source": "unknown"
+  },
+  "60C5:00": {
+    "name": "最大加速度",
+    "datatype": "uint32",
+    "optional": true,
+    "raw": null,
+    "value": null,
+    "unit": null,
+    "source": "unknown"
+  },
+  "60C6:00": {
+    "name": "最大減速度",
+    "datatype": "uint32",
+    "optional": true,
+    "raw": null,
+    "value": null,
+    "unit": null,
+    "source": "unknown"
+  },
+  "6065:00": {
+    "name": "追従誤差ウィンドウ",
+    "datatype": "uint32",
+    "optional": true,
+    "raw": null,
+    "value": null,
+    "unit": null,
+    "source": "unknown"
+  },
+  "6072:00": {
+    "name": "最大トルク",
+    "datatype": "uint16",
+    "optional": true,
+    "raw": null,
+    "value": null,
+    "unit": null,
+    "source": "unknown"
+  },
+  "6073:00": {
+    "name": "最大電流",
+    "datatype": "uint16",
+    "optional": true,
+    "raw": null,
+    "value": null,
+    "unit": null,
+    "source": "unknown"
+  }
+}

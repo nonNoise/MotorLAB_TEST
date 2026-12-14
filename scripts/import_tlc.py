@@ -48,10 +48,31 @@ def generate(report, esi):
              sdo_info=field(False if re.search(r"Enable SDO Info:\s*no",raw) else None,None,"scanned"))
     c["setup"]=dict(dc_assign=spec(num(dev.findtext("Dc/OpMode/AssignActivate")),"mask"),
                     cycle_ns=field(1000000,"ns","manual"),mode_index=spec(0x6060,"index"),mode=spec(8,"mode id"))
+    objects={o.findtext("Index").upper():o for o in dev.findall(".//Object") if o.findtext("Index")}
+    for index,title,unit,target in [
+        ("2301","運転方式 PA_002（1 開ループ / 2 閉ループ）","code","drive_parameters.loop_mode"),
+        ("2302","指令分解能 PA_003","pulse/rev","resolution.command_per_rev"),
+        ("230C","エンコーダ分解能","counts/rev","resolution.encoder_per_rev"),
+        ("2303","最大実効電流","mA","configured_limits.current"),
+        ("230D","位置偏差アラーム閾値",None,"configured_limits.following_error"),
+        ("2400","CSPリミット警報（0 無効 / 1 有効）","code","drive_parameters.csp_limit_alarm"),
+        ("2402","PP/PVリミット時（0 停止 / 1 急停止）","code","drive_parameters.limit_stop"),
+        ("2305","閉ループ最大電流比","%","drive_parameters.closed_current"),
+        ("2306","開ループ最大電流比","%","drive_parameters.open_current"),
+        ("230B","指令フィルタ係数",None,"drive_parameters.filter"),
+        ("2309","位置決め完了幅",None,"drive_parameters.in_position"),
+        ("2300","回転方向","code","drive_parameters.direction")]:
+        obj=objects["#X"+index]
+        if obj.findtext("Type")!="UINT" or obj.findtext("BitSize")!="16" or "r" not in obj.findtext("Flags/Access"):
+            raise ValueError("SDO definition changed "+index)
+        section,key=target.split(".")
+        m[section].setdefault(key,field(unit=unit))
+        c["sdo_objects"][index+":00"]=dict(name=title,esi_name=obj.findtext("Name"),datatype="uint16",
+                                            target=target,raw=None,**field(unit=unit))
     for obj,desc,typ,unit in [
-        ("6502:00","modes","uint32","mask"),("6061:00","mode","int8","mode id"),
-        ("6081:00","profile_velocity","uint32","pulse/s"),("6083:00","profile_acceleration","uint32","pulse/s²"),
-        ("6084:00","profile_deceleration","uint32","pulse/s²")]:
+        ("6502:00","対応モード","uint32","mask"),("6061:00","現在の制御モード","int8","mode id"),
+        ("6081:00","PP 設定速度","uint32","pulse/s"),("6083:00","PP/PV 設定加速度","uint32","pulse/s²"),
+        ("6084:00","PP/PV 設定減速度","uint32","pulse/s²")]:
         c["sdo_objects"][obj]=dict(name=desc,datatype=typ,raw=None,**field(unit=unit))
     m["capabilities"].update(modes=spec(["CSP","PP","PV","HM"]),variables=spec(["position","velocity","status","mode","error"]),
                              tests=["communication","hold","relative_move"])

@@ -31,12 +31,12 @@ function holdGuide(node,h) {
     <p>軸を停止し、電源を隔離してからアームと負荷を外してください。台座の固定、回転部の保護、可動範囲、独立した非常停止を確認します。ブラウザの停止ボタンは非常停止に使えません。</p>
     <label><input type="checkbox" name="fixture_checked" required> 無負荷、固定、保護、停止手段を確認した</label></fieldset>
     <fieldset hidden><legend>2 / 4　ドライバの設定を読む</legend>
-    <p>メーカーの手順に従い、PCとドライバをUSB接続します。メーカーの調整ソフトで機種と接続ポートを選択し、パラメータを読み取ってください。MotorLabから設定の書き換えは行いません。</p>
+    <p>工程00で取得した値を表示します。未取得の項目はメーカーの調整ソフトで実機の設定を確認してください。</p>
     <label>PA_002　運転モード<select name="pa002" required><option value="">実機の値を選択</option><option value="1">1　開ループ</option><option value="2">2　閉ループ</option></select></label>
-    <p class="hold-note">閉ループは、センサーで実位置を読みながらずれを補正する方式です。工程02は「2」の実機が対象です。資料の初期値は「1」なので、調整ソフトで読み取った値を選んでください。</p>
+    <p class="hold-note">閉ループは、センサーで実位置を読みながらずれを補正する方式です。工程02は「2」の実機が対象です。工程00の運転方式は ${esc(h.scanned?.drive_parameters?.loop_mode?.value??"未取得")} です。</p>
     <p id="hold-mode" role="status"></p>
     <label>PA_003　1回転の指令パルス数（${lo}～${hi}）<input name="pulses_per_rev" type="number" step="1" min="${lo}" max="${hi}" required></label>
-    <div class="hold-note">モーター軸を1回転させる指令の単位数です。メーカー資料の初期値は 10,000 pulse/回転。入力済みの値はCM4の設定で、実機の自動読取値ではありません。</div>
+    <div class="hold-note">モーター軸を1回転させる指令の単位数です。工程00の読取値は ${esc(h.scanned?.resolution?.command_per_rev?.value??"未取得")} です。</div>
     <p id="hold-scale" class="hold-example" aria-live="polite"></p>
     <p>PA_014はセンサーの分解能です。PA_003には転記しません。実機の値を確認できない場合はここで中断してください。</p>
     <a href="https://www.xlichuan.com/product-xq/179.html" target="_blank" rel="noopener noreferrer">メーカー資料「TL57-E 操作手册」3.5節を参照 ↗</a></fieldset>
@@ -65,6 +65,10 @@ function holdGuide(node,h) {
     const current=h.profile?.[el.name];
     if(Number.isInteger(current)&&current>0)el.value=current;
   }
+  const mode=h.scanned?.drive_parameters?.loop_mode?.value;
+  const pulses=h.scanned?.resolution?.command_per_rev?.value;
+  if(mode===1||mode===2)input.pa002.value=String(mode);
+  if(Number.isInteger(pulses))input.pulses_per_rev.value=pulses;
   input.staged_hold_limits.checked=h.staged===true;
   const angle=()=>input.unit.value==='angle';
   function limit(el){
@@ -130,6 +134,8 @@ function holdGuide(node,h) {
     input.pa002.setCustomValidity(msg);
     node.querySelector('#hold-mode').textContent=msg;
   };
+  input.pa002.onchange();
+  units();
   form.onsubmit=async e=>{
     e.preventDefault();
     if(step<3){show(step+1);return;}

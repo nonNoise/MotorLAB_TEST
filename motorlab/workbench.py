@@ -56,13 +56,14 @@ class WorkbenchRunner(DemoRunner):
                             self.discovery["inventory"]=prior["inventory"]
                     else:
                         try:
-                            self.discovery["inventory"]=inventory(self.root,self.discovery,payload.get("asset_id",""),
-                                                                  action=="discover" and payload.get("detailed_scan",False))
+                            self.discovery["inventory"]=inventory(self.root,self.discovery,payload.get("asset_id",""))
                         except OSError as exc:
                             self.discovery.update(ok=False,code="SAVE",message=f"スキャン保存失敗 {exc}")
                 self.revision = uuid.uuid4().hex
                 previous = self.preview
                 self.preview = Hardware() if self.backend=="igh" and self.discovery["ok"] else None
+                if self.preview and self.discovery.get("inventory"):
+                    self.preview.scanned=self.discovery["inventory"][0]["settings"]
                 if action=="setup_confirm" and previous and previous.session_hold and self.preview:
                     if (identity(prior)!=identity(self.discovery) or
                             previous.base_profile!=self.preview.base_profile):

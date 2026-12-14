@@ -70,7 +70,7 @@ class Action(BaseModel):
     config: Config | None = None
     hold: HoldSettings | None = None
     asset_id: str = Field(default="",pattern=r"^[A-Za-z0-9_-]{0,48}$")
-    detailed_scan: bool = Field(default=False,strict=True)
+    detailed_scan: bool = Field(default=True,strict=True)  # Accepted for older clients. Always scan.
 
 
 def client_id(request):

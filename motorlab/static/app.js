@@ -214,6 +214,15 @@ function connectLive(){
 }
 setInterval(()=>{if(socket&&performance.now()-lastFrame>1400&&socket.readyState===WebSocket.OPEN)socket.close();},300);
 connectLive();
+function scanTable(r){
+  const objects=Object.entries(r.details?.sdo_objects||{});
+  if(!objects.length)return '<p>設定値は未取得です。下の読取エラーと機種の対応状況を確認してください。</p>';
+  const count=objects.filter(([,x])=>x.raw_number!=null).length;
+  return `<h4>今回の設定・リミット読取　${count} / ${objects.length} 件</h4>
+    <p>「生値」は単位未確認です。未取得の項目は前回値で補いません。PP/PVの設定値はCSPの上限とは異なります。治具の安全上限は別途確認してください。</p>
+    <div class="report-table-wrap"><table><thead><tr><th>設定項目</th><th>実機読取値</th><th>SDO</th></tr></thead>
+    <tbody>${objects.map(([addr,x])=>`<tr><td>${esc(x.name)}</td><td>${x.value!=null?esc(x.value)+' '+esc(x.unit):x.raw_number!=null?esc(x.raw_number)+'（生値）':'未取得'}</td><td><code>${esc(addr)}</code></td></tr>`).join('')}</tbody></table></div>`;
+}
 function diagnostics(d){
   if(d.simulated)return '<p>'+esc(d.message)+'</p>';
   const hex=n=>'0x'+Number(n).toString(16).padStart(8,'0');
@@ -230,6 +239,7 @@ function diagnostics(d){
       <code>${esc(r.key)}</code>　<a href="/api/scans/${r.scan}">個体スキャンJSON ↓</a>
       <p>${r.known?'登録済み':'新規モデル生成・試験非対応'}　${d.ok?'':'現在は開始不可'}</p>
       <p>${['01 通信','02 保持','03 相対移動'].map((n,i)=>n+' '+(r.tests.includes(['communication','hold','relative_move'][i])?(i?'条件確認が必要':'対応'):'非対応')).join(' ／ ')}</p>
+      ${scanTable(r)}
       <details><summary>機種共通値との差分 ${r.differences.length} 件・取得値・読取エラー ${r.read_errors.length} 件</summary>
       <pre>${esc(JSON.stringify({差分:r.differences,詳細:r.details,読取エラー:r.read_errors},null,2))}</pre></details></section>`).join('')}
     <details ${d.ok?'':'open'}><summary>診断ログ ／ 終了コード ${esc(d.exit_code??'—')}</summary>
@@ -244,24 +254,24 @@ function renderCommissioning(s){
   $('discover').disabled=$('backend').value!==s.backend||locked||s.setup_complete;
   $('setup-confirm').disabled=$('backend').value!==s.backend||locked||s.setup_complete||(s.backend==='igh'&&!s.discovery?.ok);
   $('scan-options').hidden=s.backend==='demo'||s.setup_complete;
-  $('asset-id').disabled=$('detail-scan').disabled=$('discover').disabled;
+  $('asset-id').disabled=$('discover').disabled;
   const scanned=s.discovery?.inventory?.[0];
   if(scanned && s.discovery.devices.length===1 && s.backend==='igh'){
     const disabledBeforeEdit=$('setup-confirm').disabled;
     const checkScan=()=>{
-      const dirty=$('asset-id').value!==scanned.label||$('detail-scan').checked!==scanned.detailed;
+      const dirty=$('asset-id').value!==scanned.label;
       $('setup-confirm').disabled=disabledBeforeEdit||dirty;
-      $('discover').textContent=dirty?'変更を反映して再スキャン':'機器を確認';
+      $('discover').textContent=dirty?'変更を反映して再スキャン':busy?'処理中…':'停止を確認してスキャン';
     };
-    $('asset-id').oninput=$('detail-scan').onchange=checkScan;
+    $('asset-id').oninput=checkScan;
     checkScan();
   }else{
-    $('discover').textContent='機器を確認';
-    $('asset-id').oninput=$('detail-scan').onchange=null;
+    $('discover').textContent=busy?'処理中…':'停止を確認してスキャン';
+    $('asset-id').oninput=null;
   }
   if(!s.discovery&&s.backend==='igh'&&$('scan-options').dataset.reset!=='yes'){
     $('asset-id').value='';
-    $('detail-scan').checked=false;
+
     $('scan-options').dataset.reset='yes';
   }
   if(s.discovery)$('scan-options').dataset.reset='';
@@ -278,7 +288,7 @@ function renderCommissioning(s){
   const key=JSON.stringify([s.backend,d]);
   if($('discovery-result').dataset.key!==key){
     $('discovery-result').dataset.key=key;
-    $('discovery-result').innerHTML=d?diagnostics(d):s.backend==='demo'?'<p>デモでは機器確認を省略できます。「確認完了・OK」で01へ進んでください。</p>':'<p>「機器を確認」を押してMaster 0を読み取ってください。</p>';
+    $('discovery-result').innerHTML=d?diagnostics(d):s.backend==='demo'?'<p>デモでは機器確認を省略できます。「確認完了・OK」で01へ進んでください。</p>':'<p>「停止を確認してスキャン」を押してMaster 0を読み取ってください。</p>';
     if($('diagnostic-download'))$('diagnostic-download').onclick=()=>{
       const link=document.createElement('a');
       link.href=URL.createObjectURL(new Blob([JSON.stringify(d,null,2)],{type:'application/json'}));
@@ -299,7 +309,7 @@ function renderCommissioning(s){
 }
 $('backend').addEventListener('change',()=>{if(state)renderCommissioning(state);});
 $('apply-backend').addEventListener('click',()=>action('backend',{backend:$('backend').value}));
-$('discover').addEventListener('click',()=>$('asset-id').reportValidity()&&action('discover',{asset_id:$('asset-id').value.trim(),detailed_scan:$('detail-scan').checked}));
+$('discover').addEventListener('click',()=>$('asset-id').reportValidity()&&action('discover',{asset_id:$('asset-id').value.trim()}));
 $('setup-confirm').addEventListener('click',()=>action('setup_confirm'));
 $('setup-reset').addEventListener('click',()=>action('setup_reset'));
 

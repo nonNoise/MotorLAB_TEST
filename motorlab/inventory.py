@@ -1,11 +1,12 @@
 """Explicit, stopped-machine inventory. Never performs states/download/reg_write."""
+import json
 import os
 import re
 import subprocess
 import time
 from copy import deepcopy
 
-from .models import KEYS, field, lookup, record_scan
+from .models import MODELS, KEYS, field, lookup, record_scan
 
 
 def parse_pdos(raw):
@@ -48,7 +49,20 @@ def read_details(tool,device,model,deadline):
         comm["pdo_raw"]=field(text,None,"scanned")
         comm["pdo_mapping"]=field(parse_pdos(text),"SM id, PDO index, entries [index, subindex, bit]","scanned")
     objects=deepcopy(model["communication"]["sdo_objects"]) if model else {}
-    if device.get("flag")=="+" and device.get("state") in ("PREOP","SAFEOP","OP"):
+    if device.get("flag")=="+" and device.get("state") in ("PREOP","SAFEOP","OP") and device.get("coe") is not False:
+        cia402=model and model["communication"]["driver"]=="igh_cia402_csp_v1"
+        if not cia402 and device.get("coe"):
+            profile=read("upload","-t","uint32","0x1000","0x00")
+            if profile:
+                comm["device_type_raw"]=field(profile.hex(),"hex of CLI stdout","scanned")
+                match=re.fullmatch(rb"(?:0x[0-9a-fA-F]+\s+)?(\d+)",profile.strip())
+                cia402=bool(match and int(match[1])&0xffff==402)
+        if cia402:
+            optional=json.loads((MODELS/"cia402_limits.json").read_text(encoding="utf8"))
+            for key,item in optional.items():
+                objects.setdefault(key,item)
+        if not objects:
+            errors.append("対応するSDO定義がないため設定値を取得できません。")
         for address,entry in objects.items():
             entry.update(value=None,source="unknown",raw=None)
             if not re.fullmatch("[a-fA-F0-9]{4}:[a-fA-F0-9]{2}",address):
@@ -60,12 +74,21 @@ def read_details(tool,device,model,deadline):
             if data is None:
                 continue
             entry.update(raw=data.hex(),raw_format="hex of IgH CLI stdout",raw_source="scanned")
-            if not typed or not entry.get("unit"):
+            if not typed:
                 continue
             text=data.decode(errors="replace").strip()
             match=re.fullmatch(r"(?:0x[0-9a-fA-F]+\s+)?(-?\d+)",text)
             if match:
-                entry.update(value=int(match[1]),source="scanned")
+                n=int(match[1])
+                bits=int(dtype.split("int")[1])
+                low=0 if dtype.startswith("u") else -(1<<(bits-1))
+                if not low<=n<low+(1<<bits):
+                    errors.append(f"{address} 型の範囲外")
+                    continue
+                entry["raw_number"]=n
+                if not entry.get("unit"):
+                    continue
+                entry.update(value=n,source="scanned")
                 target=entry.get("target","").split(".")
                 if len(target)==2 and target[0] in ("drive_parameters","configured_limits","resolution"):
                     section,key=target
@@ -73,12 +96,16 @@ def read_details(tool,device,model,deadline):
                         details.setdefault(section,{})[key]=field(entry["value"],entry["unit"],"scanned",sdo=address)
             else:
                 errors.append(f"{address} raw only")
+    else:
+        errors.append("AL状態・FlagまたはCoE非対応のためSDO読取を省略しました。")
+        for entry in objects.values():
+            entry.update(value=None,source="unknown",raw=None)
     comm["sdo_objects"]=objects
     device["read_errors"]=errors
     return details
 
 
-def inventory(root,report,label="",detail=False):
+def inventory(root,report,label=""):
     refs=[]
     deadline=time.monotonic()+12
     for dev in report.get("devices",[]):
@@ -90,7 +117,7 @@ def inventory(root,report,label="",detail=False):
         except (ValueError,TypeError):
             continue
         details={}
-        if detail and report.get("executable") and report.get("exit_code")==0:
+        if report.get("executable") and report.get("exit_code")==0:
             details=read_details(report["executable"],device,model,deadline)
         tag=label if len(report["devices"])==1 else ""
         try:
@@ -98,7 +125,8 @@ def inventory(root,report,label="",detail=False):
         except (ValueError,KeyError,TypeError) as exc:
             report.update(ok=False,code="MODEL",message=f"モデル登録失敗 {exc}")
             continue
-        ref.update(label=tag,detailed=detail,position=dev["position"],name=device.get("name") or "Unknown",
+        ref["settings"]={k:v for k,v in details.items() if k!="communication"}
+        ref.update(label=tag,detailed=bool(details),position=dev["position"],name=device.get("name") or "Unknown",
                    read_errors=device.get("read_errors",[]),details=details.get("communication",{}))
         refs.append(ref)
     return refs

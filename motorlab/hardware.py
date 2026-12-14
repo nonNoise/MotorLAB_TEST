@@ -69,6 +69,7 @@ class Hardware:
         self.model = MODEL
         self.supported = supported_tests(self.model)
         self.ref = None
+        self.scanned = {}
         self.analysis = None
         self.kind = 0
         self.passed = -1
@@ -89,7 +90,7 @@ class Hardware:
         self.rest_reference = None
 
     def hold_setup(self):
-        return dict(command_bounds=[COMMAND_MIN,COMMAND_MAX],profile={k:self.profile.get(k) for k in ("pulses_per_rev",*LIMIT_KEYS)},
+        return dict(scanned=self.scanned,command_bounds=[COMMAND_MIN,COMMAND_MAX],profile={k:self.profile.get(k) for k in ("pulses_per_rev",*LIMIT_KEYS)},
                     staged=self.profile.get("staged_hold_limits") is True,
                     enabled=self.profile.get("allow_enable") is True,session_hold=self.session_hold)
 
@@ -98,6 +99,14 @@ class Hardware:
         if self.kind==1 and self.profile.get("staged_hold_limits") is True:
             return [max(1,n*self.target_count//4000) for n in limits]
         return limits
+
+    def check_scan(self, profile):
+        mode=self.scanned.get("drive_parameters",{}).get("loop_mode",{}).get("value")
+        rev=self.scanned.get("resolution",{}).get("command_per_rev",{}).get("value")
+        if mode is not None and mode!=2:
+            raise Conflict("工程00の読取値が閉ループではありません。実機を確認して再スキャンしてください。")
+        if rev is not None and rev!=profile.get("pulses_per_rev"):
+            raise Conflict("指令分解能が工程00の読取値と一致しません。pulses_per_rev を確認してください。")
 
     def apply_hold(self, values):
         if (not values or values.get("fixture_checked") is not True or
@@ -108,6 +117,7 @@ class Hardware:
                        staged_hold_limits=values.get("staged_hold_limits") is True,
                        **{key:values.get(key) for key in fields})
         arguments(1, profile)
+        self.check_scan(profile)
         if not COMMAND_MIN <= profile["pulses_per_rev"] <= COMMAND_MAX:
             raise Conflict("PA_003の実機設定を確認してください。")
         self.profile = profile
@@ -128,6 +138,8 @@ class Hardware:
             if ("communication","hold","relative_move")[self.kind] not in self.supported:
                 raise Conflict("この機種では非対応の試験です。")
             limits = self.current_limits()
+            if self.kind:
+                self.check_scan(self.profile)
             if not path.is_socket():
                 problem = "Cのソケットが見つかりません。Pythonと同じユーザーで ./build/motorlabd を起動し、両端末のパスを確認してください。"
         except OSError as exc:
@@ -140,7 +152,7 @@ class Hardware:
             if self.save_error:
                 problem += f" ／ 保存失敗 {self.save_error}"
             problem += "。現場で停止を確認し、原因を解消してから工程00へ戻ってください。"
-        return dict(kind=self.kind, names=NAMES, analysis=self.analysis, command_bounds=[COMMAND_MIN,COMMAND_MAX],model_ref=self.ref, rest_reference=self.rest_reference if self.kind==1 else None, effective_limits=limits,
+        return dict(kind=self.kind, names=NAMES, scanned=self.scanned, analysis=self.analysis, command_bounds=[COMMAND_MIN,COMMAND_MAX],model_ref=self.ref, rest_reference=self.rest_reference if self.kind==1 else None, effective_limits=limits,
                     staged=self.profile.get("staged_hold_limits") is True, target_count=self.target_count,
                     summary=self.summary if self.run_id else None, hold_counts=HOLD_COUNTS, hold_index=self.hold_index, passed=self.passed, problem=problem, session_hold=self.session_hold, socket_path=str(path), blocked=self.blocked, save_error=self.save_error,
                     profile={k:self.profile.get(k) for k in ("move_pulses","pulses_per_rev",

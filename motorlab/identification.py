@@ -62,7 +62,8 @@ def archive(root,folder,template,ref,meta,rows,kind):
     reason="中断のため同定対象外"
     if kind:
         rev=meta["profile"]["pulses_per_rev"]
-        model["resolution"]["command_per_rev"]=field(rev,"pulse/rev","manual")
+        if model["resolution"]["command_per_rev"]["source"]!="scanned":
+            model["resolution"]["command_per_rev"]=field(rev,"pulse/rev","manual")
         for key,k,unit in (("travel","max_travel_pulses","pulse"),("velocity","max_velocity_pps","pulse/s"),
                            ("following_error","max_following_pulses","pulse")):
             model["safety_limits"][key]=field(meta["profile"][k],unit,"manual")

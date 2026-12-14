@@ -105,7 +105,7 @@ def probe_igh():
     if device["master"]!=0 or device["position"]!=0:
         return fail("POSITION", "接続位置が異なります。", "Master 0・位置0の構成を確認してください。")
     if device["flag"]!="+" or device["state"] not in ("PREOP","SAFEOP","OP"):
-        return fail("AL_STATE", f"AL状態 {device['state']} / Flag {device['flag']}", "PREOP・SAFEOP・OPかつFlag + が必要です。ドライブの異常表示を確認してください。")
+        return fail("AL_STATE", f"AL状態 {device['state']} / Flag {device['flag']}", "PREOP・SAFEOP・OPかつFlag + が必要です。停止とドライブ表示を確認し、C起動時の[BOOT]ログを確認してください。[IDLE]後に「機器を確認」を押してください。")
     result.update(ok=True, code="OK", message="TLC57-Eを確認しました。", hint="確認完了・OKで再照合して01へ進みます。")
     return result
 

@@ -15,8 +15,7 @@
 #include <unistd.h>
 
 #define PERIOD 1000000LL
-#define VENDOR 0xa79
-#define PRODUCT 0x3000
+#include "startup.h"
 static volatile sig_atomic_t interrupted;
 static void cancel(int sig) { (void)sig; interrupted=1; }
 static int64_t now_ns(void) {
@@ -64,7 +63,7 @@ int run_engine(const int args[5],int monitor,int wave) {
     CHECK(ecrt_master_get_slave(m,0,&si),66);
     diagnostic("[SLAVE] vendor=0x%x product=0x%x revision=%u error=%u",
                si.vendor_id,si.product_code,si.revision_number,(unsigned)si.error_flag);
-    if (si.vendor_id!=VENDOR || si.product_code!=PRODUCT || si.revision_number!=1 || si.error_flag) return 66;
+    if (!matches(si.vendor_id,si.product_code,si.revision_number) || si.error_flag) return 66;
     diagnostic("[CONFIG] PDO / DC 1ms / SDO 0x6060");
     ec_domain_t *d=ecrt_master_create_domain(m);
     if (!d) {diagnostic("[ERROR] ecrt_master_create_domain");return 67;}

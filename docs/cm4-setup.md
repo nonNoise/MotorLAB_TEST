@@ -43,7 +43,17 @@ Pythonも工程00と試験直前にIgH CLIを使います。CとPythonを別ユ�
 
 ## 3. CエンジンとWebサーバーを別々に起動する
 
-同じユーザーで2つの端末を用意します。Cの起動だけでは励磁せず、試験開始までマスターを占有しません。以前の build/tlc57e は使用しません。
+同じユーザーで2つの端末を用意します。Cは必要な初期化の間だけマスターを確保し、待機中は解放します。以前の build/tlc57e は使用しません。
+
+<a id="boot"></a>
+
+### 起動ログの確認
+
+- 起動前に停止・固定を現場で確認してください。起動時の初期化はEtherCATの通信状態が対象です。ドライブのアラーム解除や停止確認を代行しません。
+- Master 0、位置0のTLC57-E Rev.1が1台だけで、リンク確立・スキャン完了の場合に進みます。正常なPREOP、SAFEOP、OPでは状態要求を送りません。正常なINITはPREOPを要求します。
+- INIT、PREOP、SAFEOPのエラーでは、[AL Status Code 0x0134](https://infosys.beckhoff.com/content/1033/ethercatsystem/2469080715.html) の読取結果を端末に出し、[IgH CLI](https://docs.etherlab.org/ethercat/1.6/pdf/ethercat_doc.pdf) でINITとPREOPを順に要求します。PATHにethercatとtimeoutが必要です。マスター確保時にPREOPへ復帰した場合は追加の状態変更を省きます。各要求後は最大約5秒、50ms間隔で3回連続の状態一致とFlag +を確認します。OPの異常時や不明な状態では自動復旧しません。
+- 初期化失敗時は `[BOOT]` の全行とAL Status Code、`ethercat slaves -m 0 -v` および `sudo journalctl -k -b | grep -i ethercat | tail -50` を確認してください。IgHのFlag Eだけでは異常の原因を特定できません。
+- `[IDLE]` 後は工程00の「機器を確認」を再実行します。Cの起動だけで工程00は完了しません。
 
 端末1で実行します。
 

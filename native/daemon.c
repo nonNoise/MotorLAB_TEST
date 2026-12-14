@@ -19,6 +19,9 @@
 #include <time.h>
 #include <unistd.h>
 #include "engine.h"
+#ifndef MOCK_ENGINE
+#include "startup.h"
+#endif
 
 static volatile sig_atomic_t quitting;
 static void quit(int sig) { (void)sig; quitting=1; }
@@ -213,6 +216,13 @@ int main(void) {
     struct sockaddr_un addr={.sun_family=AF_UNIX,.sun_path="control.sock"};
     int listener=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0);
     unlink(addr.sun_path);
+#ifndef MOCK_ENGINE
+    if (startup(&quitting) || quitting) {
+        fprintf(stderr,"[BOOT] 初期化未完了。試験を受け付けません。機器・IgHログを確認してください。\n");
+        return 1;
+    }
+    fprintf(stderr,"[BOOT] 確認完了。工程00で機器を再確認してください。\n");
+#endif
     if (listener<0 || bind(listener,(struct sockaddr*)&addr,sizeof addr) || listen(listener,2)) {
         perror("control.sock");return 1;
     }

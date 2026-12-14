@@ -44,3 +44,13 @@
 .hold-plan caption{text-align:left;font-weight:700;padding:10px 0}
 .hold-plan td,.hold-plan th{white-space:nowrap;border-bottom:1px solid #d6e3da}
 .hold-plan [aria-current]{background:#e1f3e9;color:#105747;font-weight:700}
+
+.hold-field{display:grid;grid-template-columns:minmax(175px,30%) 1fr;gap:16px;margin:12px 0;padding:16px;background:white;border:1px solid #d6e3da;border-radius:8px;line-height:1.6}
+.hold-field label{margin:0;font-weight:700}
+.hold-field input[type=number]{box-sizing:border-box}
+.hold-note,.hold-example,.hold-baseline,.hold-help{line-height:1.65;font-size:14px}
+.hold-note{color:#495f59;margin:5px 0}
+.hold-example{color:#205378;padding:7px 10px;background:#eef6fc;border-radius:5px;margin-top:7px}
+.hold-baseline{background:#e3f3ed;color:#114d41;border-radius:6px;padding:12px 16px;margin:12px 0}
+.hold-help summary{cursor:pointer;color:#116755;font-weight:700;padding:8px 0}
+@media(max-width:760px){.hold-field{grid-template-columns:1fr;gap:8px;padding:12px}.hold-guide{padding:12px}}

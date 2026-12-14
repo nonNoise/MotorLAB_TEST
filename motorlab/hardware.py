@@ -78,6 +78,7 @@ class Hardware:
         self.exit_code = None
         self.save_error = ""
         self.draft = None
+        self.rest_reference = None
 
     def hold_setup(self):
         return dict(profile={k:self.profile.get(k) for k in ("pulses_per_rev",*LIMIT_KEYS)},
@@ -131,7 +132,7 @@ class Hardware:
             if self.save_error:
                 problem += f" ／ 保存失敗 {self.save_error}"
             problem += "。現場で停止を確認し、原因を解消してから工程00へ戻ってください。"
-        return dict(kind=self.kind, names=NAMES, effective_limits=limits,
+        return dict(kind=self.kind, names=NAMES, rest_reference=self.rest_reference if self.kind==1 else None, effective_limits=limits,
                     staged=self.profile.get("staged_hold_limits") is True, target_count=self.target_count,
                     summary=self.summary if self.run_id else None, hold_counts=HOLD_COUNTS, hold_index=self.hold_index, passed=self.passed, problem=problem, hold_draft=self.draft if self.kind==1 else None, socket_path=str(path), blocked=self.blocked, save_error=self.save_error,
                     profile={k:self.profile.get(k) for k in ("move_pulses","pulses_per_rev",
@@ -232,6 +233,12 @@ class Hardware:
             self.blocked=True
             self.save_error=str(exc)
             ok=False
+        if self.kind==0:
+            self.rest_reference = None
+            if ok:
+                start = self.rows[0][3]
+                self.rest_reference = dict(start=start, travel=max(abs(row[3]-start) for row in self.rows),
+                                           span=self.summary["span"], speed=self.summary["speed"])
         if self.kind==1 and self.hold_index<len(HOLD_COUNTS)-1:
             self.passed=0
         else:

@@ -1,3 +1,25 @@
+// Numerical illustrations are never copied into the configuration.
+function restReference(b){
+  return b?`<div class="hold-baseline"><strong>工程01の実測 ｜ 励磁指令なし</strong>
+    <div>開始位置 ${b.start} pulse ／ 開始位置からの最大変化 ${b.travel} pulse ／ 最大速度 ${b.speed} pulse/s</div>
+    <div>位置の振れ幅（最大 − 最小）は ${b.span} pulse。保持中の偏差は工程02で初めて測れます。静止時の値は許容上限に使えません。</div></div>`:'';
+}
+
+const holdFields=[
+  ['max_travel_pulses','移動上限','試験を始めた位置から、軸がどれだけ動いたか。正転と逆転の両方を監視します。','軸が干渉せずに動ける範囲を両方向で確認し、設備で決めた監視値を使います。'],
+  ['max_velocity_pps','速度上限','軸の実際の回転の速さです。短い距離でも急に動けば検出できます。','モーター軸と取り付け部に許される試験中の回転速度を確認します。rpmは1分あたりの回転数です。'],
+  ['max_following_pulses','許容偏差','その瞬間の目標位置と、軸の実際の位置のずれです。','保持に必要な位置精度と、設備で許容する位置ずれを確認します。ドライバのアラーム設定とは別です。']
+];
+function holdExamples(rev){
+  const fmt=n=>n.toLocaleString('ja-JP',{maximumFractionDigits:5});
+  const deg=n=>fmt(360*n/rev)+'°';
+  return [
+    `開始位置が −3003 で、現在位置が −3000 なら、移動量は 3 pulse（${deg(3)}）です。`,
+    `100 pulse/s なら ${fmt(100*60/rev)} rpm（毎秒 ${deg(100)}）です。保持の目標速度は 0 です。`,
+    `目標が −3003 で、現在位置が −3000 なら、偏差の大きさは 3 pulse（${deg(3)}）です。`
+  ];
+}
+
 // Preparation only. Activation remains a separate CM4 operator action.
 function holdGuide(node,h) {
   const draft=h.hold_draft;
@@ -18,6 +40,8 @@ sh scripts/start-igh.sh</pre>
     return;
   }
   node.innerHTML=`<h3>現在位置保持の準備</h3>
+    <p>工程02は、いま軸がある位置を目標にして、励磁したときにその位置を保てるか調べます。回転の指令量はゼロです。設定する3つの上限は、想定外の動きが出たときに試験を中断するために使います。</p>
+    ${restReference(h.rest_reference)}
     <form id="hold-form">
     <fieldset><legend>1 / 4　機械と停止手段</legend>
     <p>軸を停止し、電源を隔離してからアームと負荷を外してください。台座の固定、回転部の保護、可動範囲、独立した非常停止を確認します。ブラウザの停止ボタンは非常停止に使えません。</p>
@@ -25,17 +49,24 @@ sh scripts/start-igh.sh</pre>
     <fieldset hidden><legend>2 / 4　TLC57-Eの設定を読む</legend>
     <p>メーカーの手順に従い、PCとドライバをUSB接続します。力川の調整ソフトでEtherCAT機種とCOMポートを選択し、パラメータを読み取ってください。MotorLabから設定の書き換えは行いません。</p>
     <label>PA_002　運転モード<select name="pa002" required><option value="">実機の値を選択</option><option value="1">1　開ループ</option><option value="2">2　閉ループ</option></select></label>
+    <p class="hold-note">閉ループは、センサーで実位置を読みながらずれを補正する方式です。工程02は「2」の実機が対象です。資料の初期値は「1」なので、調整ソフトで読み取った値を選んでください。</p>
     <p id="hold-mode" role="status"></p>
     <label>PA_003　1回転の指令パルス数（400～51200）<input name="pulses_per_rev" type="number" step="1" min="400" max="51200" required></label>
-    <p>PA_014はエンコーダ分解能です。PA_003とは別の値です。読み取れない場合はここで中断してください。</p></fieldset>
+    <div class="hold-note">モーター軸を1回転させる指令の単位数です。メーカー資料の初期値は 10,000 pulse/回転。入力済みの値はCM4の設定で、実機の自動読取値ではありません。</div>
+    <p id="hold-scale" class="hold-example" aria-live="polite"></p>
+    <p>PA_014はセンサーの分解能です。PA_003には転記しません。実機の値を確認できない場合はここで中断してください。</p>
+    <a href="https://www.xlichuan.com/product-xq/179.html" target="_blank" rel="noopener noreferrer">メーカー資料「TL57-E 操作手册」3.5節を参照 ↗</a></fieldset>
     <fieldset hidden><legend>3 / 4　設備で確認済みの監視上限</legend>
-    <p>監視上限はモーターを動かす指令値ではありません。次の3つは、異常な動きを検出して中断するための値です。試験が止まったときは上限を広げる前に原因を確認してください。</p>
-    <p>軸・治具の許容範囲と指令・実位置の単位や向き、通信ウォッチドッグを確認します。01の静止データから上限は決められません。不明な場合は空欄のまま進めず、設備の仕様を確認してください。</p>
+    <p>各上限を超えると中断します。保持中は目標が開始位置のままなので、移動量と偏差は同じ大きさになり、2つのうち小さい上限が先に効きます。</p>
+    <p class="hold-note">以下の「計算例」は単位の読み方を示す架空の数値です。推奨値ではありません。指令と実位置の単位・向き、通信ウォッチドッグを確認し、設備の許容値が不明なら入力を保留してください。</p>
     <label>入力単位（変更すると下の3項目をクリアします）<select name="unit"><option value="pulse">パルス・パルス毎秒</option><option value="angle">モーター軸の角度・毎分回転数</option></select></label>
-    ${[['max_travel_pulses','開始位置からどこまで動いたら中断するか'],['max_velocity_pps','どれだけ速くなったら中断するか'],['max_following_pulses','目標位置と実際の位置のずれをどこまで許すか']].map(([key,label],i)=>`<label>${label}（<span data-unit>${i===1?'pulse/s':'pulse'}</span>）<input type="number" name="${key}" min="1" step="1" max="2147483647" required></label>`).join('')}
+    ${holdFields.map(([key,label,meaning,source],i)=>`<div class="hold-field">
+      <label>${label}（<span data-unit>${i===1?'pulse/s':'pulse'}</span>）<input type="number" name="${key}" min="1" step="1" max="2147483647" required aria-describedby="help-${key}"></label>
+      <div id="help-${key}"><strong>${meaning}</strong><div class="hold-note">${source}</div>
+      <div class="hold-example" data-example></div></div></div>`).join('')}
     <p id="hold-units" class="diagnosis" aria-live="polite"></p>
     <label><input type="checkbox" name="staged_hold_limits"> 工程02の監視上限を段階的に広げる</label>
-    <p>選択すると、確認した最大値の1/8、1/4、1/2、全量の順になります。各段階で停止し、毎回OKが必要です。異常時は次に進みません。未選択なら全段階で固定です。</p>
+    <p>選択すると、0.5秒では入力値の1/8、1秒では1/4、2秒では1/2、4秒では全量を監視上限にします（端数切り捨て、最小1）。各段階で停止とOKが必要です。異常時は上限を広げず原因を確認してください。未選択なら全段階で固定です。</p>
     <p>ソフト監視用の値です。機械端での停止を保証しません。</p></fieldset>
     <fieldset hidden><legend>4 / 4　設定案の確認</legend>
     <p id="hold-review"></p><div id="hold-preview"></div>
@@ -62,7 +93,15 @@ sh scripts/start-igh.sh</pre>
   }
   function units(){
     const rev=input.pulses_per_rev.valueAsNumber;
-    if(!Number.isInteger(rev)||rev<400||rev>51200)return;
+    const scale=node.querySelector('#hold-scale');
+    if(!Number.isInteger(rev)||rev<400||rev>51200){
+      scale.textContent='換算例　1,000 pulse/回転なら1 pulseは0.36°、10,000なら0.036°です。';
+      return;
+    }
+    const per=(360/rev).toLocaleString('ja-JP',{maximumFractionDigits:5});
+    scale.textContent=`入力値で換算　1 pulse ≈ ${per}° ／ 1回転（360°）＝ ${rev.toLocaleString('ja-JP')} pulse`;
+    const examples=holdExamples(rev);
+    node.querySelectorAll('[data-example]').forEach((el,i)=>el.textContent='計算例　'+examples[i]);
     const values=limits.map((el,i)=>{
       const n=limit(el);
       const bad=!Number.isInteger(n)||n<1||n>2147483647;
@@ -89,7 +128,7 @@ sh scripts/start-igh.sh</pre>
   function show(index){
     step=index;
     fields.forEach((f,i)=>{f.hidden=f.disabled=i!==step;});
-    if(step===2)units();
+    if(step===1||step===2)units();
     back.hidden=!step;
     next.textContent=step===3?'CM4に設定案を保存':'確認完了・OK → 次へ';
     input.limits_checked.checked=false;
@@ -131,7 +170,11 @@ function holdTable(p,staged,index=-1){
     }).join('');
     return `<tr ${i===index?'aria-current="step"':''}><th>${i===index?'今回 ':''}${seconds}秒</th>${cells}</tr>`;
   }).join('');
-  return `<div class="report-table-wrap"><table class="hold-plan"><caption>工程02の監視上限（${staged?'段階式':'固定'}） ／ 1回転 ${rev} pulse</caption>
+  const examples=holdExamples(rev);
+  const help=`<details class="hold-help"><summary>移動上限・速度上限・許容偏差の意味と計算例</summary>
+    <p>1回転 ${rev} pulse として換算した例です。推奨設定ではありません。位置保持では目標と開始位置が同じなので、移動量と偏差も同じ大きさになります。</p>
+    ${holdFields.map(([,title,meaning],i)=>`<p><strong>${title}</strong>　${meaning}<br>${examples[i]}</p>`).join('')}</details>`;
+  return `${help}<div class="report-table-wrap"><table class="hold-plan"><caption>工程02の監視上限（${staged?'段階式':'固定'}） ／ 1回転 ${rev} pulse</caption>
     <thead><tr><th>記録時間</th><th>移動上限</th><th>速度上限</th><th>許容偏差</th></tr></thead><tbody>${rows}</tbody></table></div>
     ${max[0]>=rev||max[2]>=rev?'<p class="diagnosis failed">移動上限または許容偏差が1回転以上です。保持中にここまでずれても上限を超えない設定です。機械の可動範囲と照合してください。</p>':''}`;
 }

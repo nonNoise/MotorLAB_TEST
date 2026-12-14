@@ -267,3 +267,24 @@ def test_staged_hold_limits(bench):
         assert h.info()["effective_limits"]==limits
     h.kind=2
     assert h.current_limits()==[1000,31,1]
+
+
+def test_reference_uses_measured_rest_and_clears_on_failure(bench):
+    r,act=bench
+    act("hw_confirm")
+    act("hw_start")
+    r.hw.reader.join()
+    for i,position in enumerate((-2,6,10)):
+        row=r.hw.rows[i]
+        r.hw.rows[i]=(*row[:3],position,*row[4:])
+    r.tick()
+    info=act("hw_select",step=1)["hardware"]
+    assert info["rest_reference"]==dict(start=-2,span=12,travel=12,speed=0)
+    assert r.hw.profile==PROFILE
+    act("hw_select",step=0)
+    act("hw_confirm")
+    act("hw_start")
+    r.hw.reader.join()
+    r.hw.process.code=14
+    r.tick()
+    assert r.hw.rest_reference is None

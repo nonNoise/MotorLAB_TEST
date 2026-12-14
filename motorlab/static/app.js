@@ -332,6 +332,7 @@ function renderHardware(s){
       ${!guide&&!running&&blocked&&!h.blocked?'<button type="button" id="hw-refresh" class="button secondary">状態を再確認</button>':''}
     </div>
     ${h.kind===1 && !running && !h.blocked?`<p class="diagnosis">工程02は SW=0x0231 からも励磁します。軸を無負荷にし、固定・保護・独立停止を確認してください。現在位置を保ち、保持中のデータを${seconds}秒分記録します。終了時の運転許可OFFは電源遮断を意味しません。</p>`:''}
+    ${hold&&!guide&&s.hardware_state==="SETUP"?restReference(h.rest_reference):""}
     ${hold&&!guide?`<ol class="hold-steps" aria-label="保持時間">${h.hold_counts.map((n,i)=>
         `<li ${i===h.hold_index?'aria-current="step"':''}>${i<h.hold_index || (i===h.hold_index&&s.hardware_state==='RESULT')?'✓ ':''}${n/1000} 秒</li>`).join('')}</ol>
       <p>各段階で停止します。時間を延ばしても移動指令はゼロのままです。${h.staged?'確認済みの最大値まで、段階ごとに監視上限が変わります。次の値を確認してからOKを押してください。':'監視上限は固定です。'}</p>

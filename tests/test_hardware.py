@@ -156,3 +156,13 @@ def test_communication_only_statusword(bench,status,speed,valid):
     assert r.hw.passed==(0 if valid else -1)
     if valid:
         assert "運転許可OFF" in r.hw.stop and "電源遮断は未確認" in r.hw.stop
+
+
+def test_hold_lists_only_missing_profile_fields():
+    with pytest.raises(Conflict) as failure:
+        hardware.arguments(1,dict(allow_enable=False,max_velocity_pps=100))
+    message = str(failure.value)
+    for key in ("allow_enable","pulses_per_rev","max_travel_pulses","max_following_pulses"):
+        assert key in message
+    assert "max_velocity_pps" not in message and "move_pulses" not in message
+    assert hardware.arguments(1,PROFILE | dict(move_pulses=None))[1]==0

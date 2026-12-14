@@ -306,7 +306,7 @@ function renderHardware(s){
   const h=s.hardware, panel=$('hardware-pending');
   if(!h){hardwareKey='';panel.replaceChildren();return;}
   const running=s.hardware_state==='RUNNING';
-  const key=[s.revision,s.hardware_state,s.can_control,busy,online,h.message,h.problem,h.socket_path,h.blocked].join('|');
+  const key=[s.revision,s.hardware_state,s.can_control,busy,online,h.message,h.problem,h.socket_path,s.discovery?.profile,h.blocked].join('|');
   if(key!==hardwareKey){
     const blocked=!online?'WebSocket切断中。自動再接続を待っています。':
       !s.can_control?'閲覧専用です。操作中の別タブを閉じると、試験停止中は約5秒で操作可能になります。':h.problem;
@@ -319,12 +319,15 @@ function renderHardware(s){
     <div id="hw-select" class="backend-controls"></div>
     <div class="diagnosis ${blocked?'failed':'passed'}" role="status">
       <strong>${esc(next)}</strong>
+      <div>Pythonの機器設定　<code>${esc(s.discovery?.profile||'未指定')}</code></div>
+      ${h.kind && h.problem && !h.blocked && /allow_enable|pulses_per_rev|max_/.test(h.problem)?
+        '<p>CM4でCとPythonの両方に同じ設定ファイルを指定してください（MOTORLAB_DEVICE_PROFILE）。設定変更後は工程00から再確認し、01を再実行します。</p>':''}
       <div>Pythonの接続先　<code>${esc(h.socket_path)}</code></div>
       ${!running&&blocked&&!h.blocked?'<button type="button" id="hw-refresh" class="button secondary">状態を再確認</button>':''}
     </div>
     <p>無負荷専用。通信試験ではOPへ移行し、制御語をゼロに保ちます。電圧がかかっている場合があります。独立した非常停止を用意してください。</p>
-    ${h.kind?`<p>移動量 ${h.profile.move_pulses??'未設定'} pulse ／ 1回転 ${h.profile.pulses_per_rev??'未設定'} pulse<br>
-    移動上限 ${h.profile.max_travel_pulses??'—'} pulse ／ 速度上限 ${h.profile.max_velocity_pps??'—'} pulse/s ／ 偏差上限 ${h.profile.max_following_pulses??'—'} pulse</p>` : ''}
+    ${h.kind?`<p>${h.kind===2?'移動量 '+esc(h.profile.move_pulses??'未設定')+' pulse ／ ':''}1回転 ${esc(h.profile.pulses_per_rev??'未設定')} pulse<br>
+    移動上限 ${esc(h.profile.max_travel_pulses??'—')} pulse ／ 速度上限 ${esc(h.profile.max_velocity_pps??'—')} pulse/s ／ 偏差上限 ${esc(h.profile.max_following_pulses??'—')} pulse</p>` : ''}
     ${h.run_id&&!h.blocked?`<p>${esc(h.message)} · ${esc(h.stop)}</p>`:''}
     <div id="hw-data" class="state-detail"></div><div id="hw-controls" class="backend-controls"></div>
     <p id="hw-links"></p><div id="hw-plot"></div>`;

@@ -41,10 +41,17 @@ def arguments(kind, p):
         raise Conflict("試験種別が不正です。")
     if kind == 0:
         return [0,0,2147483647,2147483647,2147483647]
-    limits = [p.get(k) for k in ("max_travel_pulses","max_velocity_pps","max_following_pulses")]
-    if p.get("allow_enable") is not True or any(type(v) is not int or not 0<v<=2147483647
-                                               for v in [*limits,p.get("pulses_per_rev")]):
-        raise Conflict("CM4側で換算値・許容範囲・励磁許可を設定してください。")
+    names = ("max_travel_pulses", "max_velocity_pps", "max_following_pulses")
+    invalid = [key for key in ("pulses_per_rev", *names)
+               if type(p.get(key)) is not int or not 0 < p[key] <= 2147483647]
+    problems = []
+    if invalid:
+        problems.append("未設定または正の整数が必要な項目 " + "、".join(invalid))
+    if p.get("allow_enable") is not True:
+        problems.append("励磁許可なし（allow_enable）。実機の条件確認が必要です。")
+    if problems:
+        raise Conflict(" ／ ".join(problems))
+    limits = [p[key] for key in names]
     delta = p.get("move_pulses") if kind==2 else 0
     if type(delta) is not int or (kind==2 and not delta) or abs(delta)>=limits[0] or 2*abs(delta)>limits[1]:
         raise Conflict("移動量と位置・速度の上限を確認してください。")

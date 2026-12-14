@@ -4,6 +4,12 @@ static inline int valid_samples(int kind,int count) {
     return count==4000 || (kind==1 && (count==500 || count==1000 || count==2000));
 }
 
+// 500, 1000, 2000 and 4000 samples give 1/8, 1/4, 1/2 and full scale.
+static inline int hold_limit(int ceiling,int count) {
+    int scaled=(int)((long long)ceiling*count/4000);
+    return scaled>0?scaled:1;
+}
+
 enum phase { WAIT, READY, SWITCH, ENABLE, RECORD, STOP };
 // CiA 402 statusword 6041h. Bit 4 (voltage enabled) is independent of the
 // state mask. None of these predicates verifies physical isolation.

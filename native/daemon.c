@@ -92,7 +92,16 @@ static int approved(json_t *args,int a[6]) {
     for (int i=1;i<5;i++) {
         if (i==1 && a[0]==1) { if (a[i]) ok=0; continue; }
         json_t *v=json_object_get(p,keys[i-1]);
-        if (!json_is_integer(v) || json_integer_value(v)!=a[i]) ok=0;
+        if (!json_is_integer(v) || json_integer_value(v)>INT_MAX || json_integer_value(v)<-INT_MAX) {
+            ok=0;
+            continue;
+        }
+        int expected=(int)json_integer_value(v);
+        if (a[0]==1 && json_is_true(json_object_get(p,"staged_hold_limits"))) {
+            if (expected<1) ok=0;
+            expected=hold_limit(expected,a[5]);
+        }
+        if (expected!=a[i]) ok=0;
     }
     json_decref(p);
     return ok && a[2]>0 && a[3]>0 && a[4]>0 && abs(a[1])<a[2] &&

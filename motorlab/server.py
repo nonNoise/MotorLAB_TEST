@@ -51,6 +51,7 @@ class Config(BaseModel):
 
 class HoldDraft(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+    staged_hold_limits: bool = False
     fixture_checked: bool
     limits_checked: bool
     pa002: int

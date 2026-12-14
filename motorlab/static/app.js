@@ -260,6 +260,7 @@ function renderCommissioning(s){
   const pending=$('backend').value!==s.backend;
   $('setup-status').textContent=!online?'通信切断':!s.can_control?'閲覧専用':pending?'「モードを適用」を押してください':busy?'確認中…':s.setup_complete?'確認完了':d?.ok?'OK待ち':d?'確認失敗 · '+d.code:'未確認';
   $('discovery-result').hidden=pending;
+  setupProfile(s,pending);
   if(pending)$('backend-availability').textContent='選択したモードはまだ適用されていません。上の「モードを適用」を押してください。';
   document.querySelector('.content-grid').hidden=!s.setup_complete||s.backend==='igh';
   $('phase-list').hidden=!s.setup_complete||s.backend==='igh';
@@ -333,12 +334,13 @@ function renderHardware(s){
     ${h.kind===1 && !running && !h.blocked?`<p class="diagnosis">工程02は SW=0x0231 からも励磁します。軸を無負荷にし、固定・保護・独立停止を確認してください。現在位置を保ち、保持中のデータを${seconds}秒分記録します。終了時の運転許可OFFは電源遮断を意味しません。</p>`:''}
     ${hold&&!guide?`<ol class="hold-steps" aria-label="保持時間">${h.hold_counts.map((n,i)=>
         `<li ${i===h.hold_index?'aria-current="step"':''}>${i<h.hold_index || (i===h.hold_index&&s.hardware_state==='RESULT')?'✓ ':''}${n/1000} 秒</li>`).join('')}</ol>
-      <p>各段階で停止します。時間を延ばしても移動指令はゼロのままです。監視上限も変わりません。</p>
+      <p>各段階で停止します。時間を延ばしても移動指令はゼロのままです。${h.staged?'確認済みの最大値まで、段階ごとに監視上限が変わります。次の値を確認してからOKを押してください。':'監視上限は固定です。'}</p>
       ${h.summary?`<p class="diagnosis">記録 ${h.count}点 ／ 位置の振れ幅 ${h.summary.span} pulse ／ 最大偏差 ${h.summary.error} pulse ／ 最大速度 ${h.summary.speed} pulse/s</p>`:''}`:''}
-    <div id="hold-guide" hidden></div>
+    <div id="hold-guide" class="hold-guide" hidden></div>
     <p>無負荷専用。通信試験ではOPへ移行し、制御語をゼロに保ちます。電圧がかかっている場合があります。独立した非常停止を用意してください。</p>
+    ${hold&&!guide&&h.effective_limits?holdTable(h.profile,h.staged,h.hold_index):''}
     ${h.kind&&!guide?`<p>${h.kind===2?'移動量 '+esc(h.profile.move_pulses??'未設定')+' pulse ／ ':''}1回転 ${esc(h.profile.pulses_per_rev??'未設定')} pulse<br>
-    移動上限 ${esc(h.profile.max_travel_pulses??'—')} pulse ／ 速度上限 ${esc(h.profile.max_velocity_pps??'—')} pulse/s ／ 偏差上限 ${esc(h.profile.max_following_pulses??'—')} pulse</p>` : ''}
+    ${hold&&h.staged?'設定ファイルの最大値 ／ ':''}移動上限 ${esc(h.profile.max_travel_pulses??'—')} pulse ／ 速度上限 ${esc(h.profile.max_velocity_pps??'—')} pulse/s ／ 偏差上限 ${esc(h.profile.max_following_pulses??'—')} pulse</p>` : ''}
     ${h.run_id&&!h.blocked?`<p>${esc(h.message)} · ${esc(h.stop)}</p>`:''}
     <div id="hw-data" class="state-detail"></div><div id="hw-controls" class="backend-controls"></div>
     <p id="hw-links"></p><div id="hw-plot"></div>`;

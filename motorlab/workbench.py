@@ -9,6 +9,7 @@ from .runner import DemoRunner, Conflict
 
 class WorkbenchRunner(DemoRunner):
     def __init__(self, root):
+        self.preview = None
         self.hw = None
         self.backend = "demo"
         self.setup_complete = False
@@ -28,6 +29,7 @@ class WorkbenchRunner(DemoRunner):
                     raise Conflict("デモまたはIgHを選択してください。")
                 if backend == "igh" and not igh_availability()["available"]:
                     raise Conflict("この環境ではIgHを利用できません。デモを選択してください。")
+                self.preview = None
                 self.hw = None
                 self.backend = backend
                 self.setup_complete = False
@@ -43,11 +45,17 @@ class WorkbenchRunner(DemoRunner):
                 # Re-read at OK: an old successful scan cannot authorize progression.
                 self.discovery = probe_demo() if self.backend == "demo" else probe_igh()
                 self.revision = uuid.uuid4().hex
+                self.preview = Hardware() if self.backend=="igh" and self.discovery["ok"] else None
                 if action == "setup_confirm" and self.discovery["ok"]:
                     if self.backend == "igh":
-                        self.hw = Hardware()
+                        self.hw,self.preview = self.preview,None
                     self.setup_complete = True
                 self.last_seen = __import__("time").monotonic()
+            elif action=="stage_hold" and not self.setup_complete:
+                if self.backend!="igh" or self.preview is None or not self.discovery["ok"]:
+                    raise Conflict("工程00で機器を確認してから設定してください。")
+                self.preview.stage_hold(self.root,payload.get("hold"))
+                self._invalidate()
             else:
                 if not self.setup_complete:
                     raise Conflict("工程00の機器確認と確認完了・OKが必要です。")
@@ -109,7 +117,8 @@ class WorkbenchRunner(DemoRunner):
                           discovery=self.discovery, motion_available=self.backend == "demo",
                           igh=igh_availability())
             if not self.setup_complete:
-                result.update(state="COMMISSIONING", message="工程00：セットアップと機器確認を完了してください。")
+                result.update(state="COMMISSIONING", hold_setup=self.preview.hold_setup() if self.preview else None,
+                              message="工程00：セットアップと機器確認を完了してください。")
             elif self.backend == "igh":
                 info = self.hw.info()
                 result.update(state="HARDWARE_PENDING", hardware=info,

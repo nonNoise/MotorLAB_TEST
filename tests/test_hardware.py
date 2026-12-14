@@ -237,3 +237,33 @@ def test_aborted_hold_never_advances(bench):
         act("next_hold")
     act("hw_select",step=1)
     assert r.hw.target_count==500 and not r.acks and r.hw.passed==0
+
+
+def test_stage_at_discovery_without_applying(bench):
+    r,act=bench
+    act("setup_reset")
+    values=dict(fixture_checked=True,limits_checked=True,pa002=2,staged_hold_limits=True,
+                pulses_per_rev=1000,max_travel_pulses=1000,max_velocity_pps=1000,max_following_pulses=1000)
+    with pytest.raises(Conflict):
+        act("stage_hold",hold=values)
+    assert act("discover")["hold_setup"]["profile"]["pulses_per_rev"]==10000
+    saved=act("stage_hold",hold=values)
+    assert not saved["setup_complete"] and r.hw is None
+    assert saved["hold_setup"]["hold_draft"]["staged"]
+    assert hardware.settings()==PROFILE
+    assert act("setup_confirm")["hardware"]["kind"]==0
+    assert r.hw.profile==PROFILE and r.hw.draft is None
+
+
+def test_staged_hold_limits(bench):
+    r,_=bench
+    h=r.hw
+    h.kind=1
+    h.profile.update(max_travel_pulses=1000,max_velocity_pps=31,max_following_pulses=1)
+    assert h.current_limits()==[1000,31,1]
+    h.profile["staged_hold_limits"]=True
+    for index,limits in enumerate([[125,3,1],[250,7,1],[500,15,1],[1000,31,1]]):
+        h.hold_index=index
+        assert h.info()["effective_limits"]==limits
+    h.kind=2
+    assert h.current_limits()==[1000,31,1]

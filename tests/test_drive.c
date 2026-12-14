@@ -10,6 +10,11 @@ int main(void) {
         assert(valid_samples(0,i)==(i==4000));
         assert(valid_samples(2,i)==(i==4000));
     }
+    assert(hold_limit(1000,500)==125);
+    assert(hold_limit(31,1000)==7);
+    assert(hold_limit(31,2000)==15);
+    assert(hold_limit(1,500)==1);
+    assert(hold_limit(2147483647,4000)==2147483647);
     int stable=0;
     for (int i=0;i<6000;i++) assert(!idle_sample(0,0,0,0,0,0));
     for (int i=0;i<100;i++) stable+=idle_sample(0,0x0231,1,8,0,0);

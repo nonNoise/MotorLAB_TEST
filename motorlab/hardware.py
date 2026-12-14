@@ -11,6 +11,7 @@ from .commissioning import probe_igh, load_profile, IDENTITY
 from .runner import Conflict, write_json
 
 FIELDS = "seq time_ns target_pulse position_pulse velocity_pps status mode error wkc late_ns".split()
+LIMIT_KEYS = ("max_travel_pulses", "max_velocity_pps", "max_following_pulses")
 HOLD_COUNTS = (500, 1000, 2000, 4000)
 NAMES = ["PDO通信（励磁指令なし）", "無負荷・現在位置保持", "無負荷・相対位置移動"]
 ERRORS = {10:"停止要求または監視通信断",11:"周期超過",12:"WKCまたはリンク異常",
@@ -43,7 +44,7 @@ def arguments(kind, p):
         raise Conflict("試験種別が不正です。")
     if kind == 0:
         return [0,0,2147483647,2147483647,2147483647]
-    names = ("max_travel_pulses", "max_velocity_pps", "max_following_pulses")
+    names = LIMIT_KEYS
     invalid = [key for key in ("pulses_per_rev", *names)
                if type(p.get(key)) is not int or not 0 < p[key] <= 2147483647]
     problems = []
@@ -78,12 +79,24 @@ class Hardware:
         self.save_error = ""
         self.draft = None
 
+    def hold_setup(self):
+        return dict(profile={k:self.profile.get(k) for k in ("pulses_per_rev",*LIMIT_KEYS)},
+                    staged=self.profile.get("staged_hold_limits") is True,
+                    enabled=self.profile.get("allow_enable") is True,hold_draft=self.draft)
+
+    def current_limits(self):
+        limits = arguments(self.kind,self.profile)[2:]
+        if self.kind==1 and self.profile.get("staged_hold_limits") is True:
+            return [max(1,n*self.target_count//4000) for n in limits]
+        return limits
+
     def stage_hold(self, root, values):
         if (not values or values.get("fixture_checked") is not True or
                 values.get("limits_checked") is not True or values.get("pa002") != 2):
             raise Conflict("固定・停止手段、閉ループ設定と監視上限を確認してください。")
         fields = ("pulses_per_rev","max_travel_pulses","max_velocity_pps","max_following_pulses")
         profile = dict(model="TLC57E", **IDENTITY, allow_enable=True, move_pulses=None,
+                       staged_hold_limits=values.get("staged_hold_limits") is True,
                        **{key:values.get(key) for key in fields})
         arguments(1, profile)
         if not 400 <= profile["pulses_per_rev"] <= 51200:
@@ -93,7 +106,7 @@ class Hardware:
         path = folder/"hold.json"
         write_json(path,profile)
         self.draft = dict(path=str(path), export="export MOTORLAB_DEVICE_PROFILE="+shlex.quote(str(path)),
-                          values={key:profile[key] for key in fields})
+                          staged=profile["staged_hold_limits"],values={key:profile[key] for key in fields})
 
 
     @property
@@ -103,8 +116,9 @@ class Hardware:
     def info(self):
         problem = ""
         path = endpoint()
+        limits = None
         try:
-            arguments(self.kind,self.profile)
+            limits = self.current_limits()
             if not path.is_socket():
                 problem = "Cのソケットが見つかりません。Pythonと同じユーザーで ./build/motorlabd を起動し、両端末のパスを確認してください。"
         except OSError as exc:
@@ -117,7 +131,8 @@ class Hardware:
             if self.save_error:
                 problem += f" ／ 保存失敗 {self.save_error}"
             problem += "。現場で停止を確認し、原因を解消してから工程00へ戻ってください。"
-        return dict(kind=self.kind, names=NAMES, target_count=self.target_count,
+        return dict(kind=self.kind, names=NAMES, effective_limits=limits,
+                    staged=self.profile.get("staged_hold_limits") is True, target_count=self.target_count,
                     summary=self.summary if self.run_id else None, hold_counts=HOLD_COUNTS, hold_index=self.hold_index, passed=self.passed, problem=problem, hold_draft=self.draft if self.kind==1 else None, socket_path=str(path), blocked=self.blocked, save_error=self.save_error,
                     profile={k:self.profile.get(k) for k in ("move_pulses","pulses_per_rev",
                         "max_travel_pulses","max_velocity_pps","max_following_pulses")},
@@ -127,6 +142,7 @@ class Hardware:
     def start(self,r):
         args = arguments(self.kind,self.profile)
         if self.kind==1:
+            args[2:]=self.current_limits()
             args.append(self.target_count)
         if self.info()["problem"] or self.kind>self.passed+1:
             raise Conflict("先行試験・設定を確認してください。")
@@ -139,7 +155,8 @@ class Hardware:
         self.folder = r.root/self.run_id
         self.folder.mkdir()
         self.rows = []
-        self.meta = dict(simulated=False,backend="igh",run_id=self.run_id,profile=self.profile,
+        self.meta = dict(effective_limits=dict(zip(LIMIT_KEYS,args[2:5])) if self.kind else None,
+                         simulated=False,backend="igh",run_id=self.run_id,profile=self.profile,
                          device=check["devices"][0],test=NAMES[self.kind],target_count=self.target_count,status="INCOMPLETE",
                          started_at=datetime.now(timezone.utc).isoformat(),confirmations=r.events.copy())
         write_json(self.folder/"result.json",self.meta)

@@ -71,6 +71,15 @@ static void show(const struct event *e) {
         fprintf(stderr," stable=%d/100 条件=%s",s->stable,
             !s->good?"通信未確立":(s->fault || (s->status&8))?"異常あり":!s->idle_state?"開始・停止条件の状態待ち":
             s->mode!=8?"mode=8待ち":s->speed?"速度ゼロ待ち":"連続確認中");
+    if (s->reason==14 && s->phase!=STOP) {
+        if (s->output_check)
+            fprintf(stderr," [OUTPUT] accel=%.6g/%.6g step=%lld/%lld",
+                s->acceleration,s->ceiling,(long long)(s->proposed-s->command),(s->velocity+999LL)/1000);
+        else
+            fprintf(stderr," [INPUT] mode=%d/%d travel=%lld/%d speed=%d/%d following=%lld/%d",
+                s->mode,s->required_mode,(long long)(s->pos-s->base),s->travel,s->speed,s->velocity,
+                (long long)(s->command-s->pos),s->following);
+    }
     if (s->reason) fprintf(stderr," reason=%d %s",s->reason,description(s->reason));
     fputc('\n',stderr);
 }

@@ -28,6 +28,9 @@ struct snapshot {
     enum phase phase;
     unsigned slaves,al,wkc,status,fault;
     int previous_cw,link,online,op,complete,mode,pos,speed,count,total,stable,good,idle_state,reason;
+    int required_mode,travel,velocity,following,output_check;
+    int64_t base,command,proposed;
+    double acceleration,ceiling;
     long long late_us;
 };
 extern struct snapshot *first_issue;

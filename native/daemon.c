@@ -42,6 +42,18 @@ static int reply(int fd,const char *id,const char *code,int status) {
         json_t *detail=json_pack("{s:i,s:i,s:i,s:i,s:i,s:i,s:i}",
             "reason",s->reason,"statusword",(int)s->status,"error_code",s->fault,
             "samples",s->count,"valid",s->good,"position",s->pos,"speed",s->speed);
+        if (detail && s->reason==14) {
+            json_object_set_new(detail,"mode",json_integer(s->mode));
+            json_object_set_new(detail,"required_mode",json_integer(s->required_mode));
+            json_object_set_new(detail,"base",json_integer(s->base));
+            json_object_set_new(detail,"command",json_integer(s->command));
+            json_object_set_new(detail,"output_check",json_boolean(s->output_check));
+            if (s->output_check) {
+                json_object_set_new(detail,"proposed",json_integer(s->proposed));
+                json_object_set_new(detail,"acceleration",isfinite(s->acceleration)?json_real(s->acceleration):json_null());
+                json_object_set_new(detail,"ceiling",json_real(s->ceiling));
+            }
+        }
         if (detail) json_object_set_new(json_object_get(obj,"data"),"first_issue",detail);
     }
     char *body=json_dumps(obj,JSON_COMPACT);

@@ -408,6 +408,7 @@ function renderHardware(s){
         <p>${esc(a.label)} ${h.series?((h.series.index+1)+' / '+h.series.plans.length):''} · 保存済み ${a.history.length} 点</p>
         ${a.active?'<button class="button danger" id="auto-stop">■ 停止して自動計測を終了</button>':
         '<p id="auto-final">モデル検証　'+esc(({VALIDATED:'合格',REJECTED:'不合格'})[a.identification]||'未検証')+'　<a href="/api/runs/'+a.id+'/summary.json">結果一覧 JSON ↓</a></p>'}
+        ${!a.active&&!a.completed&&h.run_id&&h.exit_code!=null&&!h.save_error?`<p>中断時の記録　<a href="/api/runs/${h.run_id}/result.json">診断 JSON</a> · <a href="/api/runs/${h.run_id}/samples.csv">波形 CSV</a></p>`:''}
         <p id="hw-data"></p><div id="hw-plot"></div>
         <p>実測ピーク　区間平均速度 ${a.measured_peaks.mean_pps?.toFixed(2)??'未取得'} pulse/s ／ 加速 ${a.measured_peaks.measured_accel_pps2?.toFixed(2)??'未取得'} ／ 減速 ${a.measured_peaks.measured_decel_pps2?.toFixed(2)??'未取得'} pulse/s²</p>
         <p>再現した最小値　移動 ${a.minimum.step??'未確定'} pulse ／ 起動 ${a.minimum.start??'未確定'} pulse/s ／ 安定 ${a.minimum.stable??'未確定'} pulse/s</p>

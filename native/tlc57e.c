@@ -151,15 +151,18 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
         if (kind==1 && !armed && (state==READY || state==SWITCH || state==ENABLE)
                 && good && (actual!=base || speed)) reason=19;
         if (state!=STOP && now-begin>(15000LL+(signal_plan && state==RECORD?args[5]:0))*PERIOD) reason=15;
-        if (state!=last_phase || reason!=last_reason || now>=report_at) {
-            snapshot((struct snapshot){
+        struct snapshot sample={
                 .phase=state,.previous_cw=previous_cw,.link=ms.link_up,.slaves=ms.slaves_responding,
                 .online=ss.online,.al=ss.al_state,.op=ss.operational,
                 .wkc=ds.working_counter,.complete=ds.wc_state==EC_WC_COMPLETE,
                 .status=status,.mode=display,.fault=fault,.pos=actual,.speed=speed,
                 .count=n,.total=args[5],.stable=state==STOP?stopped:stable,.good=good,.idle_state=idle_state(kind,status),
-                .reason=reason,.late_us=(now-next)/1000
-            });
+                .reason=reason,.late_us=(now-next)/1000,
+                .required_mode=DRIVE_MODE,.travel=travel,.velocity=velocity,.following=following,
+                .base=base,.command=cmd
+        };
+        if (state!=last_phase || reason!=last_reason || now>=report_at) {
+            snapshot(sample);
             last_phase=state;
             last_reason=reason;
             report_at=now+1000*PERIOD;
@@ -204,10 +207,17 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
             // One second smoothstep, bounded slope <= 1.5 * displacement/s.
             double u=n<1000?0:n>=2000?1:(n-1000)/1000.0;
             int64_t target_cmd=base+(signal_plan?points[n]:(int64_t)(delta*u*u*(3-2*u)));
+            sample.acceleration=signal_plan?accelerations[n]:delta*(6.0-12.0*u);
+            sample.ceiling=signal_plan?signal_plan->accel:6.0*abs(delta);
             reason=supervise_output(target_cmd,cmd,base,lower,upper,travel,velocity,
-                    signal_plan?accelerations[n]:delta*(6.0-12.0*u),
-                    signal_plan?signal_plan->accel:6.0*abs(delta));
-            if (reason) break;
+                                    sample.acceleration,sample.ceiling);
+            if (reason) {
+                sample.reason=reason;
+                sample.output_check=1;
+                sample.proposed=target_cmd;
+                snapshot(sample);
+                break;
+            }
             cmd=target_cmd;
             int64_t row[]={n,now-first,cmd,actual,speed,status,display,fault,ds.working_counter,now-next};
             if (!emit_sample(wave,row)) reason=18;

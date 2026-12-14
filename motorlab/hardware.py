@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from .commissioning import probe_igh, load_profile, IDENTITY, MODEL, PROFILE_ID, COMMAND_MIN, COMMAND_MAX
 from .models import fingerprint, supported_tests
 from .identification import archive
+from .diagnose import explain
 from .characterize import choices,require_scan,build,suggested_conditions
 from .runner import Conflict, write_json
 
@@ -273,7 +274,7 @@ class Hardware:
             if self.save_error:
                 problem += f" ／ 保存失敗 {self.save_error}"
             problem += "。現場で停止を確認し、原因を解消してから工程00へ戻ってください。"
-        return dict(kind=self.kind, names=NAMES, suggestions=self.suggestions if self.session_motion and self.passed>=2 else {}, session_motion=self.session_motion,
+        return dict(kind=self.kind, exit_code=self.exit_code, names=NAMES, suggestions=self.suggestions if self.session_motion and self.passed>=2 else {}, session_motion=self.session_motion,
                     motion_candidate=self.motion_candidate() if self.kind==2 else None,
                     extended_allowed=self.profile.get("allow_characterization") is True, rejection=self.rejection,hold_candidate=self.hold_candidate, experiments=choices(self.model), series=self.series,
                     experiment_problem=self.experiment_problem(),
@@ -409,11 +410,13 @@ class Hardware:
             reason=issue["reason"]
             sw=issue["statusword"]
             detail=f"初発 reason={reason} {ERRORS.get(reason,'異常')} ／ 記録 {issue['samples']} 点"
+            if reason==14:
+                detail+=" ／ "+explain(issue,self.meta.get("effective_limits"))
             if issue["valid"]:
                 detail+=f" ／ SW=0x{sw:04X}・603F=0x{issue['error_code']:04X}"
                 if sw&8:
                     detail+=" ／ 6041 bit3 Fault。ドライブ本体のアラーム表示・履歴を確認してください。"
-            self.message=detail+f" ／ exit={code} "+self.message
+            self.message=detail+f" ／ exit={code}"+(" "+self.message if reason!=code else "")
         self.meta.update(status="MEASURED" if ok else "ABORTED",exit_code=code,
                          stop=self.stop,message=self.message,count=len(self.rows))
         if self.rows:

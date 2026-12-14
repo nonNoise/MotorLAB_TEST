@@ -192,6 +192,13 @@ def analyze(series,rows):
         window=plan.get("speed_window",w)
         pos=np.arange(left,right+1,window)
         speeds=np.diff(y[pos])/np.diff(t[pos])
+        # Feedback changes over a PDO cycle can exceed one encoder count.
+        # Preserve the measured increment separately from nominal resolution.
+        if timing and right>left:
+            result.update(max_position_change_pulse=int(np.max(np.abs(np.diff(y[left:right+1])))),
+                          plateau_s=float(t[right]-t[left]),
+                          plateau_delta_pulse=int(y[right]-y[left]),
+                          window_pps=speeds.tolist())
         tol=s["rate"]*cfg["tolerance"]/100
         stable=None
         if timing and len(speeds)>=3 and tol*window*series["dt"]>=scale and s["rate"]*window*series["dt"]>=threshold:

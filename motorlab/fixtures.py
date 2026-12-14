@@ -48,6 +48,6 @@ def confirm(plan,payload):
     if plan["fixture"] and payload.get("isolation_confirmed") is not True:
         raise Conflict("治具交換時の停止・隔離と取付完了を確認してください。")
     if plan.get("feedback_peak_pps") and payload.get("feedback_confirmed") is not True:
-        raise Conflict("工程03以降の実測速度上限の確認が必要です。")
+        raise Conflict("工程02Bからの実測速度上限の確認が必要です。")
     if plan["motion"] and payload.get("limits_confirmed") is not True:
         raise Conflict("試験範囲と設備の許容範囲を照合してください。")

@@ -100,6 +100,11 @@ def test_auto_all_and_fresh_batch(rig,monkeypatch):
     assert result["minimum"]["stable"]==3
     speeds=[x for x in result["history"] if x["label"].startswith("10 ")]
     assert [x["conditions"]["rate"] for x in speeds]==[3,3,4,4,6,6,9,9,10,10]
+    assert result["motor_max_rpm"] is None
+    assert result["stable_increment"]==1
+    assert len(result["speed_trials"])==10
+    assert all(t["confirmed"] and t["observation_s"]>=t["required_s"] for t in result["speed_trials"])
+    assert result["speed_ceiling_rpm"]==pytest.approx(.06)
     assert result["best_speed"]["runs"]==[x["run"] for x in speeds[-2:]]
     assert result["best_speed"]["target_rpm"]==pytest.approx(.06)
     assert result["best_speed"]["measured_rpm"]==pytest.approx(.06,rel=.1)
@@ -243,6 +248,23 @@ def test_confirm_refreshes_and_invalidates_changed_settings(rig,address,value):
         assert rig.r.auto_offer["motion"]["center"]==value
 
 
+def test_insufficient_plateau_stops_before_second_run(rig):
+    rig.start()
+    r=rig.r
+    for _ in range(75):
+        if r.hw.process and r.automatic.step==10:
+            break
+        rig.tick()
+    assert r.automatic.step==10
+    r.automatic.adaptive.stable_increment=10
+    count=len(rig.calls)
+    rig.tick()
+    assert r.state=="ABORTED" and len(rig.calls)==count
+    trial,=r.automatic.view()["speed_trials"]
+    assert trial["observation_s"]<trial["required_s"] and not trial["confirmed"]
+    assert not r.automatic.view()["best_speed"]
+
+
 def test_failed_second_run_keeps_previous_speed(rig):
     rig.start()
     r=rig.r
@@ -290,6 +312,8 @@ def test_separate_feedback_approval(rig):
     assert "連続超過 1 周期" in h.message
     assert h.info()["stop_trace"] and (h.folder/"stop_trace.csv").is_file()
     assert b.r.automatic.coarse["peak_pps"]==625
+    assert b.r.automatic.coarse["speed_trip"]==dict(raw_pps=625,limit_pps=83,raw_rpm=3.75,limit_rpm=.498)
+    assert not b.r.automatic.view()["speed_trials"]
     assert not b.r.automatic.coarse["passed"]
     assert "3.75 rpm" in h.message and "625 > 83" in h.message
     assert b.r.state=="ABORTED"

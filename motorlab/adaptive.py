@@ -31,6 +31,8 @@ class Adaptive:
         self.reason="今回のスキャンに基づく静止確認"
         self.observed={}
         self.extended_identification=False
+        self.speed_trials=[]
+        self.stable_increment=None
         self.best_speed=None
         self.speed_end=None
 
@@ -133,6 +135,21 @@ class Adaptive:
             if m.get("stable") is not True or m.get("rotation_detected") is not True:
                 self.speed_end="安定回転を確認できないため昇速終了"
                 raise Conflict(self.speed_end)
+            if not self.stable_increment:
+                raise Conflict("今回の安定速度探索で位置変化幅を確認できません。")
+            increment=max(self.stable_increment,m["max_position_change_pulse"])
+            target=m["point"]
+            margin=target*s["config"]["tolerance"]/100
+            elapsed=m["plateau_s"]
+            measured=m["plateau_delta_pulse"]/elapsed
+            trial=dict(run=m["run_id"],target_pps=target,measured_pps=measured,
+                       position_change_pulse=increment,observation_s=elapsed,
+                       required_s=increment/margin,peak_pps=h.summary["speed"],
+                       error_pulse=error,confirmed=False)
+            self.speed_trials.append(trial)
+            if elapsed*margin<increment or abs(measured-target)>margin:
+                self.speed_end="定速部全体の位置差と観測時間から速度を確認できないため昇速終了"
+                raise Conflict(self.speed_end)
             if s["index"]%2==0:
                 self.reason="同じ回転数で再現性を確認"
                 return
@@ -142,6 +159,11 @@ class Adaptive:
                     abs(last["mean_pps"]-m["mean_pps"])>rate*s["config"]["tolerance"]/100):
                 self.speed_end="定速区間の再現性不足"
                 raise Conflict(self.speed_end)
+            prior=self.speed_trials[-2]
+            if abs(prior["measured_pps"]-measured)>margin:
+                self.speed_end="定速部全体の位置差から求めた2走の速度が許容差を超えました"
+                raise Conflict(self.speed_end)
+            prior["confirmed"]=trial["confirmed"]=True
             rev=h.profile["pulses_per_rev"]
             mean=(last["mean_pps"]+m["mean_pps"])/2
             self.best_speed=dict(target_pps=rate,target_rpm=rate*60/rev,
@@ -164,6 +186,8 @@ class Adaptive:
         if prior:
             if all(r[flag] is True for r in prior):
                 self.minimum[key]=value
+                if key=="stable":
+                    self.stable_increment=max(r["max_position_change_pulse"] for r in [*prior,m])
             self.reason="再現確認終了。後続の粗探索を省略"
             del s["plans"][s["index"]+1:]
             return

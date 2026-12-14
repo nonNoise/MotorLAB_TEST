@@ -15,9 +15,17 @@ def assess(rows,signal,encoder,noise,issue,complete):
         peak=max(peak or 0,abs(issue["speed"]))
     data=dict(target_pulse=target,pulse_per_count=scale,noise_pulse=noise,
               peak_pps=peak,delta_pulse=None,integral_pulse=None,passed=False)
+    if (issue and issue.get("valid") and not issue.get("output_check") and
+            type(issue.get("speed")) is int and type(issue.get("velocity_limit")) is int
+            and abs(issue["speed"])>issue["velocity_limit"]):
+        data["speed_trip"]=dict(raw_pps=issue["speed"],limit_pps=issue["velocity_limit"],
+                                raw_rpm=issue["speed"]*60/signal["resolution"],
+                                limit_rpm=issue["velocity_limit"]*60/signal["resolution"])
     def result(reason):
         return dict(data,reason=reason)
     if not complete or len(rows)!=end+signal["post"]:
+        if "speed_trip" in data:
+            return result("606Chの瞬時速度が上限を超過。最高安定速度は未測定です")
         return result("中断・欠測。03へ進みません")
     if any(not 900000<=b[1]-a[1]<=1100000 for a,b in zip(rows,rows[1:])):
         return result("周期のばらつきで速度照合不可")

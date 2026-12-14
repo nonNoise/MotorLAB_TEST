@@ -46,9 +46,9 @@ static int offset(ec_slave_config_t *sc,ec_domain_t *d,unsigned idx) {
     if (n<0) {diagnostic("[ERROR] PDO index=0x%04x rc=%d",idx,n);exit(65);}
     return n;
 }
-int run_engine(const int args[5],int monitor,int wave) {
+int run_engine(const int args[6],int monitor,int wave) {
     int kind=args[0],delta=args[1],travel=args[2],velocity=args[3],following=args[4];
-    if (kind<0 || kind>2 || travel<=0 || velocity<=0 || following<=0 ||
+    if (kind<0 || kind>2 || !valid_samples(kind,args[5]) || travel<=0 || velocity<=0 || following<=0 ||
         (kind==2 ? !delta : delta!=0) || abs(delta)>=travel ||
         2LL*abs(delta)>velocity) return 64;
     signal(SIGTERM,cancel); signal(SIGINT,cancel); signal(SIGPIPE,SIG_IGN);
@@ -145,7 +145,7 @@ int run_engine(const int args[5],int monitor,int wave) {
                 .online=ss.online,.al=ss.al_state,.op=ss.operational,
                 .wkc=ds.working_counter,.complete=ds.wc_state==EC_WC_COMPLETE,
                 .status=status,.mode=display,.fault=fault,.pos=actual,.speed=speed,
-                .count=n,.stable=state==STOP?stopped:stable,.good=good,.idle_state=idle_state(kind,status),
+                .count=n,.total=args[5],.stable=state==STOP?stopped:stable,.good=good,.idle_state=idle_state(kind,status),
                 .reason=reason,.late_us=(now-next)/1000
             });
             last_phase=state;
@@ -181,7 +181,7 @@ int run_engine(const int args[5],int monitor,int wave) {
             cmd=base+(int64_t)(delta*u*u*(3-2*u));
             int64_t row[]={n,now-first,cmd,actual,speed,status,display,fault,ds.working_counter,now-next};
             if (!emit_sample(wave,row)) reason=18;
-            if (++n==4000) {
+            if (++n==args[5]) {
                 if (speed || llabs(cmd-actual)>following) reason=19;
                 state=STOP;
             }

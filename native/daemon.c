@@ -71,13 +71,16 @@ static int valid_id(const char *s) {
     return s && *s && strlen(s)<=64 &&
         strspn(s,"0123456789abcdefABCDEF-_")==strlen(s);
 }
-static int approved(json_t *args,int a[5]) {
-    if (json_array_size(args)!=5) return 0;
-    for (int i=0;i<5;i++) {
+static int approved(json_t *args,int a[6]) {
+    size_t n=json_array_size(args);
+    if (n!=5 && n!=6) return 0;
+    a[5]=4000;
+    for (size_t i=0;i<n;i++) {
         json_t *v=json_array_get(args,i);
         if (!json_is_integer(v) || json_integer_value(v)>INT_MAX || json_integer_value(v)< -INT_MAX) return 0;
         a[i]=(int)json_integer_value(v);
     }
+    if ((n==6)!=(a[0]==1) || !valid_samples(a[0],a[5])) return 0;
     if (a[0]==0) return !a[1] && a[2]==INT_MAX && a[3]==INT_MAX && a[4]==INT_MAX;
     const char *path=getenv("MOTORLAB_DEVICE_PROFILE");
     if (!path || (a[0]!=1 && a[0]!=2)) return 0;
@@ -126,7 +129,7 @@ static void serve(int fd,int listener) {
             diagnostic("[HELLO] run=%s",run);
         } else if (!hello || strcmp(session,sid) || strcmp(run,rid)) code="SESSION";
         else if (!strcmp(cmd,"START_RUN") && !pid && status<0) {
-            int a[5],pipes[2],type=0;
+            int a[6],pipes[2],type=0;
             socklen_t len=sizeof type;
             if (wave<0 || getsockopt(wave,SOL_SOCKET,SO_TYPE,&type,&len) ||
                 type!=SOCK_SEQPACKET || !json_is_true(json_object_get(payload,"confirmed")) ||

@@ -20,7 +20,7 @@ CM4上で常駐する motorlabd が制御サーバー、Pythonがクライアン
 |---|---|---|
 | 1 | HELLO | 版とセッションを確定。backendがighかmockかを照合 |
 | 任意 | GET_STATE | 現接続の終了コードの照会。監視信号は更新しない |
-| 2 | START_RUN | confirmed=true、args=[種別,相対移動pulse,移動上限pulse,速度上限pulse/s,偏差上限pulse]。同じパケットでSCM_RIGHTSにより波形用socketpairの一端を渡す |
+| 2 | START_RUN | confirmed=true、args=[種別,相対移動pulse,移動上限pulse,速度上限pulse/s,偏差上限pulse]。種別1だけ末尾に記録点数（500、1000、2000、4000のいずれか）を加えた6要素が必須。旧版との混在時はCONFIGで拒否。同じパケットでSCM_RIGHTSにより波形用socketpairの一端を渡す |
 | 3 | HEARTBEAT | 約20 msごとに生存通知と結果取得 |
 | 停止時 | STOP_RUN | 停止要求。完了通知まで繰り返し可能 |
 

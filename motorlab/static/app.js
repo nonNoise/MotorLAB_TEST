@@ -312,8 +312,11 @@ function renderHardware(s){
       !s.can_control?'閲覧専用です。操作中の別タブを閉じると、試験停止中は約5秒で操作可能になります。':h.problem;
     const guide=h.kind===1 && s.hardware_state==='SETUP' && !h.blocked && online && s.can_control &&
       (h.hold_draft || /allow_enable|pulses_per_rev|max_/.test(h.problem));
+    const hold=h.kind===1, seconds=h.target_count/1000;
+    const more=hold && s.hardware_state==='RESULT' && h.hold_index<h.hold_counts.length-1;
     const next=guide?(h.hold_draft?'設定案を保存済み。下の手順で適用してください。':'下の4つの手順で機器設定を準備してください。'):blocked|| (busy?'処理中…':s.hardware_state==='SETUP'?'下の条件を確認し、OKを押してください。':
       s.hardware_state==='READY'?'確認完了。下の開始ボタンで試験を開始します。':
+      more?'停止確認済み。波形と実機の状態を確認し、異音・振動・意図しない動きがあれば次へ進まないでください。':
       s.hardware_state==='RESULT'&&h.kind<h.names.length-1?'計測完了。次の試験を選択できます。':h.message);
     hardwareKey=key;
     panel.innerHTML=`<div class="eyebrow">TLC57-E · IgH / CSP</div>
@@ -327,7 +330,11 @@ function renderHardware(s){
       <div>Pythonの接続先　<code>${esc(h.socket_path)}</code></div>
       ${!guide&&!running&&blocked&&!h.blocked?'<button type="button" id="hw-refresh" class="button secondary">状態を再確認</button>':''}
     </div>
-    ${h.kind===1 && !running && !h.blocked?`<p class="diagnosis">工程02は SW=0x0231 からも励磁します。軸を無負荷にし、固定・保護・独立停止を確認してください。開始後は現在位置を4秒間保持します。終了時の運転許可OFFは電源遮断を意味しません。</p>`:''}
+    ${h.kind===1 && !running && !h.blocked?`<p class="diagnosis">工程02は SW=0x0231 からも励磁します。軸を無負荷にし、固定・保護・独立停止を確認してください。現在位置を保ち、保持中のデータを${seconds}秒分記録します。終了時の運転許可OFFは電源遮断を意味しません。</p>`:''}
+    ${hold&&!guide?`<ol class="hold-steps" aria-label="保持時間">${h.hold_counts.map((n,i)=>
+        `<li ${i===h.hold_index?'aria-current="step"':''}>${i<h.hold_index || (i===h.hold_index&&s.hardware_state==='RESULT')?'✓ ':''}${n/1000} 秒</li>`).join('')}</ol>
+      <p>各段階で停止します。時間を延ばしても移動指令はゼロのままです。監視上限も変わりません。</p>
+      ${h.summary?`<p class="diagnosis">記録 ${h.count}点 ／ 位置の振れ幅 ${h.summary.span} pulse ／ 最大偏差 ${h.summary.error} pulse ／ 最大速度 ${h.summary.speed} pulse/s</p>`:''}`:''}
     <div id="hold-guide" hidden></div>
     <p>無負荷専用。通信試験ではOPへ移行し、制御語をゼロに保ちます。電圧がかかっている場合があります。独立した非常停止を用意してください。</p>
     ${h.kind&&!guide?`<p>${h.kind===2?'移動量 '+esc(h.profile.move_pulses??'未設定')+' pulse ／ ':''}1回転 ${esc(h.profile.pulses_per_rev??'未設定')} pulse<br>
@@ -362,8 +369,11 @@ function renderHardware(s){
     if(guide)$('hw-controls').hidden=true;
     else if(running)add('hw-controls','■ 停止を要求','stop',false,{},'danger');
     else if(s.hardware_state==='SETUP')add('hw-controls','無負荷・固定・独立停止・試験条件を確認しました・OK','hw_confirm',!!h.problem);
-    else if(s.hardware_state==='READY')add('hw-controls',h.kind===1?'励磁して現在位置を4秒保持・試験開始':h.kind?'励磁して実機試験開始':'PDO通信試験開始（励磁指令なし）','hw_start',!!h.problem);
-    else add('hw-controls','再試験の準備','hw_select',!!h.problem,{step:h.kind},'secondary');
+    else if(s.hardware_state==='READY')add('hw-controls',hold?`励磁して現在位置を保持・${seconds}秒の試験開始`:h.kind?'励磁して実機試験開始':'PDO通信試験開始（励磁指令なし）','hw_start',!!h.problem);
+    else {
+      if(more)add('hw-controls',`結果を確認・次の${h.hold_counts[h.hold_index+1]/1000}秒を準備`,'next_hold',!!h.problem);
+      add('hw-controls',hold?'同じ時間で再試験の準備':'再試験の準備','hw_select',!!h.problem,{step:h.kind},'secondary');
+    }
     if(h.run_id&&!h.save_error&&!running&&['RESULT','ABORTED'].includes(s.hardware_state)){
       const url='/api/runs/'+h.run_id+'/';
       $('hw-links').innerHTML=`<a href="${url}samples.csv">実測CSV ↓</a>　<a href="${url}result.json">結果JSON ↓</a>`;

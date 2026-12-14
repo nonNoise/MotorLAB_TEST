@@ -8,7 +8,7 @@
 #if __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
 #error "IPC v1 currently requires a little endian host"
 #endif
-int run_engine(const int args[5],int monitor,int wave);
+int run_engine(const int args[6],int monitor,int wave);
 static inline int emit_sample(int fd,const int64_t row[10]) {
     struct {
         char magic[4];
@@ -25,7 +25,7 @@ static inline int emit_sample(int fd,const int64_t row[10]) {
 struct snapshot {
     enum phase phase;
     unsigned slaves,al,wkc,status,fault;
-    int previous_cw,link,online,op,complete,mode,pos,speed,count,stable,good,idle_state,reason;
+    int previous_cw,link,online,op,complete,mode,pos,speed,count,total,stable,good,idle_state,reason;
     long long late_us;
 };
 int start_logger(void);

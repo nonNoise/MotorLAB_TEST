@@ -1,6 +1,6 @@
 import uuid
 import time
-from .hardware import Hardware, NAMES
+from .hardware import Hardware, NAMES, HOLD_COUNTS
 from datetime import datetime, timezone
 
 from .commissioning import probe_demo, probe_igh, igh_availability
@@ -57,10 +57,21 @@ class WorkbenchRunner(DemoRunner):
                         k = payload.get("step")
                         if type(k) is not int or k not in range(len(NAMES)) or k > hw.passed+1:
                             raise Conflict("前の試験が未完了です。")
+                        if k!=hw.kind:
+                            hw.hold_index=0
                         hw.kind = k
                         hw.run_id = None
                         hw.rows = []
                         hw.message = "試験前の確認を行ってください。"
+                        self._invalidate()
+                    elif action=="next_hold":
+                        if (hw.kind!=1 or self.state!="RESULT" or hw.blocked or
+                                hw.hold_index>=len(HOLD_COUNTS)-1 or hw.process is not None):
+                            raise Conflict("現在の保持試験の完了と停止確認が必要です。")
+                        hw.hold_index+=1
+                        hw.run_id=None
+                        hw.rows=[]
+                        hw.message="次の保持時間で条件を確認してください。"
                         self._invalidate()
                     elif action == "stage_hold":
                         if (self.state!="SETUP" or hw.kind!=1 or hw.passed<0 or hw.blocked or

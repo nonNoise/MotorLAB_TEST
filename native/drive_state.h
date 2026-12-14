@@ -1,5 +1,9 @@
 #pragma once
 
+static inline int valid_samples(int kind,int count) {
+    return count==4000 || (kind==1 && (count==500 || count==1000 || count==2000));
+}
+
 enum phase { WAIT, READY, SWITCH, ENABLE, RECORD, STOP };
 // CiA 402 statusword 6041h. Bit 4 (voltage enabled) is independent of the
 // state mask. None of these predicates verifies physical isolation.

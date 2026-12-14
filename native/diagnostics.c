@@ -52,9 +52,9 @@ static void show(const struct event *e) {
     const struct snapshot *s=&e->sample;
     static const char *names[]={"WAIT","READY","SWITCH","ENABLE","RECORD","STOP"};
     fprintf(stderr,"[%s] link=%d slaves=%u online=%d AL=0x%02x OP=%d WKC=%u complete=%d "
-        "SW=0x%04x mode=%d fault=0x%04x pos=%d speed=%d late=%lldus samples=%d/4000",
+        "SW=0x%04x mode=%d fault=0x%04x pos=%d speed=%d late=%lldus samples=%d/%d",
         names[s->phase],s->link,s->slaves,s->online,s->al,s->op,s->wkc,s->complete,
-        s->status,s->mode,s->fault,s->pos,s->speed,s->late_us,s->count);
+        s->status,s->mode,s->fault,s->pos,s->speed,s->late_us,s->count,s->total);
     if (s->previous_cw>=0) fprintf(stderr," prevCW=0x%04x",(unsigned)s->previous_cw);
     if (s->good)
         fprintf(stderr," drive=%s voltage_bit=%u",

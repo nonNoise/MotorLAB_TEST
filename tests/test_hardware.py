@@ -22,12 +22,13 @@ def test_motion_rejects_invalid_profile(change):
 class FakeEngine:
     def __init__(self,session,run,args):
         self.kind=args[0]
+        self.total=args[5] if self.kind==1 else 4000
         self.stopping=self.invalid=False
         self.code=0
 
     def read(self,rows):
         rows.extend((i,i*1000000,7,7,0,64 if self.kind==0 else 39,8,0,3,5)
-                    for i in range(4000))
+                    for i in range(self.total))
 
     def stop(self):
         self.stopping=True
@@ -60,18 +61,27 @@ def test_real_protocol_requires_each_stage(bench):
     r,act=bench
     with pytest.raises(Conflict):
         act("hw_select",step=1)
-    for kind in range(3):
-        act("hw_select",step=kind)
+    for kind,count in [(0,4000),(1,500),(1,1000),(1,2000),(1,4000),(2,4000)]:
+        if kind==1 and count!=500:
+            act("next_hold")
+        else:
+            act("hw_select",step=kind)
+        assert r.hw.target_count==count and not r.acks
+        with pytest.raises(Conflict):
+            act("next_hold")
         with pytest.raises(Conflict):
             act("hw_start")
         act("hw_confirm")
         act("hw_start")
         r.hw.reader.join()
         r.tick()
-        assert r.state=="RESULT" and r.hw.passed==kind
+        assert r.state=="RESULT" and r.hw.passed==(kind if count==4000 else 0)
+        if count<4000:
+            with pytest.raises(Conflict):
+                act("hw_select",step=2)
         result=json.loads((r.hw.folder/"result.json").read_text(encoding="utf-8"))
-        assert not result["simulated"] and result["count"]==4000
-        assert (r.hw.folder/"samples.csv").read_text().count("\n")==4001
+        assert not result["simulated"] and result["count"]==result["target_count"]==count
+        assert (r.hw.folder/"samples.csv").read_text().count("\n")==count+1
 
 
 def test_unknown_stop_blocks_retry(bench):
@@ -207,8 +217,23 @@ def test_hold_record_requires_enabled_and_fixed_target(bench,status,target,valid
     act("hw_confirm")
     act("hw_start")
     r.hw.reader.join()
-    row=r.hw.rows[2000]
-    r.hw.rows[2000]=(*row[:2],target,*row[3:5],status,*row[6:])
+    row=r.hw.rows[200]
+    r.hw.rows[200]=(*row[:2],target,*row[3:5],status,*row[6:])
     r.tick()
     assert (r.state=="RESULT")==valid
     assert "運転許可OFF" in r.hw.stop
+
+
+def test_aborted_hold_never_advances(bench):
+    r,act=bench
+    r.hw.passed=0
+    act("hw_select",step=1)
+    act("hw_confirm")
+    act("hw_start")
+    r.hw.reader.join()
+    r.hw.process.code=14
+    r.tick()
+    with pytest.raises(Conflict):
+        act("next_hold")
+    act("hw_select",step=1)
+    assert r.hw.target_count==500 and not r.acks and r.hw.passed==0

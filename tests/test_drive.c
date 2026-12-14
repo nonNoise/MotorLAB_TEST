@@ -5,6 +5,11 @@
 
 int main(void) {
     // Replay the CM4 trace: PREOP with no working counter, then OP / 0x0231.
+    for (int i=0;i<=4001;i++) {
+        assert(valid_samples(1,i)==(i==500 || i==1000 || i==2000 || i==4000));
+        assert(valid_samples(0,i)==(i==4000));
+        assert(valid_samples(2,i)==(i==4000));
+    }
     int stable=0;
     for (int i=0;i<6000;i++) assert(!idle_sample(0,0,0,0,0,0));
     for (int i=0;i<100;i++) stable+=idle_sample(0,0x0231,1,8,0,0);

@@ -11,6 +11,7 @@ from .commissioning import probe_igh, load_profile, IDENTITY
 from .runner import Conflict, write_json
 
 FIELDS = "seq time_ns target_pulse position_pulse velocity_pps status mode error wkc late_ns".split()
+HOLD_COUNTS = (500, 1000, 2000, 4000)
 NAMES = ["PDO通信（励磁指令なし）", "無負荷・現在位置保持", "無負荷・相対位置移動"]
 ERRORS = {10:"停止要求または監視通信断",11:"周期超過",12:"WKCまたはリンク異常",
           13:"ドライブ異常",14:"モード・位置・速度・偏差の範囲外",15:"起動タイムアウト",
@@ -63,6 +64,8 @@ class Hardware:
     def __init__(self):
         self.kind = 0
         self.passed = -1
+        self.hold_index = 0
+        self.summary = None
         self.rows = []
         self.process = None
         self.message = "PDO通信試験から開始してください。"
@@ -93,6 +96,10 @@ class Hardware:
                           values={key:profile[key] for key in fields})
 
 
+    @property
+    def target_count(self):
+        return HOLD_COUNTS[self.hold_index] if self.kind==1 else 4000
+
     def info(self):
         problem = ""
         path = endpoint()
@@ -110,7 +117,8 @@ class Hardware:
             if self.save_error:
                 problem += f" ／ 保存失敗 {self.save_error}"
             problem += "。現場で停止を確認し、原因を解消してから工程00へ戻ってください。"
-        return dict(kind=self.kind, names=NAMES, passed=self.passed, problem=problem, hold_draft=self.draft if self.kind==1 else None, socket_path=str(path), blocked=self.blocked, save_error=self.save_error,
+        return dict(kind=self.kind, names=NAMES, target_count=self.target_count,
+                    summary=self.summary if self.run_id else None, hold_counts=HOLD_COUNTS, hold_index=self.hold_index, passed=self.passed, problem=problem, hold_draft=self.draft if self.kind==1 else None, socket_path=str(path), blocked=self.blocked, save_error=self.save_error,
                     profile={k:self.profile.get(k) for k in ("move_pulses","pulses_per_rev",
                         "max_travel_pulses","max_velocity_pps","max_following_pulses")},
                     message=self.message,stop=self.stop,run_id=self.run_id,
@@ -118,6 +126,8 @@ class Hardware:
 
     def start(self,r):
         args = arguments(self.kind,self.profile)
+        if self.kind==1:
+            args.append(self.target_count)
         if self.info()["problem"] or self.kind>self.passed+1:
             raise Conflict("先行試験・設定を確認してください。")
         check = probe_igh()
@@ -125,11 +135,12 @@ class Hardware:
             raise Conflict("機器状態または設定が変わりました。工程00で再確認してください。")
         self.exit_code = None
         self.run_id = "IGH-"+uuid.uuid4().hex
+        self.summary = None
         self.folder = r.root/self.run_id
         self.folder.mkdir()
         self.rows = []
         self.meta = dict(simulated=False,backend="igh",run_id=self.run_id,profile=self.profile,
-                         device=check["devices"][0],test=NAMES[self.kind],status="INCOMPLETE",
+                         device=check["devices"][0],test=NAMES[self.kind],target_count=self.target_count,status="INCOMPLETE",
                          started_at=datetime.now(timezone.utc).isoformat(),confirmations=r.events.copy())
         write_json(self.folder/"result.json",self.meta)
         try:
@@ -179,7 +190,7 @@ class Hardware:
         else:
             self.stop = "停止未確認"
         self.blocked = self.stop=="停止未確認"
-        ok = code==0 and not self.cancelled and len(self.rows)==4000 and all(
+        ok = code==0 and not self.cancelled and len(self.rows)==self.target_count and all(
             row[0]==i and row[6]==8 and not row[7] and row[8]>0 and
             (self.kind!=0 or (row[4]==0 and (row[5]&0x4f==0x40 or row[5]&0x6f==0x21))) and
             (self.kind!=1 or ((row[5]&0x6f)==0x27 and row[2]==self.rows[0][2])) and
@@ -192,6 +203,8 @@ class Hardware:
             self.meta.update(position_p2p=max(positions)-min(positions),
                              max_error=max(abs(x[2]-x[3]) for x in self.rows),
                              max_late_ns=max(x[9] for x in self.rows))
+            self.summary=dict(span=self.meta["position_p2p"],error=self.meta["max_error"],
+                              speed=max(abs(x[4]) for x in self.rows))
         try:
             with (self.folder/"samples.csv").open("w",newline="") as f:
                 writer=csv.writer(f)
@@ -202,6 +215,9 @@ class Hardware:
             self.blocked=True
             self.save_error=str(exc)
             ok=False
-        self.passed=self.kind if ok else min(self.passed,self.kind-1)
+        if self.kind==1 and self.hold_index<len(HOLD_COUNTS)-1:
+            self.passed=0
+        else:
+            self.passed=self.kind if ok else min(self.passed,self.kind-1)
         r.state="RESULT" if ok else "ABORTED"
         r.revision=uuid.uuid4().hex

@@ -1,5 +1,4 @@
 import asyncio
-import secrets
 import os
 import re
 from contextlib import asynccontextmanager
@@ -83,10 +82,6 @@ def state(request: Request):
 
 @app.post("/api/actions/{action}")
 def act(action: str, data: Action, request: Request):
-    if action.startswith("hw_") and request.client.host not in ("127.0.0.1","::1","testclient"):
-        key = os.environ.get("MOTORLAB_OPERATOR_KEY","")
-        if len(key)<24 or not secrets.compare_digest(key.encode(),request.headers.get("x-motorlab-key","").encode()):
-            raise HTTPException(403, "操作キーが無効です。CM4のlocalhostまたはSSH転送でも操作できます。")
     if action == "configure" and data.config is None:
         raise HTTPException(422, "条件を指定してください。")
     try:

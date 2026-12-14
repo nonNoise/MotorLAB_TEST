@@ -1,6 +1,5 @@
 /* The server owns all run state. This UI never simulates hardware or authorizes a run locally. */
 const $ = id => document.getElementById(id);
-let operatorToken='';
 const client = globalThis.crypto?.randomUUID?.() || 'browser-'+Array.from(crypto.getRandomValues(new Uint32Array(4)), n=>n.toString(16)).join('-');
 let state, busy = false, online = false, chartRun, finalChart = false, renderKey = '', formRevision = '', chartReady = false, shownReport = '', pagePath = '';
 const fixtureNames = {none:'無負荷 / アームなし',symmetric:'左右対称おもり',single:'右側おもり'};
@@ -11,20 +10,16 @@ const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&
 const chartConfig = {responsive:true,displaylogo:false,modeBarButtons:[['zoom2d','pan2d','zoomIn2d','zoomOut2d','autoScale2d','resetScale2d','toImage']]};
 
 async function api(path, data) {
-  const response = await fetch(path, {method:data ? 'POST':'GET', headers:{'X-MotorLab-Client':client,...(data&&operatorToken?{'X-MotorLab-Key':operatorToken}:{}),...(data?{'Content-Type':'application/json'}:{})}, body:data?JSON.stringify(data):undefined, signal:AbortSignal.timeout(data?30000:4000)});
+  const response = await fetch(path, {method:data ? 'POST':'GET', headers:{'X-MotorLab-Client':client,...(data?{'Content-Type':'application/json'}:{})}, body:data?JSON.stringify(data):undefined, signal:AbortSignal.timeout(data?30000:4000)});
   if(!response.ok){const body=await response.json();throw new Error(typeof body.detail==='string'?body.detail:'条件の範囲・入力値を確認してください。');}
   return response.json();
 }
 function error(message){$('error').textContent=message;$('error').hidden=false;}
 async function action(name, extra={}) {
   if(busy || (!online&&name!=='stop') || !state) return;
-  if(name.startsWith('hw_')&&!['localhost','127.0.0.1'].includes(location.hostname)&&!operatorToken){
-    operatorToken=prompt('CM4で設定した実機操作キーを入力してください。')||'';
-    if(!operatorToken)return;
-  }
   busy=true;renderCommissioning(state);document.querySelectorAll('#actions button, #save-config').forEach(b=>b.disabled=true);
   try{state=await api('/api/actions/'+name,{revision:state.revision,...extra});$('error').hidden=true;renderKey='';render();}
-  catch(e){operatorToken='';error(e.message);$('error').scrollIntoView({block:'center'});}finally{busy=false;refresh=true;renderKey='';render();}
+  catch(e){error(e.message);$('error').scrollIntoView({block:'center'});}finally{busy=false;refresh=true;renderKey='';render();}
 }
 function button(label,name,cls='primary',extra={}){
   const b=document.createElement('button');b.className='button '+cls;b.textContent=label;b.disabled=busy||!online||!state.can_control;b.addEventListener('click',()=>action(name,extra));$('actions').appendChild(b);

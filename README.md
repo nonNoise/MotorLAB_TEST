@@ -4,11 +4,11 @@
 
 対象は **Raspberry Pi Compute Module 4（CM4）＋ IgH EtherCAT Master 1.6 ＋ TLC57-E** です。
 
-**[実機試験の準備と操作手順](docs/cm4-setup.md)** にメーカーESI・マニュアル、ビルド、設定、操作キー、確認項目をまとめています。無励磁PDO通信、現在位置保持、相対位置移動を順に実行します。実機未検証の開発版です。初期設定では励磁しません。
+**[実機試験の準備と操作手順](docs/cm4-setup.md)** にメーカーESI・マニュアル、ビルド、設定、確認項目をまとめています。無励磁PDO通信、現在位置保持、相対位置移動を順に実行します。実機未検証の開発版です。初期設定では励磁しません。
 
 ## 既存環境の更新とライブ表示
 
-サーバーを停止してプロジェクト直下で更新します。CM4では同じシェルで機器プロファイルと操作キーの設定を引き継いでください。
+サーバーを停止してプロジェクト直下で更新します。CM4では同じシェルで機器プロファイルの設定を引き継いでください。
 
 ```sh
 git pull --ff-only
@@ -118,8 +118,6 @@ MOTORLAB_DEVICE_PROFILEを指定しない場合は内蔵のTLC57-E Rev.1識別�
 ```sh
 make IGH_PREFIX=/opt/etherlab
 export MOTORLAB_DEVICE_PROFILE="$PWD/profiles/tlc57e.json"
-export MOTORLAB_OPERATOR_KEY="$(.venv/bin/python -c 'import secrets; print(secrets.token_hex(24))')"
-printf '%s\n' "$MOTORLAB_OPERATOR_KEY"
 .venv/bin/python -m motorlab --host 192.168.1.4
 ```
 

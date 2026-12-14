@@ -83,14 +83,18 @@ def test_unknown_stop_blocks_retry(bench):
         act("hw_select",step=0)
 
 
-def test_remote_key(bench,monkeypatch):
+def test_lan_operator_still_needs_confirmation(bench,monkeypatch):
     r,_=bench
     monkeypatch.setattr(server,"runner",r)
-    monkeypatch.setenv("MOTORLAB_OPERATOR_KEY","x"*32)
     with TestClient(server.app,client=("192.168.1.2",1234)) as c:
         headers={"X-MotorLab-Client":"operator-001"}
-        url="/api/actions/hw_confirm"
-        data={"revision":r.revision}
-        assert c.post(url,headers=headers,json=data).status_code==403
-        headers["X-MotorLab-Key"]="x"*32
-        assert c.post(url,headers=headers,json=data).status_code==200
+
+        def post(action):
+            return c.post("/api/actions/"+action,headers=headers,json={"revision":r.revision})
+
+        assert post("hw_start").status_code==409
+        assert post("hw_confirm").status_code==200
+        assert post("hw_start").status_code==200
+        r.hw.reader.join()
+        r.tick()
+        assert r.state=="RESULT"

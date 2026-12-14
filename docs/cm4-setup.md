@@ -37,17 +37,13 @@ export MOTORLAB_DEVICE_PROFILE="$HOME/.config/motorlab/tlc57e.json"
 .venv/bin/python -m motorlab
 ```
 
-別PCからはSSH転送 `ssh -L 8876:127.0.0.1:8876 USER@192.168.1.4` を使い、http://127.0.0.1:8876/ を開けます。CM4のlocalhostでは操作キー入力は不要です。外部からの転送を許すリバースプロキシをlocalhostに置かないでください。
-
-管理LANで直接開く場合は、上の起動コマンドを次に置き換えます。HTTPではキーも平文のため隔離された信頼できるLANでのみ使用します。
+同じローカルLANの別PCから使う場合は、最後の起動コマンドを次に置き換えます。IPはCM4の管理用アドレスに合わせてください。
 
 ```sh
-export MOTORLAB_OPERATOR_KEY="$(.venv/bin/python -c 'import secrets; print(secrets.token_hex(24))')"
-printf '%s\n' "$MOTORLAB_OPERATOR_KEY"
 .venv/bin/python -m motorlab --host 192.168.1.4
 ```
 
-http://192.168.1.4:8876/ を開き、実機試験の操作時に端末に表示したキーを入力します。キーは24文字以上必要です。キーは実機試験の選択・確認・開始に適用され、結果閲覧や通常のデモには適用されません。
+[操作画面](http://192.168.1.4:8876/)を開きます。パスワードの入力はありません。サーバーに接続できる端末は操作権を取得できるため、試験用LAN内で使用してください。
 
 ## 4. 段階試験
 

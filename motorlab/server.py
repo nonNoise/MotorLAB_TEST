@@ -109,7 +109,7 @@ def live_frame(client, run, after, previous):
             batch = [[x[0], x[1]/1e9, x[2], x[3], x[2]-x[3]] for x in batch]
         s = runner.snapshot(client)
         key = (s["revision"], runner.state, current, len(runner.acks), s["can_control"],
-               hw.message if hw else None, s.get("igh", {}).get("available"))
+               s.get("hardware", {}).get("problem"), hw.message if hw else None, s.get("igh", {}).get("available"))
         frame = dict(run=current, start=start, total=total, rows=batch,
                      running=runner.state=="RUNNING", last=rows[total-1] if hw and total else None)
         if key != previous:

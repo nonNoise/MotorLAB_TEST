@@ -94,9 +94,10 @@ class WorkbenchRunner(DemoRunner):
             if not self.setup_complete:
                 result.update(state="COMMISSIONING", message="工程00：セットアップと機器確認を完了してください。")
             elif self.backend == "igh":
-                result.update(state="HARDWARE_PENDING", hardware=self.hw.info(),
+                info = self.hw.info()
+                result.update(state="HARDWARE_PENDING", hardware=info,
                               hardware_state=self.state, stop_status=self.hw.stop,
-                              message=self.hw.message, motion_available=not self.hw.info()["problem"] and self.hw.kind>0)
+                              message=self.hw.message, motion_available=not info["problem"] and self.hw.kind>0)
             return result
 
     def tick(self):

@@ -277,7 +277,7 @@ $('setup-reset').addEventListener('click',()=>action('setup_reset'));
 function renderPage(s){
   const setup=!s.setup_complete, complete=s.state==='COMPLETE';
   const path=s.hardware?'/hardware':setup?'/setup':complete?'/summary':'/tests/'+s.test.id;
-  const title=s.hardware?'実機 · '+s.hardware.names[s.hardware.kind]:setup?'00 · セットアップ・機器確認':complete?'全工程の結果一覧':String(s.test_index+1).padStart(2,'0')+' · '+s.test.name;
+  const title=s.hardware?'0'+(s.hardware.kind+1)+' · 実機 · '+s.hardware.names[s.hardware.kind]:setup?'00 · セットアップ・機器確認':complete?'全工程の結果一覧':String(s.test_index+1).padStart(2,'0')+' · '+s.test.name;
   if(location.pathname!==path)history.replaceState(null,'',path);
   if(pagePath!==path||document.title!==title+' | MotorLab'){
     pagePath=path;
@@ -306,24 +306,48 @@ function renderHardware(s){
   const h=s.hardware, panel=$('hardware-pending');
   if(!h){hardwareKey='';panel.replaceChildren();return;}
   const running=s.hardware_state==='RUNNING';
-  const key=[s.revision,s.hardware_state,s.can_control,busy,online,h.message].join('|');
+  const key=[s.revision,s.hardware_state,s.can_control,busy,online,h.message,h.problem,h.socket_path,h.blocked].join('|');
   if(key!==hardwareKey){
+    const blocked=!online?'WebSocket切断中。自動再接続を待っています。':
+      !s.can_control?'閲覧専用です。操作中の別タブを閉じると、試験停止中は約5秒で操作可能になります。':h.problem;
+    const next=blocked|| (busy?'処理中…':s.hardware_state==='SETUP'?'下の条件を確認し、OKを押してください。':
+      s.hardware_state==='READY'?'確認完了。下の開始ボタンで試験を開始します。':
+      s.hardware_state==='RESULT'&&h.kind<h.names.length-1?'計測完了。次の試験を選択できます。':h.message);
     hardwareKey=key;
     panel.innerHTML=`<div class="eyebrow">TLC57-E · IgH / CSP</div>
     <h2>実機試験 · ${esc(h.names[h.kind])}</h2>
     <div id="hw-select" class="backend-controls"></div>
+    <div class="diagnosis ${blocked?'failed':'passed'}" role="status">
+      <strong>${esc(next)}</strong>
+      <div>Pythonの接続先　<code>${esc(h.socket_path)}</code></div>
+      ${!running&&blocked?'<button type="button" id="hw-refresh" class="button secondary">状態を再確認</button>':''}
+    </div>
     <p>無負荷専用。通信試験でもOPへ移行し、出力をゼロにします。独立した非常停止を用意してください。</p>
-    <p>移動量 ${h.profile.move_pulses??'未設定'} pulse ／ 1回転 ${h.profile.pulses_per_rev??'未設定'} pulse<br>
-    移動上限 ${h.profile.max_travel_pulses??'—'} pulse ／ 速度上限 ${h.profile.max_velocity_pps??'—'} pulse/s ／ 偏差上限 ${h.profile.max_following_pulses??'—'} pulse</p>
-    <p>${esc(h.problem||h.message)} · ${esc(h.stop)}</p>
+    ${h.kind?`<p>移動量 ${h.profile.move_pulses??'未設定'} pulse ／ 1回転 ${h.profile.pulses_per_rev??'未設定'} pulse<br>
+    移動上限 ${h.profile.max_travel_pulses??'—'} pulse ／ 速度上限 ${h.profile.max_velocity_pps??'—'} pulse/s ／ 偏差上限 ${h.profile.max_following_pulses??'—'} pulse</p>` : ''}
+    ${h.run_id?`<p>${esc(h.message)} · ${esc(h.stop)}</p>`:''}
     <div id="hw-data" class="state-detail"></div><div id="hw-controls" class="backend-controls"></div>
     <p id="hw-links"></p><div id="hw-plot"></div>`;
+    if($('hw-refresh'))$('hw-refresh').onclick=()=>{
+      if(!online){location.reload();return;}
+      $('hw-refresh').textContent='確認中…';
+      hardwareKey='';
+      refresh=true;
+    };
     function add(parent,label,name,disabled,extra={},cls='primary'){
       const b=document.createElement('button');b.textContent=label;b.className='button '+cls;
       b.disabled=disabled||busy||(!online&&name!=='stop')||!s.can_control;
       b.onclick=()=>action(name,extra);$(parent).append(b);
     }
-    h.names.forEach((name,i)=>add('hw-select',name,'hw_select',running||i>h.passed+1||i===h.kind,{step:i},'secondary'));
+    h.names.forEach((name,i)=>{
+      const label='0'+(i+1)+' '+name;
+      if(i===h.kind){
+        const current=document.createElement('strong');
+        current.textContent=label+'（選択中）';
+        $('hw-select').append(current);
+      }else add('hw-select',label+(i>h.passed+1?'（前工程待ち）':''),'hw_select',
+                running||h.blocked||i>h.passed+1,{step:i},'secondary');
+    });
     if(running)add('hw-controls','■ 停止を要求','stop',false,{},'danger');
     else if(s.hardware_state==='SETUP')add('hw-controls','無負荷・固定・独立停止・試験条件を確認しました・OK','hw_confirm',!!h.problem);
     else if(s.hardware_state==='READY')add('hw-controls',h.kind?'励磁して実機試験開始':'無励磁の通信試験開始','hw_start',!!h.problem);
@@ -339,5 +363,5 @@ function renderHardware(s){
       }).catch(()=>{plot.textContent='保存波形を取得できません。'});
     }
   }
-  $('hw-data').textContent=h.last?`${h.count} samples ／ 位置 ${h.last[3]} pulse ／ 速度 ${h.last[4]} pulse/s ／ 状態 0x${h.last[5].toString(16)} ／ WKC ${h.last[8]}`:'サンプル待ち';
+  $('hw-data').textContent=h.last?`${h.count} samples ／ 位置 ${h.last[3]} pulse ／ 速度 ${h.last[4]} pulse/s ／ 状態 0x${h.last[5].toString(16)} ／ WKC ${h.last[8]}`:running?'サンプル待ち':'';
 }

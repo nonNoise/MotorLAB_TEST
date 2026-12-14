@@ -64,15 +64,18 @@ class Hardware:
 
     def info(self):
         problem = ""
+        path = endpoint()
         try:
             arguments(self.kind,self.profile)
-            if not endpoint().is_socket():
-                problem = "CM4で ./build/motorlabd を別端末から起動してください。"
+            if not path.is_socket():
+                problem = "Cのソケットが見つかりません。Pythonと同じユーザーで ./build/motorlabd を起動し、両端末のパスを確認してください。"
+        except OSError as exc:
+            problem = f"Cのソケットを確認できません。ユーザーとアクセス権を確認してください。{exc}"
         except Conflict as exc:
             problem = str(exc)
         if self.blocked:
             problem = "停止未確認または保存失敗。現場確認後に工程00からやり直してください。"
-        return dict(kind=self.kind, names=NAMES, passed=self.passed, problem=problem,
+        return dict(kind=self.kind, names=NAMES, passed=self.passed, problem=problem, socket_path=str(path), blocked=self.blocked,
                     profile={k:self.profile.get(k) for k in ("move_pulses","pulses_per_rev",
                         "max_travel_pulses","max_velocity_pps","max_following_pulses")},
                     message=self.message,stop=self.stop,run_id=self.run_id,

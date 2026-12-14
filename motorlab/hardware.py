@@ -1,5 +1,6 @@
-"""Client of the standalone MotorLab C engine. Browser requests never carry motor limits."""
+"""Client of the standalone MotorLab C engine. Browser drafts never modify the active profile."""
 import csv
+import shlex
 from .ipc import Engine, endpoint
 import threading
 import time
@@ -72,6 +73,25 @@ class Hardware:
         self.blocked = False
         self.exit_code = None
         self.save_error = ""
+        self.draft = None
+
+    def stage_hold(self, root, values):
+        if (not values or values.get("fixture_checked") is not True or
+                values.get("limits_checked") is not True or values.get("pa002") != 2):
+            raise Conflict("固定・停止手段、閉ループ設定と監視上限を確認してください。")
+        fields = ("pulses_per_rev","max_travel_pulses","max_velocity_pps","max_following_pulses")
+        profile = dict(model="TLC57E", **IDENTITY, allow_enable=True, move_pulses=None,
+                       **{key:values.get(key) for key in fields})
+        arguments(1, profile)
+        if not 400 <= profile["pulses_per_rev"] <= 51200:
+            raise Conflict("PA_003の実機設定を確認してください。")
+        folder = (root/"profiles"/uuid.uuid4().hex).resolve()
+        folder.mkdir(parents=True,mode=0o700)
+        path = folder/"hold.json"
+        write_json(path,profile)
+        self.draft = dict(path=str(path), export="export MOTORLAB_DEVICE_PROFILE="+shlex.quote(str(path)),
+                          values={key:profile[key] for key in fields})
+
 
     def info(self):
         problem = ""
@@ -90,7 +110,7 @@ class Hardware:
             if self.save_error:
                 problem += f" ／ 保存失敗 {self.save_error}"
             problem += "。現場で停止を確認し、原因を解消してから工程00へ戻ってください。"
-        return dict(kind=self.kind, names=NAMES, passed=self.passed, problem=problem, socket_path=str(path), blocked=self.blocked, save_error=self.save_error,
+        return dict(kind=self.kind, names=NAMES, passed=self.passed, problem=problem, hold_draft=self.draft if self.kind==1 else None, socket_path=str(path), blocked=self.blocked, save_error=self.save_error,
                     profile={k:self.profile.get(k) for k in ("move_pulses","pulses_per_rev",
                         "max_travel_pulses","max_velocity_pps","max_following_pulses")},
                     message=self.message,stop=self.stop,run_id=self.run_id,

@@ -166,3 +166,34 @@ def test_hold_lists_only_missing_profile_fields():
         assert key in message
     assert "max_velocity_pps" not in message and "move_pulses" not in message
     assert hardware.arguments(1,PROFILE | dict(move_pulses=None))[1]==0
+
+
+def test_hold_draft_never_activates(bench):
+    r,act=bench
+    hold=dict(fixture_checked=True,limits_checked=True,pa002=2,
+              pulses_per_rev=10000,max_travel_pulses=60,max_velocity_pps=100,max_following_pulses=20)
+    with pytest.raises(Conflict):
+        act("stage_hold",hold=hold)
+    act("hw_confirm")
+    act("hw_start")
+    r.hw.reader.join()
+    r.tick()
+    act("hw_select",step=1)
+    original=r.hw.profile.copy()
+    for change in (dict(fixture_checked=False),dict(pa002=1),dict(limits_checked=False),
+                   dict(max_travel_pulses=0),dict(pulses_per_rev=399)):
+        with pytest.raises(Conflict):
+            act("stage_hold",hold=hold|change)
+    snapshot=act("stage_hold",hold=hold)
+    from pathlib import Path
+    path=Path(snapshot["hardware"]["hold_draft"]["path"])
+    assert path.is_relative_to(r.root) and path.is_file()
+    draft=json.loads(path.read_text())
+    assert draft["allow_enable"] is True and draft["move_pulses"] is None
+    assert hardware.arguments(1,draft)==[1,0,60,100,20]
+    with pytest.raises(Conflict):
+        hardware.arguments(2,draft)
+    assert r.hw.profile==original and hardware.settings()==original
+    assert not r.acks and r.state=="SETUP" and r.hw.process is None
+    with pytest.raises(Conflict):
+        act("hw_start")

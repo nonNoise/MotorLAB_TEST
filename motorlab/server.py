@@ -49,12 +49,24 @@ class Config(BaseModel):
     mass_g: float = Field(ge=1, le=200)
 
 
+class HoldDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    fixture_checked: bool
+    limits_checked: bool
+    pa002: int
+    pulses_per_rev: int = Field(ge=400, le=51200)
+    max_travel_pulses: int = Field(gt=0, le=2147483647)
+    max_velocity_pps: int = Field(gt=0, le=2147483647)
+    max_following_pulses: int = Field(gt=0, le=2147483647)
+
+
 class Action(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: str
     step: int | None = None
     backend: str | None = None
     config: Config | None = None
+    hold: HoldDraft | None = None
 
 
 def client_id(request):

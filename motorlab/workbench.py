@@ -62,6 +62,12 @@ class WorkbenchRunner(DemoRunner):
                         hw.rows = []
                         hw.message = "試験前の確認を行ってください。"
                         self._invalidate()
+                    elif action == "stage_hold":
+                        if (self.state!="SETUP" or hw.kind!=1 or hw.passed<0 or hw.blocked or
+                                hw.process is not None or self.acks):
+                            raise Conflict("工程01の完了後、工程02の準備画面で設定してください。")
+                        hw.stage_hold(self.root,payload.get("hold"))
+                        self._invalidate()
                     elif action == "hw_confirm" and self.state=="SETUP" and not hw.info()["problem"]:
                         self.acks = ["無負荷・固定・独立停止・条件確認"]
                         self.events.append(dict(step=self.acks[0],at=datetime.now(timezone.utc).isoformat()))

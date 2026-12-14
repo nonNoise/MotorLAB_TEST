@@ -24,3 +24,13 @@
 .diagnosis.failed strong{color:#962f12}
 .diagnosis pre{background:white;padding:12px}
 .diagnosis details{margin:12px 0}
+
+#hold-guide{margin:20px 0;background:#f7faf8;border:1px solid #d6e3da;border-radius:10px;padding:20px}
+#hold-guide h3{margin:0 0 16px}
+#hold-guide fieldset{border:0;margin:0;padding:0;min-width:0}
+#hold-guide legend{font-weight:700;color:#116755;padding:0}
+#hold-guide label{display:block;margin:14px 0;line-height:1.7}
+#hold-guide input[type=number],#hold-guide select{display:block;width:min(100%,340px);margin-top:5px;border:1px solid #98afa2;border-radius:6px;padding:10px;font:inherit;background:white}
+#hold-guide input[type=checkbox]{accent-color:#116755}
+#hold-guide pre{background:white;padding:12px;user-select:all}
+#hold-mode{color:#9e401b}

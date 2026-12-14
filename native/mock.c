@@ -1,0 +1,18 @@
+// Protocol test only. No IgH linkage or hardware access.
+#include "engine.h"
+#include <poll.h>
+#include <unistd.h>
+
+int run_engine(const int args[5],int monitor,int wave) {
+    struct pollfd p={.fd=monitor,.events=POLLIN};
+    for (int i=0;i<4000;i++) {
+        if (i%100==0) {
+            char c;
+            if (poll(&p,1,500)<=0 || read(monitor,&c,1)!=1) return 10;
+        }
+        int64_t row[]={i,i*1000000LL,7,7,0,args[0]?39:64,8,0,3,5};
+        if (!emit_sample(wave,row)) return 18;
+        usleep(200);
+    }
+    return 0;
+}

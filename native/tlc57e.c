@@ -1,6 +1,7 @@
 // Single-axis LC-EH V1.2 / TLC57-E. IgH 1.6 userspace, Linux.
 #define _GNU_SOURCE
 #include <ecrt.h>
+#include "engine.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -22,12 +23,6 @@ static int64_t now_ns(void) {
     clock_gettime(CLOCK_MONOTONIC,&t);
     return (int64_t)t.tv_sec*1000000000+t.tv_nsec;
 }
-static int number(char *s) {
-    char *end;
-    long v=strtol(s,&end,10);
-    if (!*s || *end || v>INT_MAX || v< -INT_MAX) exit(64);
-    return (int)v;
-}
 static ec_pdo_entry_info_t rx[]={
     {0x6040,0,16},{0x607a,0,32},{0x60ff,0,32},{0x60b8,0,16},{0x60fe,1,32}
 };
@@ -47,15 +42,13 @@ static int offset(ec_slave_config_t *sc,ec_domain_t *d,unsigned idx) {
     if (n<0) exit(65);
     return n;
 }
-int main(int argc,char **argv) {
-    if (argc!=7 || strcmp(argv[1],"--motorlab-v1")) return 64;
-    int kind=number(argv[2]),delta=number(argv[3]),travel=number(argv[4]);
-    int velocity=number(argv[5]),following=number(argv[6]);
+int run_engine(const int args[5],int monitor,int wave) {
+    int kind=args[0],delta=args[1],travel=args[2],velocity=args[3],following=args[4];
     if (kind<0 || kind>2 || travel<=0 || velocity<=0 || following<=0 ||
         (kind==2 ? !delta : delta!=0) || abs(delta)>=travel ||
         2LL*abs(delta)>velocity) return 64;
     signal(SIGTERM,cancel); signal(SIGINT,cancel); signal(SIGPIPE,SIG_IGN);
-    if (fcntl(0,F_SETFL,O_NONBLOCK)<0 || fcntl(1,F_SETFL,O_NONBLOCK)<0) return 65;
+
     ec_master_t *m=ecrt_request_master(0);
     ec_slave_info_t si;
     ec_master_info_t mi;
@@ -84,12 +77,12 @@ int main(int argc,char **argv) {
         int rc=clock_nanosleep(CLOCK_MONOTONIC,TIMER_ABSTIME,&deadline,NULL);
         int64_t now=now_ns();
         char buf[128];
-        ssize_t len=read(0,buf,sizeof buf);
+        ssize_t len=read(monitor,buf,sizeof buf);
         if (len>0) {
             heartbeat=now;
             if (memchr(buf,'!',len)) interrupted=1;
         }
-        if (len==0 || interrupted || now-heartbeat>500*PERIOD) reason=10;
+        if (len==0 || (len<0 && errno!=EAGAIN) || interrupted || now-heartbeat>500*PERIOD) reason=10;
         if (rc || now-next>=PERIOD) {
             if (state!=WAIT) reason=11;
             next=now;
@@ -143,7 +136,7 @@ int main(int argc,char **argv) {
             double u=n<1000?0:n>=2000?1:(n-1000)/1000.0;
             cmd=base+(int64_t)(delta*u*u*(3-2*u));
             int64_t row[]={n,now-first,cmd,actual,speed,status,display,fault,ds.working_counter,now-next};
-            if (write(1,row,sizeof row)!=(ssize_t)sizeof row) reason=18;
+            if (!emit_sample(wave,row)) reason=18;
             if (++n==4000) {
                 if (speed || llabs(cmd-actual)>following) reason=19;
                 state=STOP;

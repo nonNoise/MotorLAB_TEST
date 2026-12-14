@@ -1,28 +1,22 @@
-"""Supervise one bounded IgH child. Browser requests never carry motor limits."""
+"""Client of the standalone MotorLab C engine. Browser requests never carry motor limits."""
 import csv
-import json
-import os
-import struct
-import subprocess
+from .ipc import Engine, endpoint
 import threading
 import time
 import uuid
-from pathlib import Path
 from datetime import datetime, timezone
 
 from .commissioning import probe_igh, load_profile, IDENTITY
 from .runner import Conflict, write_json
 
-ROW = struct.Struct("<10q")
 FIELDS = "seq time_ns target_pulse position_pulse velocity_pps status mode error wkc late_ns".split()
 NAMES = ["無励磁PDO通信", "無負荷・現在位置保持", "無負荷・相対位置移動"]
-ENGINE = Path(__file__).resolve().parent.parent / "build" / "tlc57e"
 ERRORS = {10:"停止要求または監視通信断",11:"周期超過",12:"WKCまたはリンク異常",
           13:"ドライブ異常",14:"モード・位置・速度・偏差の範囲外",15:"起動タイムアウト",
           16:"位置範囲外",17:"状態遷移異常",18:"記録遅延",19:"終端で未静止",
           20:"DC同期要求失敗",21:"送信失敗",64:"引数不正",65:"PDO登録失敗",
           66:"マスター取得または識別失敗",67:"PDO/DC/SDO構成失敗",68:"有効化失敗",
-          69:"RT優先度またはメモリ固定失敗",70:"停止確認タイムアウト"}
+          69:"RT優先度またはメモリ固定失敗",70:"停止確認タイムアウト",71:"Cエンジンとの通信断・停止未確認"}
 
 
 def identity(check):
@@ -72,8 +66,8 @@ class Hardware:
         problem = ""
         try:
             arguments(self.kind,self.profile)
-            if not os.access(ENGINE,os.X_OK):
-                problem = "CM4で build/tlc57e をビルドしてください。"
+            if not endpoint().is_socket():
+                problem = "CM4で ./build/motorlabd を別端末から起動してください。"
         except Conflict as exc:
             problem = str(exc)
         if self.blocked:
@@ -99,29 +93,29 @@ class Hardware:
                          device=check["devices"][0],test=NAMES[self.kind],status="INCOMPLETE",
                          started_at=datetime.now(timezone.utc).isoformat(),confirmations=r.events.copy())
         write_json(self.folder/"result.json",self.meta)
-        self.process = subprocess.Popen([str(ENGINE),"--motorlab-v1",*map(str,args)],
-                                        stdin=subprocess.PIPE,stdout=subprocess.PIPE,bufsize=0)
+        try:
+            self.process = Engine(r.session_id,self.run_id,args)
+        except Conflict as exc:
+            self.blocked = True
+            self.stop = "停止未確認"
+            self.message = str(exc)
+            self.meta.update(status="ABORTED",stop=self.stop,message=self.message,count=0)
+            write_json(self.folder/"result.json",self.meta)
+            raise
+        self.exit_code = None
         self.cancelled = False
         self.started = r.last_seen = time.monotonic()
         self.stop = "未確認"
         self.message = "通信確立・計測・停止確認中"
-        self.reader = threading.Thread(target=self.read,daemon=True)
+        self.reader = threading.Thread(target=self.process.read,args=(self.rows,),daemon=True)
         self.reader.start()
         r.state="RUNNING"
-
-    def read(self):
-        with self.process.stdout as stream:
-            while True:
-                data = stream.read(ROW.size)
-                if not data or len(data)!=ROW.size or len(self.rows)>=4000:
-                    return
-                self.rows.append(ROW.unpack(data))
 
     def request_stop(self):
         self.cancelled = True
         self.message = "停止要求済み・確認中"
         if self.process:
-            self.process.stdin.close()
+            self.process.stop()
 
     def tick(self,r):
         proc = self.process
@@ -130,19 +124,13 @@ class Hardware:
         now = time.monotonic()
         if now-r.last_seen>1 or now-self.started>20:
             self.request_stop()
-        code = proc.poll()
-        if code is None:
-            if not self.cancelled:
-                try:
-                    os.write(proc.stdin.fileno(),b".")
-                except OSError:
-                    self.request_stop()
-            if now-self.started>24:
-                proc.kill()
+        if self.exit_code is None:
+            self.exit_code = proc.poll()
+        if self.exit_code is None or self.reader.is_alive():
             return
-        if self.reader.is_alive():
-            return
-        proc.stdin.close()
+        code = self.exit_code
+        if proc.invalid:
+            code = 71
         self.process=None
         self.stop = "PDOで無効・速度ゼロ確認" if code==0 or 10<=code<=21 else "停止未確認"
         self.blocked = self.stop=="停止未確認"

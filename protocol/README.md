@@ -1,0 +1,39 @@
+# MotorLab ローカルIPC v1
+
+CM4上で常駐する motorlabd が制御サーバー、Pythonがクライアントです。ブラウザー用WebSocketとは別の通信です。仕様書第6章のうち、現在の3試験に必要な部分を実装しています。
+
+## 起動と寿命
+
+同じLinuxユーザーで起動します。既定は /tmp/motorlab-<uid>/control.sock。両方に MOTORLAB_RUNTIME_DIR を指定すると絶対パスで変更できます。ディレクトリは所有者本人のみアクセス可能な0700で、ソケットを含め107バイト以内です。Cは待機中にマスターを占有しません。工程00の読み取りは引き続きPythonからIgH CLIで行います。
+
+制御はAF_UNIXのSOCK_SEQPACKETで、1接続1試験の直列処理です。Cは試験開始時に専用ワーカーをforkし、終了時に回収します。マスター・周期通信・制御語・位置指令・停止確認をワーカーが担当します。JSON処理は常駐側だけで行います。接続断、STOP_RUN、500 msの監視断で監視パイプを閉じ、ワーカーが停止処理に入ります。応答不明の場合は停止未確認として扱い、再接続しても試験を再開しません。Python停止中もCは待機できます。Pythonの再起動時には工程00から確認します。
+
+## 制御パケット
+
+1パケットに4バイトのbig-endian本文長とUTF-8 JSONオブジェクト1個を格納します。本文は1〜65536バイト。versionは整数1、session_id、run_id、request_idは1〜64字の16進数字・ハイフン・アンダースコアです。PythonはSESSION-とIGH-を取り除いたUUIDを送ります。
+
+```json
+{"version":1,"request_id":"01","session_id":"abcd","run_id":"1234","command":"HELLO","payload":{}}
+```
+
+| 順序 | command | 処理 |
+|---|---|---|
+| 1 | HELLO | 版とセッションを確定。backendがighかmockかを照合 |
+| 任意 | GET_STATE | 現接続の終了コードの照会。監視信号は更新しない |
+| 2 | START_RUN | confirmed=true、args=[種別,相対移動pulse,移動上限pulse,速度上限pulse/s,偏差上限pulse]。同じパケットでSCM_RIGHTSにより波形用socketpairの一端を渡す |
+| 3 | HEARTBEAT | 約20 msごとに生存通知と結果取得 |
+| 停止時 | STOP_RUN | 停止要求。完了通知まで繰り返し可能 |
+
+種別0は無励磁でargsは[0,0,2147483647,2147483647,2147483647]。種別1は保持、2は移動です。励磁にはCプロセスにも同じプロファイルを設定します。操作順とOKはPython側で管理し、C側は数値範囲、許可設定、機器情報を独立して検査します。ローカルユーザーは信頼する前提です。runの重複開始を防ぐためランタイムディレクトリにrun-IDという空のファイルを残します。削除や再起動で消える場合があるためIDは再利用しません。
+
+```json
+{"version":1,"request_id":"01","ok":true,"code":"OK","message":"OK","data":{"backend":"igh","exit_code":-1}}
+```
+
+開始応答は要求受領を示します。exit_code=-1は結果未確定、0は正常終了、10〜21は中断、64〜71は構成・起動・停止確認などのエラーです。詳細はmotorlab/hardware.pyのERRORSにあります。最後の結果通知後に切断します。未対応コマンドや不正パケットはエラーで終了します。
+
+## 波形
+
+AF_UNIX SOCK_SEQPACKET、1サンプル96バイト、little-endian。先頭16バイトはASCII MLAB、uint16版1、uint16種別1、uint32本文長80、uint32連番。以降は符号付き64ビット整数10個で、連番、経過ns、指令位置、実位置、実速度、状態語、モード、異常コード、WKC、起床遅延nsの順です。Pythonの書式は `<4sHHII10q` です。生データの送信は非ブロッキングで、送信失敗は中断、連番や長さが不正な試験は無効です。ブラウザー描画はこの経路に入りません。
+
+CONFIGURE、ARM等の独立コマンド、イベント購読、障害後のログ復元は未実装です。Jansson 2.14系（MIT、Debianのlibjansson-dev）でJSONを解析します。Linuxでは `make check` が専用mockdを起動し、IgHをリンクせず通信と停止を検証します。

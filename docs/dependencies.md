@@ -35,3 +35,7 @@ python -m pip install --no-index --find-links wheelhouse -r requirements.lock
 ```
 
 対象wheelがなければ依存版・ビルド条件を確認する。WindowsのwheelをARM64 Linuxへ流用しない。UIは外部リクエスト遮断で検証済み。完全オフラインの新規環境構築は未検証。
+
+## Linuxの常駐Cエンジン
+
+IgH 1.6に加え、制御パケットの厳密なJSON解析に[Jansson](https://jansson.readthedocs.io/) 2.14系（MIT）を使用します。CM4ではDebian arm64のlibjansson-devを使用し、実際の版を `dpkg-query -W libjansson-dev` で確認できます。OS依存のためPythonのrequirements.lockには含めません。RTワーカーはJSONを解析しません。

@@ -20,13 +20,31 @@
 ethercat master
 ethercat slaves --master 0 --verbose
 ethercat pdos -m 0 -p 0
-make IGH_PREFIX=/opt/etherlab
-ldd build/tlc57e
+sudo apt install build-essential libjansson-dev
+make IGH_PREFIX=/usr/local
+ldd build/motorlabd
 ```
 
-パッケージ版で /usr/include/ecrt.h の場合は `make IGH_PREFIX=/usr`。ビルドにはmakeとCコンパイラが必要です。アプリ実行ユーザーに /dev/EtherCAT0 の読み書き権限と、SCHED_FIFO優先度50、メモリ固定の権限を付与してください。systemdではサービスのLimitRTPRIOとLimitMEMLOCK、対話シェルでは `ulimit -r` と `ulimit -l` を確認します。RT設定ができない場合は終了コード69で中断します。
+/opt/etherlab に導入した場合は `make IGH_PREFIX=/opt/etherlab`。パッケージ版で /usr/include/ecrt.h の場合は `make IGH_PREFIX=/usr`。ビルドにはmakeとCコンパイラが必要です。アプリ実行ユーザーに /dev/EtherCAT0 の読み書き権限と、SCHED_FIFO優先度50、メモリ固定の権限を付与してください。systemdではサービスのLimitRTPRIOとLimitMEMLOCK、対話シェルでは `ulimit -r` と `ulimit -l` を確認します。RT設定ができない場合は終了コード69で中断します。
 
-## 3. ブラウザーを開く
+### モーターを使わずに通信を確認する
+
+テスト依存を `.venv/bin/python -m pip install -e ".[test]"` で導入したら `make check` でテスト用CエンジンとPythonの結合試験を実行できます。テスト用の一時ソケットを使い、IgHや実機には接続しません。通信仕様は[IPC v1](../protocol/README.md)を参照してください。
+
+## 3. CエンジンとWebサーバーを別々に起動する
+
+同じユーザーで2つの端末を用意します。Cの起動だけでは励磁せず、試験開始までマスターを占有しません。以前の build/tlc57e は使用しません。
+
+端末1で実行します。
+
+```sh
+mkdir -p ~/.config/motorlab
+cp -n profiles/tlc57e.json ~/.config/motorlab/tlc57e.json
+export MOTORLAB_DEVICE_PROFILE="$HOME/.config/motorlab/tlc57e.json"
+./build/motorlabd
+```
+
+端末2で同じ設定ファイルを指定します。
 
 READMEのPython環境を作成し、リポジトリ直下で実行します。
 
@@ -68,6 +86,6 @@ export MOTORLAB_DEVICE_PROFILE="$HOME/.config/motorlab/tlc57e.json"
 
 実測は results/IGH-…/samples.csv と result.json に保存します。CSVは受信後の時刻差（ns）、その周期に出す位置指令、受信した実位置と速度、状態語、モード、エラー、WKC、起床遅延を含みます。通信試験の指令欄は無効時の保持用内部値です。結果画面に確定波形を表示します。デモ6試験のPDFとは別管理です。
 
-C側はSM2 1600h、SM3 1A00h、DC 0300hを使用します。6060hはSDOで設定し、6061hと状態語を確認します。通信異常、モード逸脱、監視上限超過、周期超過、操作画面の切断で中断します。Python監視が途切れると子プロセスも停止処理に入ります。異常リセットは自動実行しません。通信断やプロセス異常では停止指令が届かない場合があります。停止未確認時は独立停止と現物確認を行ってください。停止表示はPDO上の無効状態と速度ゼロに基づき、物理的な電源遮断の証明にはなりません。
+C側はSM2 1600h、SM3 1A00h、DC 0300hを使用します。6060hはSDOで設定し、6061hと状態語を確認します。通信異常、モード逸脱、監視上限超過、周期超過、操作画面の切断で中断します。Pythonからの監視が途切れるとC側で停止処理に入ります。異常リセットは自動実行しません。通信断やプロセス異常では停止指令が届かない場合があります。停止未確認時は独立停止と現物確認を行ってください。停止表示はPDO上の無効状態と速度ゼロに基づき、物理的な電源遮断の証明にはなりません。
 
 実機検証前の開発版です。ARM64オブジェクトのコンパイルと模擬プロセスによる制御フローを検証しました。実際のIgHライブラリとのリンク、DC同期精度、機器のWatchdog動作、運転・停止は実機未検証です。

@@ -1,0 +1,213 @@
+// Linux-only supervisor. No EtherCAT calls in the control plane.
+#define _GNU_SOURCE
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <jansson.h>
+#include <limits.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <sys/uio.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+#include "engine.h"
+
+static volatile sig_atomic_t quitting;
+static void quit(int sig) { (void)sig; quitting=1; }
+static long long millis(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC,&t);
+    return 1000LL*t.tv_sec+t.tv_nsec/1000000;
+}
+static int reply(int fd,const char *id,const char *code,int status) {
+    json_t *obj=json_pack("{s:i,s:s,s:b,s:s,s:s,s:{s:i,s:s}}",
+        "version",1,"request_id",id,"ok",!strcmp(code,"OK"),"code",code,
+        "message",code,"data","exit_code",status,"backend",BACKEND);
+    if (!obj) return -1;
+    char *body=json_dumps(obj,JSON_COMPACT);
+    json_decref(obj);
+    if (!body) return -1;
+    size_t n=strlen(body);
+    uint32_t size=htonl(n);
+    struct iovec iov[]={{&size,4},{body,n}};
+    ssize_t sent=writev(fd,iov,2);
+    free(body);
+    return sent==(ssize_t)n+4 ? 0 : -1;
+}
+static json_t *receive_request(int fd,int *wave) {
+    char buf[65540];
+    union { struct cmsghdr align; char data[CMSG_SPACE(sizeof(int))]; } anc;
+    struct iovec io={buf,sizeof buf};
+    struct msghdr msg={.msg_iov=&io,.msg_iovlen=1,.msg_control=anc.data,.msg_controllen=sizeof anc};
+    ssize_t n=recvmsg(fd,&msg,MSG_CMSG_CLOEXEC);
+    if (n<=0) return NULL;
+    struct cmsghdr *c=CMSG_FIRSTHDR(&msg);
+    if (c && c->cmsg_level==SOL_SOCKET && c->cmsg_type==SCM_RIGHTS) {
+        size_t bytes=c->cmsg_len-CMSG_LEN(0);
+        if (bytes!=sizeof(int)) {
+            for (size_t i=0;i<bytes/sizeof(int);i++) close(((int*)CMSG_DATA(c))[i]);
+            return NULL;
+        }
+        memcpy(wave,CMSG_DATA(c),sizeof(int));
+    }
+    uint32_t size;
+    if (n<=4 || msg.msg_flags&(MSG_TRUNC|MSG_CTRUNC)) return NULL;
+    memcpy(&size,buf,4);
+    if (ntohl(size)!=(unsigned)n-4) return NULL;
+    return json_loadb(buf+4,n-4,JSON_REJECT_DUPLICATES,NULL);
+}
+static int valid_id(const char *s) {
+    return s && *s && strlen(s)<=64 &&
+        strspn(s,"0123456789abcdefABCDEF-_")==strlen(s);
+}
+static int approved(json_t *args,int a[5]) {
+    if (json_array_size(args)!=5) return 0;
+    for (int i=0;i<5;i++) {
+        json_t *v=json_array_get(args,i);
+        if (!json_is_integer(v) || json_integer_value(v)>INT_MAX || json_integer_value(v)< -INT_MAX) return 0;
+        a[i]=(int)json_integer_value(v);
+    }
+    if (a[0]==0) return !a[1] && a[2]==INT_MAX && a[3]==INT_MAX && a[4]==INT_MAX;
+    const char *path=getenv("MOTORLAB_DEVICE_PROFILE");
+    if (!path || (a[0]!=1 && a[0]!=2)) return 0;
+    json_t *p=json_load_file(path,JSON_REJECT_DUPLICATES,NULL);
+    if (!p) return 0;
+    const char *keys[]={"move_pulses","max_travel_pulses","max_velocity_pps","max_following_pulses"};
+    int ok=json_is_true(json_object_get(p,"allow_enable")) &&
+        json_integer_value(json_object_get(p,"pulses_per_rev"))>0;
+    for (int i=1;i<5;i++) {
+        if (i==1 && a[0]==1) { if (a[i]) ok=0; continue; }
+        json_t *v=json_object_get(p,keys[i-1]);
+        if (!json_is_integer(v) || json_integer_value(v)!=a[i]) ok=0;
+    }
+    json_decref(p);
+    return ok && a[2]>0 && a[3]>0 && a[4]>0 && abs(a[1])<a[2] &&
+        2LL*abs(a[1])<=a[3] && (a[0]!=2 || a[1]);
+}
+
+static void serve(int fd,int listener) {
+    int heartbeat=-1, status=-1, hello=0;
+    pid_t pid=0;
+    char session[65]={0},run[65]={0};
+    long long deadline=millis()+2000;
+    while (!quitting && millis()<deadline) {
+        struct pollfd f={.fd=fd,.events=POLLIN};
+        if (poll(&f,1,50)<0) break;
+        if (!f.revents) continue;
+        int wave=-1;
+        json_t *req=receive_request(fd,&wave);
+        const char *id=NULL,*cmd=NULL,*sid=NULL,*rid=NULL;
+        json_t *payload=NULL;
+        if (!req || json_unpack(req,"{s:s,s:s,s:s,s:s,s:o}","command",&cmd,
+                "request_id",&id,"session_id",&sid,"run_id",&rid,"payload",&payload) ||
+                !valid_id(id) || !valid_id(sid) || !valid_id(rid) || !json_is_object(payload) ||
+                json_integer_value(json_object_get(req,"version"))!=1) {
+            if (wave>=0) close(wave);
+            json_decref(req);
+            reply(fd,"","BAD_REQUEST",-1);
+            break;
+        }
+        const char *code="OK";
+        if (!hello && !strcmp(cmd,"HELLO")) {
+            strcpy(session,sid); strcpy(run,rid); hello=1;
+        } else if (!hello || strcmp(session,sid) || strcmp(run,rid)) code="SESSION";
+        else if (!strcmp(cmd,"START_RUN") && !pid && status<0) {
+            int a[5],pipes[2],type=0;
+            socklen_t len=sizeof type;
+            if (wave<0 || getsockopt(wave,SOL_SOCKET,SO_TYPE,&type,&len) ||
+                type!=SOCK_SEQPACKET || !json_is_true(json_object_get(payload,"confirmed")) ||
+                !approved(json_object_get(payload,"args"),a)) code="CONFIG";
+            else {
+                char marker[80];
+                snprintf(marker,sizeof marker,"run-%s",run);
+                int guard=open(marker,O_WRONLY|O_CREAT|O_EXCL,0600);
+                if (guard<0) code="DUPLICATE_OR_IO";
+                else {
+                    close(guard);
+                    if (pipe2(pipes,O_NONBLOCK|O_CLOEXEC)) code="PIPE";
+                    else {
+                        pid=fork();
+                        if (!pid) {
+                            close(fd);close(listener);close(pipes[1]);
+                            _exit(run_engine(a,pipes[0],wave));
+                        }
+                        close(pipes[0]);
+                        heartbeat=pipes[1];
+                        if (pid<0) {pid=0;code="FORK";}
+                    }
+                }
+            }
+        } else if (pid>0 && (!strcmp(cmd,"HEARTBEAT") || !strcmp(cmd,"STOP_RUN") || !strcmp(cmd,"GET_STATE"))) {
+            if (heartbeat>=0 && !strcmp(cmd,"STOP_RUN")) {
+                close(heartbeat);heartbeat=-1;
+            }
+            int w=0;
+            pid_t done=waitpid(pid,&w,WNOHANG);
+            if (done==pid) {
+                status=WIFEXITED(w)?WEXITSTATUS(w):71;
+                pid=0;
+            } else if (done<0) code="WAIT";
+            else if (heartbeat>=0 && !strcmp(cmd,"HEARTBEAT") && write(heartbeat,".",1)<0 && errno!=EPIPE) code="PIPE";
+        } else if (strcmp(cmd,"GET_STATE")) code="SEQUENCE";
+        if (wave>=0) close(wave);
+        int failed=reply(fd,id,code,status);
+        json_decref(req);
+        if (failed || strcmp(code,"OK") || status>=0) break;
+        deadline=millis()+(pid?500:2000);
+    }
+    if (heartbeat>=0) close(heartbeat);
+    if (pid>0) {
+        long long end=millis()+3500;
+        while (waitpid(pid,NULL,WNOHANG)==0) {
+            if (millis()>end) {kill(pid,SIGKILL);waitpid(pid,NULL,0);break;}
+            usleep(10000);
+        }
+    }
+}
+
+int main(void) {
+    signal(SIGPIPE,SIG_IGN);
+    signal(SIGTERM,quit); signal(SIGINT,quit);
+    umask(0077);
+    const char *path=getenv("MOTORLAB_DEVICE_PROFILE");
+    if (path && *path && path[0]!='/') {
+        char *absolute=realpath(path,NULL);
+        if (!absolute || setenv("MOTORLAB_DEVICE_PROFILE",absolute,1)) return 1;
+        free(absolute);
+    }
+    const char *dir=getenv("MOTORLAB_RUNTIME_DIR");
+    char fallback[64];
+    snprintf(fallback,sizeof fallback,"/tmp/motorlab-%u",(unsigned)getuid());
+    if (!dir || !*dir) dir=fallback;
+    struct stat st;
+    if (dir[0]!='/' || strlen(dir)+sizeof("/control.sock")>sizeof(((struct sockaddr_un*)0)->sun_path) ||
+        (mkdir(dir,0700) && errno!=EEXIST) || chdir(dir) || stat(".",&st) ||
+        st.st_uid!=getuid() || (st.st_mode&0777)!=0700) {
+        fprintf(stderr,"Invalid private runtime directory: %s\n",dir);return 1;
+    }
+    int lock=open("lock",O_CREAT|O_RDWR|O_CLOEXEC,0600);
+    if (lock<0 || flock(lock,LOCK_EX|LOCK_NB)) {perror("engine lock");return 1;}
+    struct sockaddr_un addr={.sun_family=AF_UNIX,.sun_path="control.sock"};
+    int listener=socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0);
+    unlink(addr.sun_path);
+    if (listener<0 || bind(listener,(struct sockaddr*)&addr,sizeof addr) || listen(listener,2)) {
+        perror("control.sock");return 1;
+    }
+    fprintf(stderr,"MotorLab IPC v1 %s %s/control.sock\n",BACKEND,dir);
+    while (!quitting) {
+        struct pollfd p={.fd=listener,.events=POLLIN};
+        if (poll(&p,1,200)<=0) continue;
+        int fd=accept4(listener,NULL,NULL,SOCK_CLOEXEC|SOCK_NONBLOCK);
+        if (fd>=0) {serve(fd,listener);close(fd);}
+    }
+    close(listener);unlink(addr.sun_path);
+    return 0;
+}

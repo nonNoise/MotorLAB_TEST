@@ -1,4 +1,3 @@
-import io
 import json
 from unittest.mock import patch
 import pytest
@@ -20,12 +19,19 @@ def test_motion_rejects_invalid_profile(change):
         hardware.arguments(2,PROFILE|change)
 
 
-class Child:
-    def __init__(self,command,**kwargs):
-        self.stdin=io.BytesIO()
-        self.stdout=io.BytesIO(b"".join(hardware.ROW.pack(i,i*1000000,7,7,0,
-             64 if command[2]=="0" else 39,8,0,3,5) for i in range(4000)))
+class FakeEngine:
+    def __init__(self,session,run,args):
+        self.kind=args[0]
+        self.stopping=self.invalid=False
         self.code=0
+
+    def read(self,rows):
+        rows.extend((i,i*1000000,7,7,0,64 if self.kind==0 else 39,8,0,3,5)
+                    for i in range(4000))
+
+    def stop(self):
+        self.stopping=True
+
     def poll(self):
         return self.code
 
@@ -35,7 +41,6 @@ def bench(tmp_path,monkeypatch):
     profile=tmp_path/"profile.json"
     profile.write_text(json.dumps(PROFILE))
     monkeypatch.setenv("MOTORLAB_DEVICE_PROFILE",str(profile))
-    monkeypatch.setattr(hardware,"ENGINE",profile)
     r=WorkbenchRunner(tmp_path)
     def act(name,**kw):
         return r.action("operator-001",name,dict(revision=r.revision,**kw))
@@ -43,8 +48,8 @@ def bench(tmp_path,monkeypatch):
     with patch("motorlab.workbench.igh_availability",return_value={"available":True}), \
          patch("motorlab.workbench.probe_igh",return_value=check), \
          patch("motorlab.hardware.probe_igh",return_value=check), \
-         patch("motorlab.hardware.os.access",return_value=True), \
-         patch("motorlab.hardware.subprocess.Popen",Child):
+         patch("pathlib.Path.is_socket",return_value=True), \
+         patch("motorlab.hardware.Engine",FakeEngine):
         act("backend",backend="igh")
         act("discover")
         act("setup_confirm")
@@ -74,7 +79,7 @@ def test_unknown_stop_blocks_retry(bench):
     act("hw_confirm")
     act("hw_start")
     act("stop")
-    assert r.hw.process.stdin.closed
+    assert r.hw.process.stopping
     r.hw.process.code=70
     r.hw.reader.join()
     r.tick()
@@ -98,3 +103,15 @@ def test_lan_operator_still_needs_confirmation(bench,monkeypatch):
         r.hw.reader.join()
         r.tick()
         assert r.state=="RESULT"
+
+
+def test_missing_start_response_blocks_retry(bench):
+    r,act=bench
+    act("hw_confirm")
+    with patch("motorlab.hardware.Engine",side_effect=Conflict("timeout")):
+        with pytest.raises(Conflict,match="timeout"):
+            act("hw_start")
+    assert r.hw.blocked and r.hw.process is None
+    assert json.loads((r.hw.folder/"result.json").read_text(encoding="utf-8"))["status"]=="ABORTED"
+    with pytest.raises(Conflict):
+        act("hw_start")

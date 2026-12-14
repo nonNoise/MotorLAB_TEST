@@ -8,7 +8,7 @@
 
 ## 既存環境の更新とライブ表示
 
-サーバーを停止してプロジェクト直下で更新します。CM4では同じシェルで機器プロファイルの設定を引き継いでください。
+試験を終了してプロジェクト直下で更新します。実機用Cエンジンを更新する場合は下記の「CM4でEtherCATを使う」に従い再ビルド・再起動してください。CM4では同じシェルで機器プロファイルの設定を引き継いでください。
 
 ```sh
 git pull --ff-only
@@ -115,11 +115,25 @@ MOTORLAB_DEVICE_PROFILEを指定しない場合は内蔵のTLC57-E Rev.1識別�
 
 [CM4実機手順](docs/cm4-setup.md)に従い、IgHのマスターと開発環境を用意します。無負荷で、独立した停止手段を準備してください。
 
+**CとPythonを別々に起動します。** デモにはCは不要です。実機は同じLinuxユーザーでターミナルを2つ開き、リポジトリ直下で実行します。IgHの配置先が /usr/local の例です。
+
+ターミナル1でCエンジンを起動します。
+
 ```sh
-make IGH_PREFIX=/opt/etherlab
-export MOTORLAB_DEVICE_PROFILE="$PWD/profiles/tlc57e.json"
+sudo apt install build-essential libjansson-dev
+make IGH_PREFIX=/usr/local
+./build/motorlabd
+```
+
+ターミナル2でWebサーバーを起動します。
+
+```sh
 .venv/bin/python -m motorlab --host 192.168.1.4
 ```
+
+初期状態は無励磁試験のみです。保持・移動試験では両方の端末で起動前に同じ機器設定を指定してください。Cの終了はCtrl+Cです。Pythonだけを再起動してもCは常駐します。試験中に接続が切れると停止処理に入ります。
+
+[通信APIの詳細](protocol/README.md) ／ [CM4でのビルド・通信確認](docs/cm4-setup.md)
 
 [CM4の画面](http://192.168.1.4:8876/) でEtherCATを選択・適用し、機器確認 → OK → 無励磁PDO通信試験へ進みます。IPは実際の管理用アドレスに変更してください。HTTPでの直接操作は隔離した管理LANに限定してください。SSH転送も利用できます。
 
@@ -162,7 +176,7 @@ export MOTORLAB_DEVICE_PROFILE="$PWD/profiles/tlc57e.json"
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-2026-12-14時点で**43件成功**。確認ゲート、環境判定、識別照合、保存・停止、レポート、PDFなどを検証しています。TestClient由来のhttpx非推奨警告が1件あります。
+2026-12-14時点で**44件成功、Linux専用の結合試験1件はWindowsでスキップ**。確認ゲート、環境判定、識別照合、保存・停止、レポート、PDFなどを検証しています。TestClient由来のhttpx非推奨警告が1件あります。
 
 ブラウザー試験には、別途Node.js・Playwright・Chromeが必要です。現在のE2EはWindowsのデモ環境向けです。
 
@@ -177,6 +191,8 @@ node tests/browser.cjs
 ## ファイル構成
 
 ```text
+native/daemon.c      常駐IPCサーバー
+motorlab/ipc.py      Unixソケットクライアント
 native/tlc57e.c      IgH 1.6 周期制御
 profiles/            TLC57-E設定例
 motorlab/

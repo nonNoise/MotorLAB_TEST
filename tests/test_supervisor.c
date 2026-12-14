@@ -11,6 +11,7 @@ int main(void) {
     TRIP(late,1,11);
     TRIP(valid,0,12);
     TRIP(status,8,13);
+    TRIP(status,0x0208,13);
     TRIP(fault,1,13);
     TRIP(mode,0,14);
     TRIP(actual,31,16);

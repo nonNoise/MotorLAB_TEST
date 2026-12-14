@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -36,6 +37,13 @@ static int reply(int fd,const char *id,const char *code,int status) {
         "version",1,"request_id",id,"ok",!strcmp(code,"OK"),"code",code,
         "message",code,"data","exit_code",status,"backend",BACKEND,"model_hash",MODEL_HASH,"supervisor",1);
     if (!obj) return -1;
+    if (status>=0 && first_issue->reason) {
+        const struct snapshot *s=first_issue;
+        json_t *detail=json_pack("{s:i,s:i,s:i,s:i,s:i,s:i,s:i}",
+            "reason",s->reason,"statusword",(int)s->status,"error_code",s->fault,
+            "samples",s->count,"valid",s->good,"position",s->pos,"speed",s->speed);
+        if (detail) json_object_set_new(json_object_get(obj,"data"),"first_issue",detail);
+    }
     char *body=json_dumps(obj,JSON_COMPACT);
     json_decref(obj);
     if (!body) return -1;
@@ -183,6 +191,7 @@ static const char *config_error(json_t *args,int a[6],int session_hold,json_t *p
 
 static void serve(int fd,int listener) {
     diagnostic("[IPC] 接続あり / HELLO待ち");
+    *first_issue=(struct snapshot){0};
     int heartbeat=-1, status=-1, hello=0;
     pid_t pid=0;
     char session[65]={0},run[65]={0};
@@ -321,6 +330,8 @@ int main(void) {
         st.st_uid!=getuid() || (st.st_mode&0777)!=0700) {
         fprintf(stderr,"Invalid private runtime directory: %s\n",dir);return 1;
     }
+    first_issue=mmap(NULL,sizeof *first_issue,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0);
+    if (first_issue==MAP_FAILED) {perror("diagnostic snapshot");return 1;}
     if (start_logger()) {perror("logger");return 1;}
     int lock=open("lock",O_CREAT|O_RDWR|O_CLOEXEC,0600);
     if (lock<0 || flock(lock,LOCK_EX|LOCK_NB)) {perror("engine lock");return 1;}

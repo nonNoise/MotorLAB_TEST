@@ -69,6 +69,7 @@ class Engine:
         self.control.settimeout(.3)
         self.wave, sender = socket.socketpair(socket.AF_UNIX,socket.SOCK_SEQPACKET)
         self.wave.settimeout(25)
+        self.first_issue = None
         self.stopping = False
         self.invalid = False
         self.maximum=sum(signal_plan[k] for k in ("pre","duration","post")) if signal_plan else 4000
@@ -151,6 +152,7 @@ class Engine:
                 raise ValueError("invalid exit code")
             if code==-1:
                 return None
+            self.first_issue=data.get("first_issue")
         except (OSError,ValueError,KeyError,TypeError,Conflict):
             code=71
         self.control.close()

@@ -30,6 +30,7 @@ struct snapshot {
     int previous_cw,link,online,op,complete,mode,pos,speed,count,total,stable,good,idle_state,reason;
     long long late_us;
 };
+extern struct snapshot *first_issue;
 int start_logger(void);
 void diagnostic(const char *fmt,...) __attribute__((format(printf,1,2)));
 void snapshot(struct snapshot s);

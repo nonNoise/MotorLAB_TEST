@@ -13,6 +13,9 @@ static inline int hold_limit(int ceiling,int count) {
 enum phase { WAIT, READY, SWITCH, ENABLE, RECORD, STOP };
 // CiA 402 statusword 6041h. Bit 4 (voltage enabled) is independent of the
 // state mask. None of these predicates verifies physical isolation.
+static inline int drive_fault(unsigned sw) {
+    return (sw & 0x004f)==0x0008;
+}
 static inline int switch_on_disabled(unsigned sw) {
     return (sw & 0x004f)==0x0040;
 }

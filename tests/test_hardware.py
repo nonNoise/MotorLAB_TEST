@@ -85,6 +85,20 @@ def test_real_protocol_requires_each_stage(bench):
         assert (r.hw.folder/"samples.csv").read_text().count("\n")==count+1
 
 
+def test_fault_without_603f_before_stop_timeout(bench):
+    r,act=bench
+    act("start_communication")
+    h=r.hw
+    h.reader.join()
+    h.rows.clear()
+    h.process.code=70
+    h.process.first_issue=dict(reason=13,statusword=0x0208,error_code=0,samples=0,valid=1)
+    r.tick()
+    assert h.blocked and r.state=="ABORTED"
+    assert all(s in h.message for s in ("reason=13","0x0208","603F=0x0000","exit=70"))
+    assert json.loads((h.folder/"result.json").read_text(encoding="utf8"))["first_issue"]["reason"]==13
+
+
 def test_unknown_stop_blocks_retry(bench):
     r,act=bench
     act("hw_confirm")

@@ -13,6 +13,7 @@ struct event {
     struct snapshot sample;
 };
 static int channel=-1;
+struct snapshot *first_issue;
 
 static const char *description(int code) {
     switch (code) {
@@ -58,10 +59,14 @@ static void show(const struct event *e) {
     if (s->previous_cw>=0) fprintf(stderr," prevCW=0x%04x",(unsigned)s->previous_cw);
     if (s->good)
         fprintf(stderr," drive=%s voltage_bit=%u",
+            drive_fault(s->status)?"Fault":
+            (s->status&0x4f)==0x0f?"FaultReactionActive":
             switch_on_disabled(s->status)?"SwitchOnDisabled":
             ready_to_switch_on(s->status)?"ReadyToSwitchOn":
             (s->status&0x6f)==0x23?"SwitchedOn":
             (s->status&0x6f)==0x27?"OperationEnabled":"Other",(s->status>>4)&1u);
+    if (s->good && (s->status&8) && !s->fault)
+        fprintf(stderr," 6041.bit3=1 / 603F詳細コードなし・本体アラーム表示を確認");
     if (s->phase==WAIT || s->phase==STOP)
         fprintf(stderr," stable=%d/100 条件=%s",s->stable,
             !s->good?"通信未確立":(s->fault || (s->status&8))?"異常あり":!s->idle_state?"開始・停止条件の状態待ち":
@@ -99,10 +104,16 @@ void diagnostic(const char *fmt,...) {
     publish(&e);
 }
 void snapshot(struct snapshot s) {
+    // Worker alone writes. Parent inspects the shared snapshot after waitpid.
+    if (s.reason && first_issue && !first_issue->reason) *first_issue=s;
     struct event e={.sample=s};
     publish(&e);
 }
 void result_log(int status) {
+    if (first_issue && first_issue->reason)
+        diagnostic("[FIRST] reason=%d %s SW=0x%04x 603F=0x%04x samples=%d",
+                   first_issue->reason,description(first_issue->reason),first_issue->status,
+                   first_issue->fault,first_issue->count);
     diagnostic("[RESULT] exit=%d %s%s",status,description(status),
         status>=64?" / 停止未確認":"");
 }

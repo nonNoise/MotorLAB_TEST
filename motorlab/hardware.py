@@ -402,6 +402,18 @@ class Hardware:
             (not (self.series or self.session_motion) or (row[5]&0x6f)==0x27 or (i<pre and (row[5]&0x6f)==0x23)) and
             (not i or row[1]>self.rows[i-1][1]) for i,row in enumerate(self.rows))
         self.message = "計測完了" if ok else ERRORS.get(code,"中断またはデータ不完全")
+        issue=getattr(proc,"first_issue",None)
+        if not ok and isinstance(issue,dict) and all(type(issue.get(k)) is int for k in
+                ("reason","statusword","error_code","samples","valid")):
+            self.meta["first_issue"]=issue
+            reason=issue["reason"]
+            sw=issue["statusword"]
+            detail=f"初発 reason={reason} {ERRORS.get(reason,'異常')} ／ 記録 {issue['samples']} 点"
+            if issue["valid"]:
+                detail+=f" ／ SW=0x{sw:04X}・603F=0x{issue['error_code']:04X}"
+                if sw&8:
+                    detail+=" ／ 6041 bit3 Fault。ドライブ本体のアラーム表示・履歴を確認してください。"
+            self.message=detail+f" ／ exit={code} "+self.message
         self.meta.update(status="MEASURED" if ok else "ABORTED",exit_code=code,
                          stop=self.stop,message=self.message,count=len(self.rows))
         if self.rows:

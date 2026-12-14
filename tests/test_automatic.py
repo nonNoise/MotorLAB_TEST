@@ -180,6 +180,24 @@ def test_no_resolution(rig):
     rig.tick()
     rig.tick()
     assert rig.calls==[0] and rig.r.automatic.skipped
+    view=rig.r.automatic.view()
+    assert "エンコーダ分解能" in view["motion_block_reason"]
+    assert view["guidance"] is None
+
+
+def test_communication_only_explains_missing_speed_and_allows_fresh_scan(rig):
+    rig.act("discover",explore=True)
+    rig.start()
+    rig.tick()
+    rig.tick()
+    batch=rig.r.automatic
+    saved=json.loads((rig.r.root/batch.id/"summary.json").read_text(encoding="utf8"))
+    assert saved["termination"]=="communication_only" and not batch.active
+    assert "瞬時速度上限が未入力" in saved["motion_block_reason"]
+    assert "再スキャン" in saved["guidance"]
+    rig.act("setup_reset")
+    rig.act("discover")
+    assert rig.r.auto_offer["motion"] and rig.calls==[0]
 
 
 def test_fixture_limits(rig):

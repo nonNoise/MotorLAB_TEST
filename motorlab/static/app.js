@@ -330,6 +330,8 @@ function renderCommissioning(s){
   $('auto-plan').hidden=!plan||pending||s.setup_complete||!!s.turn_start;
   if(plan){
     const m=plan.motion;
+    $('auto-title').textContent=m?'おまかせ計測':'01 通信確認のみ ／ 02〜18は実行されません';
+    $('auto-plan').classList.toggle('communication-only',!m);
     if($('auto-plan').dataset.token!==plan.token){
       $('auto-plan').dataset.token=plan.token;
       $('physical-ok').checked=$('isolation-ok').checked=$('feedback-ok').checked=$('sweep-ok').checked=false;
@@ -340,11 +342,11 @@ function renderCommissioning(s){
     $('auto-start').disabled=$('setup-confirm').disabled||!$('physical-ok').checked||!!s.auto_offer?.fixture&&!$('isolation-ok').checked||!!s.auto_offer?.feedback_peak_pps&&!$('feedback-ok').checked||!!s.auto_offer?.sweep&&!$('sweep-ok').checked;
     $('auto-range').textContent=m?
       `今回のスキャンと計測値のみ使用。01 通信 → 02 保持 → 02B 粗チェック（+${plan.probe_pulses} pulse） → 03 微小移動（+${m.move_pulses} pulse） → 04〜18 対応試験・同定。繰り返し励磁し、正逆に動きます。スキャン位置 ${m.center} pulse から ±${m.budget} pulse（約 ±${(360*m.budget/m.pulses_per_rev).toFixed(3)}°）内。通常の1回の移動上限 ${m.max_travel_pulses} pulse、通常の指令速度上限 ${m.max_velocity_pps} pulse/s、指令加速度 ${m.max_acceleration_pps2} pulse/s²、偏差 ${m.max_following_pulses} pulse。分解能から計算した試験案です。設備の許容範囲を確認できない場合は開始しないでください。ブラウザを開いたまま監視してください。`:
-      '01 通信確認のみ。励磁指令なし。02以降を省略します。'+plan.reason;
+      plan.reason+' '+(plan.guidance||'条件を確認し、変更後に再スキャンしてください。');
     if(m)$('auto-range').textContent+=` 工程10は最大 ${plan.speed_ceiling_rpm.toFixed(5)} rpm まで、各段階2走。安定判定は速度差10%以内、独立検証は R² 0.90 以上。追加は最大5点、次の計測開始は20分以内。`;
     if(m)$('auto-range').textContent+=` 606Ch瞬時監視は保持試験中 ${m.max_velocity_pps} pulse/s、移動時 ${plan.feedback_peak_pps??m.max_velocity_pps} pulse/s（${((plan.feedback_peak_pps??m.max_velocity_pps)*60/m.pulses_per_rev).toFixed(5)} rpm）。`;
     if(plan.sweep)$('auto-range').textContent+=` 工程10のみ指令上限 ${plan.sweep.top} pulse/s、移動上限 ${plan.sweep.travel} pulse/走、加減速度上限 ${plan.sweep.accel} pulse/s²、最大${plan.sweep.stages}段階。スキャン位置から最大 ±${(m.budget/m.pulses_per_rev).toFixed(4)} 回転。${plan.sweep.registered?"登録治具の昇速試験範囲を使用。":""}工程10の前後静止区間は通常の指令上限と各段階の指令速度の大きい方で監視。制約　${plan.sweep.constraint}。モーターの物理的な最高速度は未確定です。`;
-    $('auto-start').textContent=m?'表示範囲を設備と照合し承認・OK → AUTO 計測開始':'固定・停止手段を確認して OK → 通信のみ計測';
+    $('auto-start').textContent=m?'表示範囲を設備と照合し承認・OK → AUTO 計測開始':'01だけ実行して終了（励磁なし）';
     $('auto-start').onclick=()=>action('auto_start',{auto_token:plan.token,sweep_confirmed:$('sweep-ok').checked,feedback_confirmed:$('feedback-ok').checked,fixture_confirmed:$('physical-ok').checked,isolation_confirmed:$('isolation-ok').checked,limits_confirmed:!!m});
   }
   setupProfile(s,pending||!!s.turn_start);
@@ -406,12 +408,16 @@ function renderHardware(s){
     const a=s.automatic;
     if(key!==hardwareKey){
       hardwareKey=key;
+      const limited=a.termination==='communication_only';
       const c=a.conditions||{};
       const params=c.duration?`振幅 ${c.amplitude} pulse ／ 速度指令 ${c.rate} pulse/s ／ 信号 ${c.duration} ms ／ ${c.f0_mhz} → ${c.f1_mhz} mHz`:`${c.samples} samples`;
       const rpm=c.rate&&c.resolution?(c.rate*60/c.resolution).toFixed(5):null;
       const next=h.series&&h.series.index+1<h.series.plans.length?'同じ試験の次の点':a.next;
       panel.innerHTML=`<h2>${esc(a.message)}</h2>
-        <progress value="${a.completed?a.step:a.step-1}" max="18"></progress> 工程 ${a.step} / 18 · ${esc(a.fixture?.name||'無負荷')}
+        ${limited?`<div class="hold-baseline communication-only" role="status"><strong>02〜18を実行しなかった理由</strong>
+          <p>${esc(a.motion_block_reason)}</p><p>${esc(a.guidance||'工程00で条件を確認し、停止を確認してから再スキャンしてください。')}</p>
+          <button class="button secondary" id="review-setup">工程00に戻って設定を確認</button></div>`:
+        `<progress value="${a.completed?a.step:a.step-1}" max="18"></progress> 工程 ${a.step} / 18 · ${esc(a.fixture?.name||'無負荷')}`}
         ${a.active?'<p>'+esc(params)+'　'+esc(a.decision)+'<br>次の予定　'+esc(next)+'</p>':''}
         <p>周期監視　${running?'Cエンジンへ要求中':esc(h.stop)} ／ 電流・温度・トルクは監視対象外</p>
         <p>${esc(a.label)} ${h.series?((h.series.index+1)+' / '+h.series.plans.length):''} · 保存済み ${a.history.length} 点</p>
@@ -426,19 +432,23 @@ function renderHardware(s){
         ${a.speed_trials?.length?`<details open><summary>工程10の実測判定 ／ 安定速度探索での最大位置変化 ${a.stable_increment} pulse/周期</summary>
         <table><thead><tr><th>指令<br>pulse/s</th><th>位置差からの速度<br>pulse/s</th><th>606Chピーク<br>pulse/s</th><th>観測 / 必要<br>秒</th><th>2走確認</th></tr></thead>
         <tbody>${a.speed_trials.map(t=>`<tr><td>${t.target_pps}</td><td>${t.measured_pps.toFixed(3)}</td><td>${t.peak_pps}</td><td>${t.observation_s.toFixed(3)} / ${t.required_s.toFixed(3)}</td><td>${t.confirmed?'確認済み':'未確定'}</td></tr>`).join('')}</tbody></table></details>`:''}
-        <p><strong>確認済み最高安定回転数　${a.best_speed?a.best_speed.measured_rpm.toFixed(5)+' rpm':'未確定'}</strong>
+        ${limited?'':`<p><strong>確認済み最高安定回転数　${a.best_speed?a.best_speed.measured_rpm.toFixed(5)+' rpm':'未確定'}</strong>
         ${a.best_speed?'（指令 '+a.best_speed.target_rpm.toFixed(5)+' rpm・定速部2走平均）':''} ${esc(a.speed_end||'')}</p>
         <p>実測ピーク　区間平均速度 ${a.measured_peaks.mean_pps?.toFixed(2)??'未取得'} pulse/s ／ 加速 ${a.measured_peaks.measured_accel_pps2?.toFixed(2)??'未取得'} ／ 減速 ${a.measured_peaks.measured_decel_pps2?.toFixed(2)??'未取得'} pulse/s²</p>
-        <p>再現した最小値　移動 ${a.minimum.step??'未確定'} pulse ／ 起動 ${a.minimum.start??'未確定'} pulse/s ／ 安定 ${a.minimum.stable??'未確定'} pulse/s</p>
+        <p>再現した最小値　移動 ${a.minimum.step??'未確定'} pulse ／ 起動 ${a.minimum.start??'未確定'} pulse/s ／ 安定 ${a.minimum.stable??'未確定'} pulse/s</p>`}
         ${!a.active&&a.identification==='VALIDATED'?'<p>ゲイン '+esc(a.required.gain)+' ／ 時定数 '+esc(a.required.time_constant)+' s ／ むだ時間 '+esc(a.required.delay)+' s</p>':''}
-        ${!a.active&&a.missing.length?'<p>未検証のモデル項目　'+esc(a.missing.join('、'))+'</p>':''}
-        ${!a.active&&a.completed&&s.fixtures.length?'<p>治具を交換する場合は停止と電源隔離を現場で確認し、交換完了後に00で治具を選び再スキャンしてください。</p>':''}
-        ${a.skipped.map(x=>'<p>省略　'+esc(x)+'</p>').join('')}
+        ${!limited&&!a.active&&a.missing.length?'<p>未検証のモデル項目　'+esc(a.missing.join('、'))+'</p>':''}
+        ${!limited&&!a.active&&a.completed&&s.fixtures.length?'<p>治具を交換する場合は停止と電源隔離を現場で確認し、交換完了後に00で治具を選び再スキャンしてください。</p>':''}
+        ${limited?'':a.skipped.map(x=>'<p>省略　'+esc(x)+'</p>').join('')}
         ${a.history.map((item,i)=>{
           const url='/api/runs/'+item.run+'/';
           return `<p>${i+1}. <strong>${esc(item.label)}</strong>　位置変動 ${item.summary.span} pulse ／ 最大偏差 ${item.summary.error} pulse　${esc(item.analysis)}
             <a href="${url}samples.csv">CSV</a> · <a href="${url}result.json">JSON</a> · <a href="${url}identified_model.json">モデル</a></p>`;
         }).join('')}`;
+      if(limited){
+        $('review-setup').disabled=busy||!online||!s.can_control;
+        $('review-setup').onclick=()=>action('setup_reset');
+      }
       if(a.active){
         $('auto-stop').disabled=!s.can_control;
         $('auto-stop').onclick=()=>action('auto_stop');

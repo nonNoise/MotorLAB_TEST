@@ -69,7 +69,8 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False):
     elif explore and fixture:
         peak=int((registered or fixture)["max_velocity_pps"])
     elif explore:
-        return dict(plan,reason="上限探索には確認済みの設備許容速度か登録治具が必要です。")
+        return dict(plan,reason="最高安定速度の探索を選択しましたが、設備の瞬時速度上限が未入力で、登録治具も未選択です。",
+                    guidance="探索する場合は設備で確認した瞬時速度上限（rpm）を入力するか、対応する登録治具を選択してください。通常の微小試験に戻す場合は探索のチェックを外して再スキャンし、表示範囲を確認してください。")
     if explore:
         if not any(c["key"]=="speed" and c["supported"] for c in choices(hw.model)):
             return dict(plan,reason="速度探索に非対応です。")
@@ -174,6 +175,8 @@ class Batch:
             nxt="02B 粗チェック"
         return dict(id=self.id,active=self.active,message=self.message,label=self.label,coarse=self.coarse,
                     coverage=self.coverage.copy(),termination=self.termination,
+                    motion_block_reason=self.plan.get("reason") if not self.plan["motion"] else None,
+                    guidance=self.plan.get("guidance"),
                     step=self.step,completed=self.completed,conditions=self.conditions,
                     next=nxt if self.plan["motion"] else "結果保存",last_run=self.last_run,
                     decision=self.adaptive.reason,minimum=self.adaptive.minimum.copy(),

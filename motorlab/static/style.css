@@ -51,6 +51,7 @@
 .hold-note,.hold-example,.hold-baseline,.hold-help{line-height:1.65;font-size:14px}
 .hold-note{color:#495f59;margin:5px 0}
 .hold-example{color:#205378;padding:7px 10px;background:#eef6fc;border-radius:5px;margin-top:7px}
+.hold-baseline.communication-only{background:#fff3d8;color:#693d00;border-left:4px solid #b36800}
 .hold-baseline{background:#e3f3ed;color:#114d41;border-radius:6px;padding:12px 16px;margin:12px 0}
 .hold-help summary{cursor:pointer;color:#116755;font-weight:700;padding:8px 0}
 @media(max-width:760px){.hold-field{grid-template-columns:1fr;gap:8px;padding:12px}.hold-guide{padding:12px}}

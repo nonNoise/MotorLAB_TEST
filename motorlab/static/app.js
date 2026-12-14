@@ -327,7 +327,7 @@ function renderHardware(s){
       <div>Pythonの接続先　<code>${esc(h.socket_path)}</code></div>
       ${!guide&&!running&&blocked&&!h.blocked?'<button type="button" id="hw-refresh" class="button secondary">状態を再確認</button>':''}
     </div>
-    ${h.kind===1 && !running && !h.blocked?`<p class="diagnosis">工程02では開始前と終了時に Switch on disabled が必要です。工程01で記録できた SW=0x0231（Ready to switch on）が続くと保持を開始できません。設定案の適用ではこの状態は変わりません。停止未確認の場合は現場で停止を確認してください。</p>`:''}
+    ${h.kind===1 && !running && !h.blocked?`<p class="diagnosis">工程02は SW=0x0231 からも励磁します。軸を無負荷にし、固定・保護・独立停止を確認してください。開始後は現在位置を4秒間保持します。終了時の運転許可OFFは電源遮断を意味しません。</p>`:''}
     <div id="hold-guide" hidden></div>
     <p>無負荷専用。通信試験ではOPへ移行し、制御語をゼロに保ちます。電圧がかかっている場合があります。独立した非常停止を用意してください。</p>
     ${h.kind&&!guide?`<p>${h.kind===2?'移動量 '+esc(h.profile.move_pulses??'未設定')+' pulse ／ ':''}1回転 ${esc(h.profile.pulses_per_rev??'未設定')} pulse<br>
@@ -362,7 +362,7 @@ function renderHardware(s){
     if(guide)$('hw-controls').hidden=true;
     else if(running)add('hw-controls','■ 停止を要求','stop',false,{},'danger');
     else if(s.hardware_state==='SETUP')add('hw-controls','無負荷・固定・独立停止・試験条件を確認しました・OK','hw_confirm',!!h.problem);
-    else if(s.hardware_state==='READY')add('hw-controls',h.kind?'励磁して実機試験開始':'PDO通信試験開始（励磁指令なし）','hw_start',!!h.problem);
+    else if(s.hardware_state==='READY')add('hw-controls',h.kind===1?'励磁して現在位置を4秒保持・試験開始':h.kind?'励磁して実機試験開始':'PDO通信試験開始（励磁指令なし）','hw_start',!!h.problem);
     else add('hw-controls','再試験の準備','hw_select',!!h.problem,{step:h.kind},'secondary');
     if(h.run_id&&!h.save_error&&!running&&['RESULT','ABORTED'].includes(s.hardware_state)){
       const url='/api/runs/'+h.run_id+'/';

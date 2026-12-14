@@ -97,6 +97,8 @@ int run_engine(const int args[5],int monitor,int wave) {
     enum phase state=WAIT;
     int stable=0,n=0,reason=0,stopping=0,stopped=0,armed=0;
     int64_t next=now_ns(),heartbeat=next,begin=next,first=0,base=0,cmd=0;
+    struct rest_window start_rest={0},stop_rest={0};
+    int previous_cw=-1;
     int64_t report_at=0;
     enum phase last_phase=WAIT;
     int last_reason=0;
@@ -134,10 +136,12 @@ int run_engine(const int args[5],int monitor,int wave) {
         if (state!=WAIT && state!=STOP && (display!=8 ||
             llabs((int64_t)actual-base)>travel || llabs((int64_t)speed)>velocity ||
             llabs(cmd-actual)>following)) reason=14;
+        if (kind==1 && !armed && (state==READY || state==SWITCH || state==ENABLE)
+                && good && (actual!=base || speed)) reason=19;
         if (state!=STOP && now-begin>15000*PERIOD) reason=15;
         if (state!=last_phase || reason!=last_reason || now>=report_at) {
             snapshot((struct snapshot){
-                .phase=state,.link=ms.link_up,.slaves=ms.slaves_responding,
+                .phase=state,.previous_cw=previous_cw,.link=ms.link_up,.slaves=ms.slaves_responding,
                 .online=ss.online,.al=ss.al_state,.op=ss.operational,
                 .wkc=ds.working_counter,.complete=ds.wc_state==EC_WC_COMPLETE,
                 .status=status,.mode=display,.fault=fault,.pos=actual,.speed=speed,
@@ -153,23 +157,19 @@ int run_engine(const int args[5],int monitor,int wave) {
         switch(state) {
         case WAIT:
             if (good) cmd=base=actual;
-            if (idle) stable++; else stable=0;
+            if (kind==1) stable=hold_rest(&start_rest,idle,status,actual,previous_cw);
+            else stable=idle ? stable+1 : 0;
             if (stable>=100) {
                 if (base+delta>INT_MAX || base+delta<INT_MIN) reason=16;
                 else state=kind ? READY : RECORD;
             }
             break;
         case READY:
-            if (!disabled && bits!=0x21) reason=17;
-            else { control=6; if (bits==0x21) state=SWITCH; }
-            break;
         case SWITCH:
-            if (bits!=0x21 && bits!=0x23) reason=17;
-            else { control=7; if (bits==0x23) state=ENABLE; }
-            break;
         case ENABLE:
-            if (bits!=0x23 && bits!=0x27) reason=17;
-            else { control=15; armed=1; if (bits==0x27) state=RECORD; }
+            control=enable_step(&state,kind,status,previous_cw);
+            if (control<0) reason=17;
+            if (control==15) armed=1;
             break;
         case RECORD: {
             if (kind ? bits!=0x27 : !idle_state(kind,status)) {reason=17;break;}
@@ -188,7 +188,8 @@ int run_engine(const int args[5],int monitor,int wave) {
             break;
         }
         case STOP:
-            if (idle) stopped++; else stopped=0;
+            if (kind==1) stopped=hold_rest(&stop_rest,idle,status,actual,previous_cw);
+            else stopped=idle ? stopped+1 : 0;
             if (stopped>=100) {
                 ecrt_release_master(m);
                 return reason;
@@ -203,6 +204,9 @@ int run_engine(const int args[5],int monitor,int wave) {
         EC_WRITE_S32(p+target,(int32_t)cmd);
         EC_WRITE_U16(p+cw,control);
         if (ecrt_master_sync_reference_clock(m) || ecrt_master_sync_slave_clocks(m)) reason=20;
-        if (ecrt_domain_queue(d) || ecrt_master_send(m)<0) reason=21;
+        if (ecrt_domain_queue(d) || ecrt_master_send(m)<0) {
+            previous_cw=-1;
+            reason=21;
+        } else previous_cw=control;
     }
 }

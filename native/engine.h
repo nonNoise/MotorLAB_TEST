@@ -21,11 +21,11 @@ static inline int emit_sample(int fd,const int64_t row[10]) {
     return send(fd,&frame,sizeof frame,MSG_DONTWAIT|MSG_NOSIGNAL)==sizeof frame;
 }
 
-enum phase { WAIT, READY, SWITCH, ENABLE, RECORD, STOP };
+#include "drive_state.h"
 struct snapshot {
     enum phase phase;
     unsigned slaves,al,wkc,status,fault;
-    int link,online,op,complete,mode,pos,speed,count,stable,good,idle_state,reason;
+    int previous_cw,link,online,op,complete,mode,pos,speed,count,stable,good,idle_state,reason;
     long long late_us;
 };
 int start_logger(void);

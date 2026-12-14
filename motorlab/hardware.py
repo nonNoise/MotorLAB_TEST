@@ -174,7 +174,7 @@ class Hardware:
             code = self.exit_code = 71
         self.process=None
         if code==0 or 10<=code<=21:
-            self.stop = ("PDOで運転許可OFF・速度ゼロ確認（電源遮断は未確認）" if self.kind==0
+            self.stop = ("PDOで運転許可OFF・速度ゼロ確認（電源遮断は未確認）" if self.kind in (0,1)
                          else "PDOで無効・速度ゼロ確認")
         else:
             self.stop = "停止未確認"
@@ -182,6 +182,7 @@ class Hardware:
         ok = code==0 and not self.cancelled and len(self.rows)==4000 and all(
             row[0]==i and row[6]==8 and not row[7] and row[8]>0 and
             (self.kind!=0 or (row[4]==0 and (row[5]&0x4f==0x40 or row[5]&0x6f==0x21))) and
+            (self.kind!=1 or ((row[5]&0x6f)==0x27 and row[2]==self.rows[0][2])) and
             (not i or row[1]>self.rows[i-1][1]) for i,row in enumerate(self.rows))
         self.message = "計測完了" if ok else ERRORS.get(code,"中断またはデータ不完全")
         self.meta.update(status="MEASURED" if ok else "ABORTED",exit_code=code,

@@ -112,6 +112,10 @@ C側はSM2 1600h、SM3 1A00h、DC 0300hを使用します。6060hはSDOで設定
 
 ### 6041hの判定
 
-工程01ではSwitch on disabled（SW & 0x004F = 0x0040）またはReady to switch on（SW & 0x006F = 0x0021）で、通信正常、mode=8、異常なし、速度ゼロの連続100周期を開始前と停止時に確認します。記録中も状態と速度を検査します。SW=0x0231はbit 4が1で電圧あり、bit 2が0で運転許可OFFです。工程02・03では開始前と停止時にSwitch on disabledのみ許可します。Ready to switch onが続く場合は励磁試験へ移行できません。[CiA402状態語の参考資料](https://software-dl.ti.com/processor-industrial-sw/esd/ind_comms_sdk/am243x/latest/docs/am243x/ethercat_subdevice/example2.html) と上記使用手冊4.1.2を参照してください。
+工程01ではSwitch on disabled（SW & 0x004F = 0x0040）またはReady to switch on（SW & 0x006F = 0x0021）で、通信正常、mode=8、異常なし、速度ゼロの連続100周期を開始前と停止時に確認します。記録中も状態と速度を検査します。SW=0x0231はbit 4が1で電圧あり、bit 2が0で運転許可OFFです。
+
+工程02は明示的な開始操作後、制御語0送信後のフィードバックで上記2状態のいずれかが一定で、実位置も変わらないことを連続100周期確認します。その位置を目標値に固定し、6040hを6 → 7 → 15と進め、6041hがそれぞれの遷移条件を満たすことを確認します。記録中はOperation enabledが必須です。終了時は停止処理後に制御語0を送信した後のフィードバックのみで、運転許可OFFと静止を改めて100周期確認します。0x0231のままでも条件を満たせますが電源遮断を意味しません。未確認時はexit=70として再試験を止めます。
+
+工程03の開始・停止判定はSwitch on disabledのみです。[CiA402状態語の参考資料](https://software-dl.ti.com/processor-industrial-sw/esd/ind_comms_sdk/am243x/latest/docs/am243x/ethercat_subdevice/example2.html) と上記使用手冊4.1.2を参照してください。
 
 実機検証前の開発版です。ARM64オブジェクトのコンパイルと模擬プロセスによる制御フローを検証しました。実際のIgHライブラリとのリンク、DC同期精度、機器のWatchdog動作、運転・停止は実機未検証です。

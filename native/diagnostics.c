@@ -55,10 +55,12 @@ static void show(const struct event *e) {
         "SW=0x%04x mode=%d fault=0x%04x pos=%d speed=%d late=%lldus samples=%d/4000",
         names[s->phase],s->link,s->slaves,s->online,s->al,s->op,s->wkc,s->complete,
         s->status,s->mode,s->fault,s->pos,s->speed,s->late_us,s->count);
+    if (s->previous_cw>=0) fprintf(stderr," prevCW=0x%04x",(unsigned)s->previous_cw);
     if (s->good)
         fprintf(stderr," drive=%s voltage_bit=%u",
             switch_on_disabled(s->status)?"SwitchOnDisabled":
             ready_to_switch_on(s->status)?"ReadyToSwitchOn":
+            (s->status&0x6f)==0x23?"SwitchedOn":
             (s->status&0x6f)==0x27?"OperationEnabled":"Other",(s->status>>4)&1u);
     if (s->phase==WAIT || s->phase==STOP)
         fprintf(stderr," stable=%d/100 条件=%s",s->stable,

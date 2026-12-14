@@ -197,3 +197,18 @@ def test_hold_draft_never_activates(bench):
     assert not r.acks and r.state=="SETUP" and r.hw.process is None
     with pytest.raises(Conflict):
         act("hw_start")
+
+
+@pytest.mark.parametrize("status,target,valid", [(0x0237,7,True),(0x0231,7,False),(0x0237,8,False)])
+def test_hold_record_requires_enabled_and_fixed_target(bench,status,target,valid):
+    r,act=bench
+    r.hw.passed=0
+    act("hw_select",step=1)
+    act("hw_confirm")
+    act("hw_start")
+    r.hw.reader.join()
+    row=r.hw.rows[2000]
+    r.hw.rows[2000]=(*row[:2],target,*row[3:5],status,*row[6:])
+    r.tick()
+    assert (r.state=="RESULT")==valid
+    assert "運転許可OFF" in r.hw.stop

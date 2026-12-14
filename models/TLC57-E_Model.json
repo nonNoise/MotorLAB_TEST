@@ -1,0 +1,572 @@
+{
+  "schema": "motorlab.model.v1",
+  "key": "ethercat-00000a79-00003000-00000001",
+  "identity": {
+    "vendor_id": {
+      "value": 2681,
+      "unit": "id",
+      "source": "scanned"
+    },
+    "product_code": {
+      "value": 12288,
+      "unit": "id",
+      "source": "scanned"
+    },
+    "revision": {
+      "value": 1,
+      "unit": "id",
+      "source": "scanned"
+    },
+    "name": {
+      "value": "TLC57-E",
+      "unit": null,
+      "source": "scanned"
+    },
+    "manufacturer": {
+      "value": "Shenzhen Xinchuan Electric Technology Co.,Ltd",
+      "unit": null,
+      "source": "datasheet"
+    },
+    "serial": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "profile_id": {
+      "value": "TLC57E",
+      "unit": null,
+      "source": "manual"
+    }
+  },
+  "communication": {
+    "bus": "ethercat",
+    "driver": "igh_cia402_csp_v1",
+    "pdo_mapping": {
+      "value": [
+        {
+          "direction": "RxPdo",
+          "sm": 2,
+          "index": 5632,
+          "entries": [
+            [
+              24640,
+              0,
+              16
+            ],
+            [
+              24698,
+              0,
+              32
+            ],
+            [
+              24831,
+              0,
+              32
+            ],
+            [
+              24760,
+              0,
+              16
+            ],
+            [
+              24830,
+              1,
+              32
+            ]
+          ]
+        },
+        {
+          "direction": "TxPdo",
+          "sm": 3,
+          "index": 6656,
+          "entries": [
+            [
+              24639,
+              0,
+              16
+            ],
+            [
+              24641,
+              0,
+              16
+            ],
+            [
+              24676,
+              0,
+              32
+            ],
+            [
+              24829,
+              0,
+              32
+            ],
+            [
+              24684,
+              0,
+              32
+            ],
+            [
+              24820,
+              0,
+              32
+            ],
+            [
+              24761,
+              0,
+              16
+            ],
+            [
+              24762,
+              0,
+              32
+            ],
+            [
+              24763,
+              0,
+              32
+            ],
+            [
+              24764,
+              0,
+              32
+            ],
+            [
+              24765,
+              0,
+              32
+            ],
+            [
+              24673,
+              0,
+              8
+            ]
+          ]
+        }
+      ],
+      "unit": "SM id, PDO index, entries [index, subindex, bit]",
+      "source": "datasheet"
+    },
+    "dc_supported": {
+      "value": true,
+      "unit": null,
+      "source": "scanned"
+    },
+    "dc_bits": {
+      "value": 64,
+      "unit": "bit",
+      "source": "scanned"
+    },
+    "sdo_objects": {
+      "6502:00": {
+        "name": "modes",
+        "datatype": "uint32",
+        "raw": null,
+        "value": null,
+        "unit": "mask",
+        "source": "unknown"
+      },
+      "6061:00": {
+        "name": "mode",
+        "datatype": "int8",
+        "raw": null,
+        "value": null,
+        "unit": "mode id",
+        "source": "unknown"
+      },
+      "6081:00": {
+        "name": "profile_velocity",
+        "datatype": "uint32",
+        "raw": null,
+        "value": null,
+        "unit": "pulse/s",
+        "source": "unknown"
+      },
+      "6083:00": {
+        "name": "profile_acceleration",
+        "datatype": "uint32",
+        "raw": null,
+        "value": null,
+        "unit": "pulse/s²",
+        "source": "unknown"
+      },
+      "6084:00": {
+        "name": "profile_deceleration",
+        "datatype": "uint32",
+        "raw": null,
+        "value": null,
+        "unit": "pulse/s²",
+        "source": "unknown"
+      }
+    },
+    "setup": {
+      "dc_assign": {
+        "value": 768,
+        "unit": "mask",
+        "source": "datasheet"
+      },
+      "cycle_ns": {
+        "value": 1000000,
+        "unit": "ns",
+        "source": "manual"
+      },
+      "mode_index": {
+        "value": 24672,
+        "unit": "index",
+        "source": "datasheet"
+      },
+      "mode": {
+        "value": 8,
+        "unit": "mode id",
+        "source": "datasheet"
+      }
+    },
+    "coe": {
+      "value": true,
+      "unit": null,
+      "source": "scanned"
+    },
+    "sdo_info": {
+      "value": false,
+      "unit": null,
+      "source": "scanned"
+    }
+  },
+  "capabilities": {
+    "modes": {
+      "value": [
+        "CSP",
+        "PP",
+        "PV",
+        "HM"
+      ],
+      "unit": null,
+      "source": "datasheet"
+    },
+    "variables": {
+      "value": [
+        "position",
+        "velocity",
+        "status",
+        "mode",
+        "error"
+      ],
+      "unit": null,
+      "source": "datasheet"
+    },
+    "tests": [
+      "communication",
+      "hold",
+      "relative_move"
+    ]
+  },
+  "resolution": {
+    "command_per_rev": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "encoder_per_rev": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "command_bounds": {
+      "value": [
+        400,
+        51200
+      ],
+      "unit": "pulse/rev",
+      "source": "datasheet"
+    },
+    "encoder_nominal": {
+      "value": 4000,
+      "unit": "counts/rev",
+      "source": "datasheet"
+    }
+  },
+  "nominal_limits": {
+    "max_velocity": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "max_acceleration": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "max_deceleration": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "min_position": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "max_position": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "current": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "torque": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "following_error": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    }
+  },
+  "configured_limits": {
+    "max_velocity": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "max_acceleration": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "max_deceleration": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "min_position": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "max_position": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "current": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "torque": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "following_error": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    }
+  },
+  "safety_limits": {
+    "travel": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "velocity": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "following_error": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    }
+  },
+  "tested_limits": {
+    "max_velocity": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "max_acceleration": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "max_deceleration": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "min_position": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "max_position": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "current": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "torque": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "following_error": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    }
+  },
+  "drive_parameters": {
+    "current": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "torque": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "filter": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "following_error": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "vendor_specific": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    }
+  },
+  "physical_parameters": {
+    "inertia": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "friction": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "resistance": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "inductance": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "torque_constant": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "back_emf": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    }
+  },
+  "identified_model": {
+    "gain": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "time_constant": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "delay": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "damping_ratio": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "natural_frequency": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "bandwidth": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "resonance": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "max_practical_speed": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "max_practical_acceleration": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "load_dynamics": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "transfer_function": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "discrete_model": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    },
+    "validation": {
+      "value": null,
+      "unit": null,
+      "source": "unknown"
+    }
+  },
+  "data_provenance": {
+    "scan": "2026-12-14T02:28:50.976704+00:00",
+    "policy": "null = unknown",
+    "scan_file": "MotorLab-00.json",
+    "source_state": "SAFEOP",
+    "source_flag": "E",
+    "observed_serial": {
+      "value": 0,
+      "unit": "id",
+      "source": "scanned"
+    },
+    "esi": "LC-EH_V1.2.xml",
+    "esi_sha256": "147407a48fc7b730a3ec749bcf15c704e7c427e2078250e81f6c234725e9ae28",
+    "manual": "TL57-E 操作手册 §3.5 / 使用手册 §4.1–4.2",
+    "vendor_url": "https://www.xlichuan.com/product-xq/179.html"
+  }
+}

@@ -1,0 +1,112 @@
+{
+  "schema": "motorlab.simulation.v1",
+  "simulated": true,
+  "tests": [
+    {
+      "id": "T001",
+      "name": "静止安定性",
+      "mode": "position",
+      "fixture": "none",
+      "signal": "hold",
+      "target": {
+        "value": 0.0,
+        "unit": "rad",
+        "source": "manual"
+      },
+      "unit": "rad",
+      "purpose": "静止中の位置のばらつきを確認します。"
+    },
+    {
+      "id": "T005",
+      "name": "位置ステップ応答",
+      "mode": "position",
+      "fixture": "none",
+      "signal": "step",
+      "target": {
+        "value": 0.5,
+        "unit": "rad",
+        "source": "manual"
+      },
+      "unit": "rad",
+      "purpose": "指令角度に対する立上り・整定・偏差を確認します。"
+    },
+    {
+      "id": "T006",
+      "name": "速度ステップ応答",
+      "mode": "velocity",
+      "fixture": "none",
+      "signal": "step",
+      "target": {
+        "value": 2.0,
+        "unit": "rad/s",
+        "source": "manual"
+      },
+      "unit": "rad/s",
+      "purpose": "速度指令に対する応答と定常偏差を確認します。"
+    },
+    {
+      "id": "T013",
+      "name": "慣性負荷・位置応答",
+      "mode": "position",
+      "fixture": "symmetric",
+      "signal": "step",
+      "target": {
+        "value": 0.5,
+        "unit": "rad",
+        "source": "manual"
+      },
+      "unit": "rad",
+      "purpose": "左右対称のおもりを取り付け、負荷による応答の変化を確認します。"
+    },
+    {
+      "id": "T014",
+      "name": "慣性負荷・速度応答",
+      "mode": "velocity",
+      "fixture": "symmetric",
+      "signal": "step",
+      "target": {
+        "value": 2.0,
+        "unit": "rad/s",
+        "source": "manual"
+      },
+      "unit": "rad/s",
+      "purpose": "同じ負荷で速度応答を確認します。取付状態も再確認してください。"
+    },
+    {
+      "id": "T025",
+      "name": "重力負荷・角度保持",
+      "mode": "position",
+      "fixture": "single",
+      "signal": "hold",
+      "target": {
+        "value": 0.3,
+        "unit": "rad",
+        "source": "manual"
+      },
+      "unit": "rad",
+      "purpose": "右側だけにおもりを取り付け、保持時の偏差を確認します。単一角度のデモです。"
+    }
+  ],
+  "parameters": {
+    "tau": {
+      "value": 0.11,
+      "unit": "s",
+      "source": "manual"
+    },
+    "load_factor": {
+      "value": 1300,
+      "unit": "s/(kg m²)",
+      "source": "manual"
+    },
+    "delay": {
+      "value": 0.02,
+      "unit": "s",
+      "source": "manual"
+    },
+    "hold_factor": {
+      "value": 8,
+      "unit": "rad/(kg m²)",
+      "source": "manual"
+    }
+  }
+}

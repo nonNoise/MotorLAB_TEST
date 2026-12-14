@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .runner import DemoRunner, Conflict
+from .commissioning import COMMAND_MIN, COMMAND_MAX
 from .workbench import WorkbenchRunner
 from .demo import TESTS
 from .reports import get_report, list_reports, build_pdf, REPORT_ID
@@ -49,13 +50,13 @@ class Config(BaseModel):
     mass_g: float = Field(ge=1, le=200)
 
 
-class HoldDraft(BaseModel):
+class HoldSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     staged_hold_limits: bool = False
     fixture_checked: bool
     limits_checked: bool
     pa002: int
-    pulses_per_rev: int = Field(ge=400, le=51200)
+    pulses_per_rev: int = Field(ge=COMMAND_MIN, le=COMMAND_MAX)
     max_travel_pulses: int = Field(gt=0, le=2147483647)
     max_velocity_pps: int = Field(gt=0, le=2147483647)
     max_following_pulses: int = Field(gt=0, le=2147483647)
@@ -67,7 +68,9 @@ class Action(BaseModel):
     step: int | None = None
     backend: str | None = None
     config: Config | None = None
-    hold: HoldDraft | None = None
+    hold: HoldSettings | None = None
+    asset_id: str = Field(default="",pattern=r"^[A-Za-z0-9_-]{0,48}$")
+    detailed_scan: bool = Field(default=False,strict=True)
 
 
 def client_id(request):
@@ -178,9 +181,17 @@ def series(request: Request, run_id: str, after: int = -1):
         return dict(run_id=run_id, rows=rows, source="synthetic", display_decimation=5)
 
 
+@app.get("/api/scans/{scan_id}")
+def scan_file(scan_id: str):
+    if re.fullmatch("[0-9a-f]{32}",scan_id):
+        for path in runner.root.glob(f"models/*/*/scans/{scan_id}.json"):
+            return FileResponse(path, filename=path.name)
+    raise HTTPException(404)
+
+
 @app.get("/api/runs/{run_id}/{filename}")
 def saved(run_id: str, filename: str):
-    if not re.fullmatch(r"(?:DEMO|IGH)-[0-9a-f]{32}", run_id) or filename not in ("samples.csv", "result.json", "manifest.json"):
+    if not re.fullmatch(r"(?:DEMO|IGH)-[0-9a-f]{32}", run_id) or filename not in ("samples.csv", "result.json", "manifest.json", "merged_model.json", "identified_model.json"):
         raise HTTPException(404)
     file = runner.root / run_id / filename
     if not file.is_file():

@@ -8,6 +8,8 @@ import uuid
 from pathlib import Path
 
 from .runner import Conflict
+from .models import fingerprint
+from .commissioning import MODEL
 
 FRAME = struct.Struct("<4sHHII10q")
 
@@ -26,7 +28,7 @@ def decode(packet, expected):
 
 
 class Engine:
-    def __init__(self, session, run, args, backend="igh"):
+    def __init__(self, session, run, args, backend="igh", hold_profile=None):
         self.session = session.removeprefix("SESSION-")
         self.run = run.removeprefix("IGH-")
         self.control = socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET)
@@ -37,9 +39,17 @@ class Engine:
         self.invalid = False
         try:
             self.control.connect(str(endpoint()))
-            if self.request("HELLO")["backend"]!=backend:
+            hello = self.request("HELLO")
+            if hello.get("model_hash")!=fingerprint(MODEL):
+                raise Conflict("CとPythonのモデルが不一致です。Cを再ビルドしてください。")
+            if hello["backend"]!=backend:
                 raise Conflict("Cエンジンの種別が一致しません。")
-            self.request("START_RUN", {"args":args,"confirmed":True}, sender)
+            payload = {"args":args,"confirmed":True}
+            if hold_profile is not None:
+                payload["hold_profile"] = hold_profile
+                self.request("START_SESSION_HOLD",payload,sender)
+            else:
+                self.request("START_RUN",payload,sender)
         except (OSError,ValueError,KeyError,TypeError,Conflict) as exc:
             self.control.close()
             self.wave.close()

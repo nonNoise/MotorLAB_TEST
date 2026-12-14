@@ -1,1 +1,1 @@
-"""MotorLab browser demo. No hardware backend is included."""
+"""MotorLab browser workbench and optional IgH client."""

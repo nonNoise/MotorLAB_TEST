@@ -1,6 +1,8 @@
 // Single-axis LC-EH V1.2 / TLC57-E. IgH 1.6 userspace, Linux.
 #define _GNU_SOURCE
 #include <ecrt.h>
+#define MODEL_PDO_TABLES
+#include "model_config.h"
 #include "engine.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -14,7 +16,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define PERIOD 1000000LL
+
 #include "startup.h"
 #include "drive_state.h"
 static volatile sig_atomic_t interrupted;
@@ -24,19 +26,6 @@ static int64_t now_ns(void) {
     clock_gettime(CLOCK_MONOTONIC,&t);
     return (int64_t)t.tv_sec*1000000000+t.tv_nsec;
 }
-static ec_pdo_entry_info_t rx[]={
-    {0x6040,0,16},{0x607a,0,32},{0x60ff,0,32},{0x60b8,0,16},{0x60fe,1,32}
-};
-static ec_pdo_entry_info_t tx[]={
-    {0x603f,0,16},{0x6041,0,16},{0x6064,0,32},{0x60fd,0,32},
-    {0x606c,0,32},{0x60f4,0,32},{0x60b9,0,16},{0x60ba,0,32},
-    {0x60bb,0,32},{0x60bc,0,32},{0x60bd,0,32},{0x6061,0,8}
-};
-static ec_pdo_info_t pdos[]={{0x1600,5,rx},{0x1a00,12,tx}};
-static ec_sync_info_t syncs[]={
-    {2,EC_DIR_OUTPUT,1,pdos,EC_WD_ENABLE},
-    {3,EC_DIR_INPUT,1,pdos+1,EC_WD_DISABLE}
-};
 #define CHECK(call,code) do { \
     int result=(call); \
     if (result) { diagnostic("[ERROR] %s rc=%d",#call,result); return code; } \
@@ -71,8 +60,8 @@ int run_engine(const int args[6],int monitor,int wave) {
     ec_slave_config_t *sc=ecrt_master_slave_config(m,0,0,VENDOR,PRODUCT);
     if (!sc) {diagnostic("[ERROR] ecrt_master_slave_config");return 67;}
     CHECK(ecrt_slave_config_pdos(sc,2,syncs),67);
-    CHECK(ecrt_slave_config_dc(sc,0x300,PERIOD,0,0,0),67);
-    CHECK(ecrt_slave_config_sdo8(sc,0x6060,0,8),67);
+    CHECK(ecrt_slave_config_dc(sc,DC_ASSIGN,PERIOD,0,0,0),67);
+    CHECK(ecrt_slave_config_sdo8(sc,MODE_INDEX,0,DRIVE_MODE),67);
     int cw=offset(sc,d,0x6040),target=offset(sc,d,0x607a);
     int sw=offset(sc,d,0x6041),pos=offset(sc,d,0x6064),vel=offset(sc,d,0x606c);
     int mode=offset(sc,d,0x6061),err=offset(sc,d,0x603f);
@@ -93,7 +82,7 @@ int run_engine(const int args[6],int monitor,int wave) {
     if (sched_setscheduler(0,SCHED_FIFO,&rt)) {
         diagnostic("[ERROR] sched_setscheduler: %s / sh scripts/start-igh.sh を確認",strerror(errno));return 72;
     }
-    memset(p+cw,0,16);
+    memset(p,0,ecrt_domain_size(d));
     enum phase state=WAIT;
     int stable=0,n=0,reason=0,stopping=0,stopped=0,armed=0;
     int64_t next=now_ns(),heartbeat=next,begin=next,first=0,base=0,cmd=0;
@@ -133,7 +122,7 @@ int run_engine(const int args[6],int monitor,int wave) {
         int idle=idle_sample(kind,status,good,display,fault,speed);
         if (!good && state!=WAIT) reason=12;
         if (good && ((status&8) || fault)) reason=13;
-        if (state!=WAIT && state!=STOP && (display!=8 ||
+        if (state!=WAIT && state!=STOP && (display!=DRIVE_MODE ||
             llabs((int64_t)actual-base)>travel || llabs((int64_t)speed)>velocity ||
             llabs(cmd-actual)>following)) reason=14;
         if (kind==1 && !armed && (state==READY || state==SWITCH || state==ENABLE)

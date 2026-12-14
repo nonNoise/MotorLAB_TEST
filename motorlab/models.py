@@ -1,0 +1,190 @@
+"""Transport-neutral model records. Only installed, reviewed models can run."""
+import hashlib
+import json
+import re
+import uuid
+from copy import deepcopy
+from pathlib import Path
+
+MODELS = Path(__file__).resolve().parent.parent / "models"
+KEYS = ("vendor_id", "product_code", "revision")
+SOURCES = ("scanned","datasheet","measured","calculated","identified","manual","unknown")
+
+
+def field(value=None, unit=None, source="unknown", **extra):
+    if source not in SOURCES or (value is not None and source=="unknown"):
+        raise ValueError("invalid provenance")
+    return dict(value=value,unit=unit,source=source if value is not None else "unknown",**extra)
+
+
+def empty(names):
+    return {k:field() for k in names.split()}
+
+
+def number(v):
+    return int(str(v),0)
+
+
+def ids(device):
+    return {k:number(device[k]) for k in KEYS}
+
+
+def model_ids(model):
+    return {k:model["identity"][k]["value"] for k in KEYS}
+
+
+def supported_tests(model):
+    comm=model["communication"]
+    caps=model["capabilities"]
+    if (comm["driver"]!="igh_cia402_csp_v1" or comm["bus"]!="ethercat" or
+            comm["dc_supported"]["value"] is not True or
+            "CSP" not in (caps["modes"]["value"] or []) or
+            not {"position","velocity","status","mode","error"}.issubset(caps["variables"]["value"] or [])):
+        return []
+    result=[]
+    for test in ("communication","hold","relative_move"):
+        if test not in caps["tests"]:
+            break
+        result.append(test)
+    return result
+
+
+def model_key(device, bus):
+    if bus not in ("ethercat","can") or not all(0<=x<=0xffffffff for x in ids(device).values()):
+        raise ValueError("invalid identity")
+    return bus+"-"+ "-".join(f"{v:08x}" for v in ids(device).values())
+
+
+def new_model(device, bus="ethercat"):
+    if bus not in ("ethercat","can"):
+        raise ValueError("unsupported bus")
+    name=device.get("name")
+    identity={k:field(v,"id","scanned") for k,v in ids(device).items()}
+    identity.update(name=field(name,None,"scanned"),manufacturer=field(),serial=field())
+    limits="max_velocity max_acceleration max_deceleration min_position max_position current torque following_error"
+    return dict(
+        schema="motorlab.model.v1",key=model_key(device,bus),identity=identity,
+        communication=dict(bus=bus,driver=None,pdo_mapping=field(),dc_supported=field(device.get("dc"),None,"scanned"),
+                           dc_bits=field(device.get("dc_bits"),"bit","scanned"),
+                           coe=field(device.get("coe"),None,"scanned"),
+                           sdo_info=field(device.get("sdo_info"),None,"scanned"),sdo_objects={},setup={}),
+        capabilities=dict(modes=field(),variables=field(),tests=[]),
+        resolution=empty("command_per_rev encoder_per_rev"),
+        nominal_limits=empty(limits), configured_limits=empty(limits),
+        safety_limits=empty("travel velocity following_error"),tested_limits=empty(limits),
+        drive_parameters=empty("current torque filter following_error vendor_specific"),
+        physical_parameters=empty("inertia friction resistance inductance torque_constant back_emf"),
+        identified_model=empty("gain time_constant delay damping_ratio natural_frequency bandwidth resonance "
+                               "max_practical_speed max_practical_acceleration load_dynamics transfer_function discrete_model validation"),
+        data_provenance=dict(scan=device.get("checked_at"),policy="null = unknown"))
+
+
+def read_model(path):
+    model=json.loads(Path(path).read_text(encoding="utf-8"))
+    if model["schema"]!="motorlab.model.v1" or model_key(model_ids(model),model["communication"]["bus"])!=model["key"]:
+        raise ValueError("モデル識別値が一致しません。")
+    def validate(item):
+        if isinstance(item,dict):
+            if "source" in item:
+                if ("unit" not in item or "value" not in item or item["source"] not in SOURCES or
+                        (item["value"] is None)!=(item["source"]=="unknown")):
+                    raise ValueError("invalid model field")
+            for child in item.values():
+                validate(child)
+        elif isinstance(item,list):
+            for child in item:
+                validate(child)
+    validate(model)
+    json.dumps(model,allow_nan=False)
+    return model
+
+
+def lookup(device,bus="ethercat"):
+    key=model_key(device,bus)
+    for path in MODELS.glob("*_Model.json"):
+        model=read_model(path)
+        if model["key"]==key:
+            return model
+    return None
+
+
+def fingerprint(model):
+    return hashlib.sha256(json.dumps(model,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+
+def convert(value, resolution, quantity="position", inverse=False):
+    if not isinstance(resolution,int) or isinstance(resolution,bool) or resolution<=0:
+        raise ValueError("指令分解能が不明です。")
+    factor={"position":360,"velocity":60}[quantity]/resolution
+    return value/factor if inverse else value*factor
+
+
+def differences(base, observed, path=""):
+    changes=[]
+    if not isinstance(observed,dict):
+        return changes
+    if "value" in observed and "source" in observed:
+        if observed["value"] is not None and observed["value"]!=base.get("value"):
+            changes.append(dict(field=path,base=base.get("value"),actual=observed["value"],
+                                unit=observed["unit"],source=observed["source"]))
+        return changes
+    for key,value in observed.items():
+        changes.extend(differences(base.get(key,{}) or {},value,(path+"."+key).strip(".")))
+    return changes
+
+
+def save_new(path,data):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with path.open("x",encoding="utf-8") as f:
+        json.dump(data,f,ensure_ascii=False,indent=2,allow_nan=False)
+        f.write("\n")
+
+
+def record_scan(root, device, *, bus="ethercat", label="", details=None):
+    """Append an immutable snapshot. A serial of zero cannot identify an asset."""
+    model=lookup(device,bus)
+    known=model is not None
+    model=model or new_model(device,bus)
+    key=model["key"]
+    folder=Path(root)/"models"/key
+    if not known:
+        template=folder/(key+"_Model.json")
+        if not template.exists():
+            mapping=(details or {}).get("communication",{}).get("pdo_mapping")
+            if mapping and mapping["value"] is not None:
+                model["communication"]["pdo_mapping"]=deepcopy(mapping)
+            save_new(template,model)
+        else:
+            model=read_model(template)
+    serial=number(device["serial"]) if device.get("serial") not in ("",None) else None
+    scan=uuid.uuid4().hex
+    if label and not re.fullmatch(r"[A-Za-z0-9_-]{1,48}",label):
+        raise ValueError("個体IDは英数字・ハイフン・下線で48文字以内です。")
+    asset=(f"serial-{serial:08x}" if serial else "unit-"+label if label else "anonymous-"+scan)
+    device=dict(device,asset_label=label)
+    current=deepcopy(model)
+    current["identity"]["serial"]=field(serial,"id","scanned")
+    if device.get("name"):
+        current["identity"]["name"]=field(device["name"],None,"scanned")
+    for k,unit in (("dc",None),("dc_bits","bit"),("coe",None),("sdo_info",None)):
+        if device.get(k) is not None:
+            current["communication"]["dc_supported" if k=="dc" else k]=field(device[k],unit,"scanned")
+    for section,entries in (details or {}).items():
+        current[section].update(entries)
+    current["data_provenance"].update(asset=asset,scan_id=scan,scan=device.get("checked_at"),
+                                      template_sha256=fingerprint(model))
+    diff=differences(model,current)
+    ref=dict(key=key,asset=asset,scan=scan,known=known,tests=supported_tests(current) if known and fingerprint(model)==fingerprint(active_model()) else [],
+             differences=diff,template_sha256=fingerprint(model))
+    path=folder/asset/"scans"/(scan+".json")
+    save_new(path,dict(model=current,device=device,reference=ref))
+    return ref
+
+
+def asset_folder(root,ref):
+    return Path(root)/"models"/ref["key"]/ref["asset"]
+
+
+def active_model():
+    config=json.loads((MODELS/"active.json").read_text(encoding="utf8"))
+    return read_model(MODELS/config["model"])

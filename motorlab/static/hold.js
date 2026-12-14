@@ -20,25 +20,9 @@ function holdExamples(rev){
   ];
 }
 
-// Preparation only. Activation remains a separate CM4 operator action.
+// Applies only to this workbench session. Starting a run requires separate actions.
 function holdGuide(node,h) {
-  const draft=h.hold_draft;
-  if(draft){
-    const v=draft.values;
-    node.innerHTML=`<h3>設定案をCM4に保存しました（未適用）</h3>
-    <p>1回転 ${v.pulses_per_rev} pulse ／ 移動上限 ${v.max_travel_pulses} pulse ／ 速度上限 ${v.max_velocity_pps} pulse/s ／ 偏差上限 ${v.max_following_pulses} pulse</p>
-    ${holdTable(v,draft.staged)}
-    <p>このファイルは励磁許可あり、相対移動量は未設定です。内容を照合し、下の2つのコマンド欄を手元に控えてください。再起動するとこの画面は閉じます。</p>
-    <p>① 停止を現場で確認して両端末をCtrl+Cで終了します。同じ一般ユーザーで、プロジェクトのフォルダから実行します。</p>
-    <strong>② C端末</strong><pre>${esc(draft.export)}
-sh scripts/start-igh.sh</pre>
-    <strong>③ Python端末</strong><pre>${esc(draft.export)}
-.venv/bin/python -m motorlab --host ${esc(location.hostname)}</pre>
-    <p>④ C端末で「指定あり」と「IDLE」を確認し、ブラウザで00の機器確認 → 01の通信試験 → 02の条件確認と進みます。保持試験の開始は別操作です。</p>
-    <button type="button" class="button secondary">別の設定案を作る</button>`;
-    node.querySelector('button').onclick=()=>holdGuide(node,{...h,hold_draft:null});
-    return;
-  }
+  const [lo,hi]=h.command_bounds;
   node.innerHTML=`<h3>現在位置保持の準備</h3>
     <p>工程02は、いま軸がある位置を目標にして、励磁したときにその位置を保てるか調べます。回転の指令量はゼロです。設定する3つの上限は、想定外の動きが出たときに試験を中断するために使います。</p>
     ${restReference(h.rest_reference)}
@@ -46,12 +30,12 @@ sh scripts/start-igh.sh</pre>
     <fieldset><legend>1 / 4　機械と停止手段</legend>
     <p>軸を停止し、電源を隔離してからアームと負荷を外してください。台座の固定、回転部の保護、可動範囲、独立した非常停止を確認します。ブラウザの停止ボタンは非常停止に使えません。</p>
     <label><input type="checkbox" name="fixture_checked" required> 無負荷、固定、保護、停止手段を確認した</label></fieldset>
-    <fieldset hidden><legend>2 / 4　TLC57-Eの設定を読む</legend>
-    <p>メーカーの手順に従い、PCとドライバをUSB接続します。力川の調整ソフトでEtherCAT機種とCOMポートを選択し、パラメータを読み取ってください。MotorLabから設定の書き換えは行いません。</p>
+    <fieldset hidden><legend>2 / 4　ドライバの設定を読む</legend>
+    <p>メーカーの手順に従い、PCとドライバをUSB接続します。メーカーの調整ソフトで機種と接続ポートを選択し、パラメータを読み取ってください。MotorLabから設定の書き換えは行いません。</p>
     <label>PA_002　運転モード<select name="pa002" required><option value="">実機の値を選択</option><option value="1">1　開ループ</option><option value="2">2　閉ループ</option></select></label>
     <p class="hold-note">閉ループは、センサーで実位置を読みながらずれを補正する方式です。工程02は「2」の実機が対象です。資料の初期値は「1」なので、調整ソフトで読み取った値を選んでください。</p>
     <p id="hold-mode" role="status"></p>
-    <label>PA_003　1回転の指令パルス数（400～51200）<input name="pulses_per_rev" type="number" step="1" min="400" max="51200" required></label>
+    <label>PA_003　1回転の指令パルス数（${lo}～${hi}）<input name="pulses_per_rev" type="number" step="1" min="${lo}" max="${hi}" required></label>
     <div class="hold-note">モーター軸を1回転させる指令の単位数です。メーカー資料の初期値は 10,000 pulse/回転。入力済みの値はCM4の設定で、実機の自動読取値ではありません。</div>
     <p id="hold-scale" class="hold-example" aria-live="polite"></p>
     <p>PA_014はセンサーの分解能です。PA_003には転記しません。実機の値を確認できない場合はここで中断してください。</p>
@@ -68,10 +52,10 @@ sh scripts/start-igh.sh</pre>
     <label><input type="checkbox" name="staged_hold_limits"> 工程02の監視上限を段階的に広げる</label>
     <p>選択すると、0.5秒では入力値の1/8、1秒では1/4、2秒では1/2、4秒では全量を監視上限にします（端数切り捨て、最小1）。各段階で停止とOKが必要です。異常時は上限を広げず原因を確認してください。未選択なら全段階で固定です。</p>
     <p>ソフト監視用の値です。機械端での停止を保証しません。</p></fieldset>
-    <fieldset hidden><legend>4 / 4　設定案の確認</legend>
+    <fieldset hidden><legend>4 / 4　今回の設定を確認</legend>
     <p id="hold-review"></p><div id="hold-preview"></div>
-    <p>工程02は現在位置で0.5秒から始め、1秒、2秒、4秒と段階的に確認します。新しい設定ファイルは励磁許可あり、工程03の移動量は未設定です。保存だけでは適用も励磁も行いません。</p>
-    <label><input type="checkbox" name="limits_checked" required> 実機の設定・監視上限を照合し、励磁許可を含む設定案の作成を確認した</label></fieldset>
+    <p>工程02は現在位置で0.5秒から始め、1秒、2秒、4秒と段階的に確認します。設定は今回の工程02の全段階に適用します。変更すると0.5秒から再確認します。反映だけでは励磁しません。工程03の移動は許可されません。</p>
+    <label><input type="checkbox" name="limits_checked" required> 実機の設定・監視上限を照合し、今回の工程02の励磁を許可する</label></fieldset>
     <div class="backend-controls"><button type="button" class="button secondary" hidden>戻る</button><button type="submit" class="button primary">確認完了・OK → 次へ</button></div>
     </form>`;
   const form=node.querySelector('form'), fields=[...form.querySelectorAll('fieldset')];
@@ -94,7 +78,7 @@ sh scripts/start-igh.sh</pre>
   function units(){
     const rev=input.pulses_per_rev.valueAsNumber;
     const scale=node.querySelector('#hold-scale');
-    if(!Number.isInteger(rev)||rev<400||rev>51200){
+    if(!Number.isInteger(rev)||rev<lo||rev>hi){
       scale.textContent='換算例　1,000 pulse/回転なら1 pulseは0.36°、10,000なら0.036°です。';
       return;
     }
@@ -112,7 +96,7 @@ sh scripts/start-igh.sh</pre>
         (n*(i===1?60:360)/rev).toLocaleString('ja-JP',{maximumFractionDigits:5})+(i===1?' rpm':'°');
     });
     node.querySelector('#hold-units').textContent=
-      (angle()?'PA_003で換算し、端数を切り捨てて保存':'指令と実位置の単位が一致する場合の換算')+
+      (angle()?'PA_003で換算し、端数を切り捨てて適用':'指令と実位置の単位が一致する場合の換算')+
       ` ／ 移動上限 ${values[0]} ／ 速度上限 ${values[1]} ／ 偏差上限 ${values[2]}`;
   }
   input.unit.onchange=()=>{
@@ -130,7 +114,7 @@ sh scripts/start-igh.sh</pre>
     fields.forEach((f,i)=>{f.hidden=f.disabled=i!==step;});
     if(step===1||step===2)units();
     back.hidden=!step;
-    next.textContent=step===3?'CM4に設定案を保存':'確認完了・OK → 次へ';
+    next.textContent=step===3?'今回の試験に反映':'確認完了・OK → 次へ';
     input.limits_checked.checked=false;
     if(step===3)node.querySelector('#hold-preview').innerHTML=holdTable({
       pulses_per_rev:input.pulses_per_rev.valueAsNumber,
@@ -154,7 +138,7 @@ sh scripts/start-igh.sh</pre>
     hold.pulses_per_rev=input.pulses_per_rev.valueAsNumber;
     for(const el of limits)hold[el.name]=limit(el);
     next.disabled=back.disabled=true;
-    try{await action('stage_hold',{hold});}finally{next.disabled=back.disabled=false;}
+    try{await action('apply_hold',{hold});}finally{next.disabled=back.disabled=false;}
   };
 }
 
@@ -188,10 +172,10 @@ function setupProfile(s,pending){
   if(node.dataset.key===key)return;
   node.dataset.key=key;
   node.innerHTML=`<h3>工程02の初期設定（任意）</h3>
-    <p>現在の設定　${esc(s.discovery.profile)} ／ ${h.enabled?'励磁許可あり':'励磁許可なし'}</p>
+    <p>現在の設定　${h.session_hold?'今回の試験に反映済み':esc(s.discovery.profile)} ／ ${h.enabled?'励磁許可あり':'励磁許可なし'}</p>
     ${holdTable(h.profile,h.staged)}
-    <p>設定せずに「確認完了・OK」で工程01へ進めます。新しい設定案は両端末で適用するまで使われません。</p>
-    <details ${h.hold_draft?'open':''}><summary>${h.hold_draft?'保存した設定案と適用手順':'1回転のパルス数・監視上限を設定する'}</summary>
+    <p>${h.session_hold?'設定は反映済みです。「確認完了・OK」で工程01へ進んでください。00からやり直すと解除されます。':'設定せずに「確認完了・OK」で工程01へ進めます。工程02の直前でも設定できます。'}</p>
+    <details><summary>${h.session_hold?'今回の設定を変更する':'1回転のパルス数・監視上限を設定する'}</summary>
     <div class="hold-guide"></div></details>`;
   const editor=node.querySelector('.hold-guide');
   if(online&&s.can_control)holdGuide(editor,h);

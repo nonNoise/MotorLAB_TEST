@@ -1,11 +1,10 @@
 #pragma once
 #include <stdint.h>
 #include <signal.h>
-#define VENDOR 0xa79
-#define PRODUCT 0x3000
+#include "model_config.h"
 enum action { REFUSE, UNCHANGED, RECOVER, TO_PREOP };
 static inline int matches(uint32_t vendor,uint32_t product,uint32_t revision) {
-    return vendor==VENDOR && product==PRODUCT && revision==1;
+    return vendor==VENDOR && product==PRODUCT && revision==MODEL_REVISION;
 }
 static inline enum action startup_plan(unsigned al,unsigned error) {
     // ESC AL status bit 4 and the IgH error flag are distinct.

@@ -1,0 +1,98 @@
+import json
+import time
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from motorlab.identification import archive, fit_position
+from motorlab.inventory import read_details
+from motorlab.models import (active_model, asset_folder, convert, field, lookup,
+                             new_model, read_model, record_scan)
+from scripts.model_header import header
+
+DEVICE=dict(master=0,position=0,vendor_id="0xa79",product_code="0x3000",
+            revision="1",serial="0",state="PREOP",flag="+",name="TLC57-E")
+
+
+def test_sources_and_build():
+    m=lookup(DEVICE)
+    assert m==active_model()
+    assert m["identity"]["vendor_id"]==field(2681,"id","scanned")
+    assert m["data_provenance"]["observed_serial"]["value"]==0
+    assert m["communication"]["pdo_mapping"]["source"]=="datasheet"
+    assert m["resolution"]["command_per_rev"]["value"] is None
+    assert all(v["value"] is None for key in ("configured_limits","safety_limits","tested_limits")
+               for v in m[key].values())
+    assert "#define VENDOR 2681U" in header(m)
+    m["communication"]["pdo_mapping"]["value"][0]["entries"]=[]
+    with pytest.raises(ValueError):
+        header(m)
+
+
+def test_history(tmp_path):
+    refs=[record_scan(tmp_path,DEVICE,label=str(i)) for i in range(10)]
+    assert len(set(x["asset"] for x in refs))==10
+    ref=record_scan(tmp_path,DEVICE,label="0",details={"configured_limits":{"max_velocity":field(7,"rpm","scanned")}})
+    assert ref["scan"]!=refs[0]["scan"]
+    assert len(list((asset_folder(tmp_path,ref)/"scans").glob("*.json")))==2
+    assert any(x["field"]=="configured_limits.max_velocity" for x in ref["differences"])
+    assert record_scan(tmp_path,DEVICE)["asset"]!=record_scan(tmp_path,DEVICE)["asset"]
+    with pytest.raises(ValueError):
+        record_scan(tmp_path,DEVICE,label="../escape")
+
+
+@pytest.mark.parametrize("bus",["can","ethercat"])
+def test_unregistered(tmp_path,bus):
+    device=DEVICE|dict(revision=99)
+    r=record_scan(tmp_path,device,bus=bus)
+    assert not r["known"] and not r["tests"]
+    m=read_model(next(tmp_path.rglob("*_Model.json")))
+    assert m["communication"]["bus"]==bus and m["identity"]["revision"]["value"]==99
+    assert m["schema"]==active_model()["schema"]
+
+
+def test_details_read_only(monkeypatch):
+    def run(args,**kwargs):
+        assert args[1] in ("pdos","upload")
+        data=(b"SM2: x\n RxPDO 0x1600\n PDO entry 0x6040:00, 16 bit" if args[1]=="pdos"
+              else b"0x0010 16\n")
+        return SimpleNamespace(returncode=0,stdout=data)
+    monkeypatch.setattr("motorlab.inventory.subprocess.run",run)
+    m=active_model()
+    m["communication"]["sdo_objects"]["2001:01"]=dict(datatype=None,**field())
+    c=read_details("tool",DEVICE.copy(),m,time.monotonic()+5)["communication"]
+    assert c["pdo_mapping"]["value"][0]["entries"]==[[0x6040,0,16]]
+    assert c["sdo_objects"]["6081:00"]["value"]==16
+    raw=c["sdo_objects"]["2001:01"]
+    assert raw["value"] is None and bytes.fromhex(raw["raw"])==b"0x0010 16\n"
+
+
+def test_archive(tmp_path):
+    r=record_scan(tmp_path,DEVICE,label="A")
+    folder=tmp_path/"run"
+    archive(tmp_path,folder,active_model(),r,dict(status="MEASURED",run_id="run",started_at="now"),
+            [(0,0,5,5,0)],0)
+    m=read_model(folder/"merged_model.json")
+    assert m["identified_model"]["gain"]["value"] is None
+    assert m["tested_limits"]["max_velocity"]==field(0,"pulse/s","measured")
+    assert (asset_folder(tmp_path,r)/"runs/run.json").exists()
+    assert json.loads((folder/"identified_model.json").read_text(encoding="utf8"))["reference"]==r
+    assert convert(convert(200,1000),1000,inverse=True)==pytest.approx(200)
+
+
+def test_identification():
+    result=new_model(DEVICE)["identified_model"]
+    u=100*np.sin(np.arange(1200)/12)
+    y=np.zeros_like(u)
+    for i in range(3,len(y)):
+        y[i]=0.8*y[i-1]+0.2*u[i-3]
+    rows=[(i,i*1000000,u[i],y[i]) for i in range(len(u))]
+    fit_position(rows,result)
+    assert result["gain"]["value"]==pytest.approx(1)
+    assert result["delay"]["value"]==pytest.approx(0.002)
+    assert result["validation"]["value"]["r2"]>0.99
+    assert result["resonance"]["value"] is None
+    bad=new_model(DEVICE)["identified_model"]
+    fit_position(rows[:800]+[(i,t,u,-y) for i,t,u,y in rows[800:]],bad)
+    assert bad["gain"]["value"] is None

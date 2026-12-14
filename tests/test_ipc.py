@@ -70,6 +70,31 @@ def test_linux_daemon(tmp_path,monkeypatch):
             with pytest.raises(Conflict,match="DUPLICATE"):
                 open_run(run)
             run=uuid.uuid4().hex
+        profile=dict(model="TLC57E",vendor_id=0xa79,product_code=0x3000,revision=1,
+                     allow_enable=True,move_pulses=None,staged_hold_limits=True,
+                     pulses_per_rev=10000,max_travel_pulses=80,max_velocity_pps=800,max_following_pulses=16)
+        def hold(args, p):
+            return Engine(session,uuid.uuid4().hex,args,backend="mock",hold_profile=p)
+        config=[1,0,10,100,2,500]
+        for bad in (profile|dict(allow_enable=False), profile|dict(move_pulses=1),
+                    profile|dict(revision=2),profile|dict(max_travel_pulses=800)):
+            with pytest.raises(Conflict,match="CONFIG"):
+                hold(config,bad)
+        with pytest.raises(Conflict,match="CONFIG"):
+            hold([2,1,10,100,2],profile)
+        engine=hold(config,profile)
+        rows=[]
+        reader=threading.Thread(target=engine.read,args=(rows,),daemon=True)
+        reader.start()
+        for _ in range(100):
+            result=engine.poll()
+            if result is not None:
+                break
+            time.sleep(.01)
+        reader.join(2)
+        assert result==0 and len(rows)==500 and not engine.invalid
+        with pytest.raises(Conflict,match="CONFIG"):
+            open_run(uuid.uuid4().hex,config)
         engine=open_run(run)
         engine.control.close()
         engine.wave.settimeout(2)

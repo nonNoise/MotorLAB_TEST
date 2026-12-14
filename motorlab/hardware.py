@@ -1,13 +1,14 @@
-"""Client of the standalone MotorLab C engine. Browser drafts never modify the active profile."""
+"""Client of the standalone MotorLab C engine. Session settings never modify the on-disk profile."""
 import csv
-import shlex
 from .ipc import Engine, endpoint
 import threading
 import time
 import uuid
 from datetime import datetime, timezone
 
-from .commissioning import probe_igh, load_profile, IDENTITY
+from .commissioning import probe_igh, load_profile, IDENTITY, MODEL, PROFILE_ID, COMMAND_MIN, COMMAND_MAX
+from .models import fingerprint, supported_tests
+from .identification import archive
 from .runner import Conflict, write_json
 
 FIELDS = "seq time_ns target_pulse position_pulse velocity_pps status mode error wkc late_ns".split()
@@ -32,8 +33,8 @@ def identity(check):
 def settings():
     try:
         p = load_profile()
-        if p["model"] != "TLC57E" or [int(str(p[k]),0) for k in ("vendor_id","product_code","revision")] != list(IDENTITY.values()):
-            raise ValueError("LC-EH V1.2のTLC57-E識別値と不一致")
+        if p["model"] != PROFILE_ID or [int(str(p[k]),0) for k in ("vendor_id","product_code","revision")] != list(IDENTITY.values()):
+            raise ValueError("使用中のモデル識別値と不一致")
         return p
     except (KeyError, TypeError, ValueError, OSError) as exc:
         raise Conflict(f"機器設定を確認してください。{exc}") from exc
@@ -48,6 +49,8 @@ def arguments(kind, p):
     invalid = [key for key in ("pulses_per_rev", *names)
                if type(p.get(key)) is not int or not 0 < p[key] <= 2147483647]
     problems = []
+    if not invalid and not COMMAND_MIN<=p["pulses_per_rev"]<=COMMAND_MAX:
+        invalid.append("pulses_per_rev")
     if invalid:
         problems.append("未設定または正の整数が必要な項目 " + "、".join(invalid))
     if p.get("allow_enable") is not True:
@@ -63,6 +66,10 @@ def arguments(kind, p):
 
 class Hardware:
     def __init__(self):
+        self.model = MODEL
+        self.supported = supported_tests(self.model)
+        self.ref = None
+        self.analysis = None
         self.kind = 0
         self.passed = -1
         self.hold_index = 0
@@ -77,13 +84,14 @@ class Hardware:
         self.blocked = False
         self.exit_code = None
         self.save_error = ""
-        self.draft = None
+        self.base_profile = self.profile.copy()
+        self.session_hold = False
         self.rest_reference = None
 
     def hold_setup(self):
-        return dict(profile={k:self.profile.get(k) for k in ("pulses_per_rev",*LIMIT_KEYS)},
+        return dict(command_bounds=[COMMAND_MIN,COMMAND_MAX],profile={k:self.profile.get(k) for k in ("pulses_per_rev",*LIMIT_KEYS)},
                     staged=self.profile.get("staged_hold_limits") is True,
-                    enabled=self.profile.get("allow_enable") is True,hold_draft=self.draft)
+                    enabled=self.profile.get("allow_enable") is True,session_hold=self.session_hold)
 
     def current_limits(self):
         limits = arguments(self.kind,self.profile)[2:]
@@ -91,24 +99,22 @@ class Hardware:
             return [max(1,n*self.target_count//4000) for n in limits]
         return limits
 
-    def stage_hold(self, root, values):
+    def apply_hold(self, values):
         if (not values or values.get("fixture_checked") is not True or
                 values.get("limits_checked") is not True or values.get("pa002") != 2):
             raise Conflict("固定・停止手段、閉ループ設定と監視上限を確認してください。")
         fields = ("pulses_per_rev","max_travel_pulses","max_velocity_pps","max_following_pulses")
-        profile = dict(model="TLC57E", **IDENTITY, allow_enable=True, move_pulses=None,
+        profile = dict(model=PROFILE_ID, **IDENTITY, allow_enable=True, move_pulses=None,
                        staged_hold_limits=values.get("staged_hold_limits") is True,
                        **{key:values.get(key) for key in fields})
         arguments(1, profile)
-        if not 400 <= profile["pulses_per_rev"] <= 51200:
+        if not COMMAND_MIN <= profile["pulses_per_rev"] <= COMMAND_MAX:
             raise Conflict("PA_003の実機設定を確認してください。")
-        folder = (root/"profiles"/uuid.uuid4().hex).resolve()
-        folder.mkdir(parents=True,mode=0o700)
-        path = folder/"hold.json"
-        write_json(path,profile)
-        self.draft = dict(path=str(path), export="export MOTORLAB_DEVICE_PROFILE="+shlex.quote(str(path)),
-                          staged=profile["staged_hold_limits"],values={key:profile[key] for key in fields})
-
+        self.profile = profile
+        self.session_hold = True
+        self.hold_index = 0
+        self.passed = min(self.passed,0)
+        self.message = "今回の工程02に設定を反映しました。励磁は開始していません。"
 
     @property
     def target_count(self):
@@ -119,6 +125,8 @@ class Hardware:
         path = endpoint()
         limits = None
         try:
+            if ("communication","hold","relative_move")[self.kind] not in self.supported:
+                raise Conflict("この機種では非対応の試験です。")
             limits = self.current_limits()
             if not path.is_socket():
                 problem = "Cのソケットが見つかりません。Pythonと同じユーザーで ./build/motorlabd を起動し、両端末のパスを確認してください。"
@@ -132,9 +140,9 @@ class Hardware:
             if self.save_error:
                 problem += f" ／ 保存失敗 {self.save_error}"
             problem += "。現場で停止を確認し、原因を解消してから工程00へ戻ってください。"
-        return dict(kind=self.kind, names=NAMES, rest_reference=self.rest_reference if self.kind==1 else None, effective_limits=limits,
+        return dict(kind=self.kind, names=NAMES, analysis=self.analysis, command_bounds=[COMMAND_MIN,COMMAND_MAX],model_ref=self.ref, rest_reference=self.rest_reference if self.kind==1 else None, effective_limits=limits,
                     staged=self.profile.get("staged_hold_limits") is True, target_count=self.target_count,
-                    summary=self.summary if self.run_id else None, hold_counts=HOLD_COUNTS, hold_index=self.hold_index, passed=self.passed, problem=problem, hold_draft=self.draft if self.kind==1 else None, socket_path=str(path), blocked=self.blocked, save_error=self.save_error,
+                    summary=self.summary if self.run_id else None, hold_counts=HOLD_COUNTS, hold_index=self.hold_index, passed=self.passed, problem=problem, session_hold=self.session_hold, socket_path=str(path), blocked=self.blocked, save_error=self.save_error,
                     profile={k:self.profile.get(k) for k in ("move_pulses","pulses_per_rev",
                         "max_travel_pulses","max_velocity_pps","max_following_pulses")},
                     message=self.message,stop=self.stop,run_id=self.run_id,
@@ -148,21 +156,27 @@ class Hardware:
         if self.info()["problem"] or self.kind>self.passed+1:
             raise Conflict("先行試験・設定を確認してください。")
         check = probe_igh()
-        if not check["ok"] or identity(check) != identity(r.discovery) or settings()!=self.profile:
+        if self.ref and self.ref["template_sha256"]!=fingerprint(self.model):
+            raise Conflict("機種モデルが変わりました。再起動して再確認してください。")
+        if not check["ok"] or identity(check) != identity(r.discovery) or settings()!=self.base_profile:
             raise Conflict("機器状態または設定が変わりました。工程00で再確認してください。")
+        self.analysis = None
         self.exit_code = None
         self.run_id = "IGH-"+uuid.uuid4().hex
         self.summary = None
         self.folder = r.root/self.run_id
         self.folder.mkdir()
         self.rows = []
-        self.meta = dict(effective_limits=dict(zip(LIMIT_KEYS,args[2:5])) if self.kind else None,
+        session_hold = self.session_hold and self.kind==1
+        self.meta = dict(model_key=self.model["key"],model_sha256=fingerprint(self.model),model_ref=self.ref,
+                         session_hold=session_hold,effective_limits=dict(zip(LIMIT_KEYS,args[2:5])) if self.kind else None,
                          simulated=False,backend="igh",run_id=self.run_id,profile=self.profile,
                          device=check["devices"][0],test=NAMES[self.kind],target_count=self.target_count,status="INCOMPLETE",
                          started_at=datetime.now(timezone.utc).isoformat(),confirmations=r.events.copy())
         write_json(self.folder/"result.json",self.meta)
         try:
-            self.process = Engine(r.session_id,self.run_id,args)
+            options = {"hold_profile": self.profile} if session_hold else {}
+            self.process = Engine(r.session_id,self.run_id,args,**options)
         except Conflict as exc:
             self.blocked = True
             self.stop = "停止未確認"
@@ -209,7 +223,7 @@ class Hardware:
             self.stop = "停止未確認"
         self.blocked = self.stop=="停止未確認"
         ok = code==0 and not self.cancelled and len(self.rows)==self.target_count and all(
-            row[0]==i and row[6]==8 and not row[7] and row[8]>0 and
+            row[0]==i and row[6]==self.model["communication"]["setup"]["mode"]["value"] and not row[7] and row[8]>0 and
             (self.kind!=0 or (row[4]==0 and (row[5]&0x4f==0x40 or row[5]&0x6f==0x21))) and
             (self.kind!=1 or ((row[5]&0x6f)==0x27 and row[2]==self.rows[0][2])) and
             (not i or row[1]>self.rows[i-1][1]) for i,row in enumerate(self.rows))
@@ -228,8 +242,10 @@ class Hardware:
                 writer=csv.writer(f)
                 writer.writerow(FIELDS)
                 writer.writerows(self.rows)
+            archive(r.root,self.folder,self.model,self.ref,self.meta,self.rows,self.kind)
+            self.analysis=self.meta["analysis"]
             write_json(self.folder/"result.json",self.meta)
-        except OSError as exc:
+        except (OSError,ValueError,KeyError,TypeError) as exc:
             self.blocked=True
             self.save_error=str(exc)
             ok=False

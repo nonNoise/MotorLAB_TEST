@@ -1,0 +1,1 @@
+"""Reviewed MotorLab model assets."""

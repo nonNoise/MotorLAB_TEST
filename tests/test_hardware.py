@@ -20,7 +20,8 @@ def test_motion_rejects_invalid_profile(change):
 
 
 class FakeEngine:
-    def __init__(self,session,run,args):
+    def __init__(self,session,run,args,hold_profile=None):
+        self.hold_profile=hold_profile
         self.kind=args[0]
         self.total=args[5] if self.kind==1 else 4000
         self.stopping=self.invalid=False
@@ -178,12 +179,12 @@ def test_hold_lists_only_missing_profile_fields():
     assert hardware.arguments(1,PROFILE | dict(move_pulses=None))[1]==0
 
 
-def test_hold_draft_never_activates(bench):
+def test_hold_application_requires_separate_start(bench):
     r,act=bench
     hold=dict(fixture_checked=True,limits_checked=True,pa002=2,
               pulses_per_rev=10000,max_travel_pulses=60,max_velocity_pps=100,max_following_pulses=20)
     with pytest.raises(Conflict):
-        act("stage_hold",hold=hold)
+        act("apply_hold",hold=hold)
     act("hw_confirm")
     act("hw_start")
     r.hw.reader.join()
@@ -193,20 +194,26 @@ def test_hold_draft_never_activates(bench):
     for change in (dict(fixture_checked=False),dict(pa002=1),dict(limits_checked=False),
                    dict(max_travel_pulses=0),dict(pulses_per_rev=399)):
         with pytest.raises(Conflict):
-            act("stage_hold",hold=hold|change)
-    snapshot=act("stage_hold",hold=hold)
-    from pathlib import Path
-    path=Path(snapshot["hardware"]["hold_draft"]["path"])
-    assert path.is_relative_to(r.root) and path.is_file()
-    draft=json.loads(path.read_text())
-    assert draft["allow_enable"] is True and draft["move_pulses"] is None
-    assert hardware.arguments(1,draft)==[1,0,60,100,20]
+            act("apply_hold",hold=hold|change)
+    snapshot=act("apply_hold",hold=hold)
+    assert snapshot["hardware"]["session_hold"] and not (r.root/"profiles").exists()
+    assert hardware.arguments(1,r.hw.profile)==[1,0,60,100,20]
     with pytest.raises(Conflict):
-        hardware.arguments(2,draft)
-    assert r.hw.profile==original and hardware.settings()==original
+        hardware.arguments(2,r.hw.profile)
+    assert hardware.settings()==original and r.hw.profile["move_pulses"] is None
     assert not r.acks and r.state=="SETUP" and r.hw.process is None
     with pytest.raises(Conflict):
         act("hw_start")
+    act("hw_confirm")
+    act("hw_start")
+    assert r.hw.process.hold_profile==r.hw.profile
+    r.hw.reader.join()
+    r.tick()
+    act("next_hold")
+    assert r.hw.target_count==1000
+    act("apply_hold",hold=hold|dict(max_travel_pulses=30))
+    assert r.hw.target_count==500 and r.hw.current_limits()[0]==30
+    assert not r.acks and not r.hw.process
 
 
 @pytest.mark.parametrize("status,target,valid", [(0x0237,7,True),(0x0231,7,False),(0x0237,8,False)])
@@ -239,20 +246,30 @@ def test_aborted_hold_never_advances(bench):
     assert r.hw.target_count==500 and not r.acks and r.hw.passed==0
 
 
-def test_stage_at_discovery_without_applying(bench):
+def test_apply_at_discovery_survives_recheck_and_resets(bench):
     r,act=bench
     act("setup_reset")
     values=dict(fixture_checked=True,limits_checked=True,pa002=2,staged_hold_limits=True,
                 pulses_per_rev=1000,max_travel_pulses=1000,max_velocity_pps=1000,max_following_pulses=1000)
     with pytest.raises(Conflict):
-        act("stage_hold",hold=values)
+        act("apply_hold",hold=values)
     assert act("discover")["hold_setup"]["profile"]["pulses_per_rev"]==10000
-    saved=act("stage_hold",hold=values)
+    saved=act("apply_hold",hold=values)
     assert not saved["setup_complete"] and r.hw is None
-    assert saved["hold_setup"]["hold_draft"]["staged"]
+    assert saved["hold_setup"]["session_hold"] and saved["hold_setup"]["staged"]
     assert hardware.settings()==PROFILE
     assert act("setup_confirm")["hardware"]["kind"]==0
-    assert r.hw.profile==PROFILE and r.hw.draft is None
+    assert r.hw.session_hold and r.hw.profile["pulses_per_rev"]==1000
+    act("hw_confirm")
+    act("hw_start")
+    assert r.hw.process.hold_profile is None
+    r.hw.reader.join()
+    r.tick()
+    assert act("hw_select",step=1)["hardware"]["effective_limits"]==[125,125,125]
+    act("setup_reset")
+    assert not act("discover")["hold_setup"]["session_hold"]
+    act("setup_confirm")
+    assert r.hw.profile==PROFILE
 
 
 def test_staged_hold_limits(bench):

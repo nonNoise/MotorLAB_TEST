@@ -38,7 +38,7 @@ static int inspect(ec_master_t *master, ec_slave_info_t *slave) {
         return -1;
     }
     if (!matches(slave->vendor_id,slave->product_code,slave->revision_number)) {
-        fprintf(stderr,"[BOOT] TLC57-E Rev.1 不一致。状態変更を中止します。\n");
+        fprintf(stderr,"[BOOT] 機種モデル不一致。状態変更を中止します。\n");
         return -1;
     }
     return 0;
@@ -95,7 +95,7 @@ static int prepare(ec_master_t *m, const volatile sig_atomic_t *quit) {
 }
 
 int startup(const volatile sig_atomic_t *quit) {
-    fprintf(stderr,"[BOOT] TLC57-E 通信初期化 / 自動励磁なし\n");
+    fprintf(stderr,"[BOOT] " PROFILE_ID " 通信初期化 / 自動励磁なし\n");
     ec_master_t *m=ecrt_open_master(0);
     if (!m) return -1;
     int rc=prepare(m,quit);

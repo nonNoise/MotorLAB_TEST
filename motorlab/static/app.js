@@ -57,7 +57,7 @@ function render(){
   $('duration-label').textContent=`${s.config.duration_s.toFixed(1)} s`;$('fixture-label').textContent=fixtureNames[s.test.fixture];
   $('run-id').textContent=s.run_id||'RUN —';$('sample-count').textContent=s.sample_count.toLocaleString()+' samples';
   $('phase-list').innerHTML=['準備・調整','開始','計測中','保存・解析','結果',s.state==='COMPLETE'?'レポート':'次の試験'].map((n,i)=>`<div class="phase ${i===phaseIndex[s.state]?'active':i<phaseIndex[s.state]?'done':''}"><b>${i<phaseIndex[s.state]?'✓':i+1}</b>${n}</div>`).join('');
-  $('test-list').innerHTML=`<li class="${!s.setup_complete?'active':''}"><span class="test-number">${s.setup_complete?'✓':'00'}</span><div><strong>セットアップ・機器確認</strong><small>${s.backend==='igh'?'IgH / TLC57E':'デモ / 模擬機器'}</small></div></li>`+s.tests.map((t,i)=>`<li class="${s.setup_complete&&i===s.test_index?'active':''}"><span class="test-number">${i<s.test_index||s.state==='COMPLETE'?'✓':String(i+1).padStart(2,'0')}</span><div><strong>${esc(t.name)}</strong><small>${t.id} · ${s.state==='COMPLETE'?'完了':s.setup_complete&&i===s.test_index?'現在の試験':i<s.test_index?'完了':'待機'}</small></div></li>`).join('');
+  $('test-list').innerHTML=`<li class="${!s.setup_complete?'active':''}"><span class="test-number">${s.setup_complete?'✓':'00'}</span><div><strong>セットアップ・機器確認</strong><small>${s.backend==='igh'?'IgH / EtherCAT':'デモ / 模擬機器'}</small></div></li>`+s.tests.map((t,i)=>`<li class="${s.setup_complete&&i===s.test_index?'active':''}"><span class="test-number">${i<s.test_index||s.state==='COMPLETE'?'✓':String(i+1).padStart(2,'0')}</span><div><strong>${esc(t.name)}</strong><small>${t.id} · ${s.state==='COMPLETE'?'完了':s.setup_complete&&i===s.test_index?'現在の試験':i<s.test_index?'完了':'待機'}</small></div></li>`).join('');
   document.querySelector('.section-label').firstChild.textContent=s.backend==='igh'?'ETHERCAT TEST SEQUENCE ':'DEMO TEST SEQUENCE ';
   $('suite-count').textContent=s.backend==='igh'?'3':s.tests.length;
   if(s.backend==='igh'){
@@ -226,6 +226,12 @@ function diagnostics(d){
     <div class="report-table-wrap"><table><thead><tr><th>照合</th><th>Vendor ID</th><th>Product Code</th><th>Revision</th><th>AL / Flag</th></tr></thead>
     <tbody><tr><td>期待値</td>${cells(expected)}<td>PREOP 等 / +</td></tr>
     ${d.devices.map(x=>`<tr><td>検出 ${esc(x.master)}:${esc(x.position)}</td>${cells(x)}<td>${esc(x.state)} / ${esc(x.flag)}</td></tr>`).join('')}</tbody></table></div>
+    ${(d.inventory||[]).map(r=>`<section><h3>${esc(r.name)} ／ ${esc(r.asset)}</h3>
+      <code>${esc(r.key)}</code>　<a href="/api/scans/${r.scan}">個体スキャンJSON ↓</a>
+      <p>${r.known?'登録済み':'新規モデル生成・試験非対応'}　${d.ok?'':'現在は開始不可'}</p>
+      <p>${['01 通信','02 保持','03 相対移動'].map((n,i)=>n+' '+(r.tests.includes(['communication','hold','relative_move'][i])?(i?'条件確認が必要':'対応'):'非対応')).join(' ／ ')}</p>
+      <details><summary>機種共通値との差分 ${r.differences.length} 件・取得値・読取エラー ${r.read_errors.length} 件</summary>
+      <pre>${esc(JSON.stringify({差分:r.differences,詳細:r.details,読取エラー:r.read_errors},null,2))}</pre></details></section>`).join('')}
     <details ${d.ok?'':'open'}><summary>診断ログ ／ 終了コード ${esc(d.exit_code??'—')}</summary>
     <pre>${esc([d.host,d.checked_at,d.executable,d.command,d.raw||'出力なし'].join('\n'))}</pre></details>
     <button class="button secondary" id="diagnostic-download">診断JSONを保存</button></div>`;
@@ -237,6 +243,28 @@ function renderCommissioning(s){
   $('apply-backend').disabled=locked;$('backend').disabled=locked;
   $('discover').disabled=$('backend').value!==s.backend||locked||s.setup_complete;
   $('setup-confirm').disabled=$('backend').value!==s.backend||locked||s.setup_complete||(s.backend==='igh'&&!s.discovery?.ok);
+  $('scan-options').hidden=s.backend==='demo'||s.setup_complete;
+  $('asset-id').disabled=$('detail-scan').disabled=$('discover').disabled;
+  const scanned=s.discovery?.inventory?.[0];
+  if(scanned && s.discovery.devices.length===1 && s.backend==='igh'){
+    const disabledBeforeEdit=$('setup-confirm').disabled;
+    const checkScan=()=>{
+      const dirty=$('asset-id').value!==scanned.label||$('detail-scan').checked!==scanned.detailed;
+      $('setup-confirm').disabled=disabledBeforeEdit||dirty;
+      $('discover').textContent=dirty?'変更を反映して再スキャン':'機器を確認';
+    };
+    $('asset-id').oninput=$('detail-scan').onchange=checkScan;
+    checkScan();
+  }else{
+    $('discover').textContent='機器を確認';
+    $('asset-id').oninput=$('detail-scan').onchange=null;
+  }
+  if(!s.discovery&&s.backend==='igh'&&$('scan-options').dataset.reset!=='yes'){
+    $('asset-id').value='';
+    $('detail-scan').checked=false;
+    $('scan-options').dataset.reset='yes';
+  }
+  if(s.discovery)$('scan-options').dataset.reset='';
   $('discover').hidden=s.backend==='demo';
   $('backend').querySelector('[value=igh]').disabled=!s.igh?.available;
   $('backend').querySelector('[value=igh]').hidden=!s.igh?.available;
@@ -264,14 +292,14 @@ function renderCommissioning(s){
   if(pending)$('backend-availability').textContent='選択したモードはまだ適用されていません。上の「モードを適用」を押してください。';
   document.querySelector('.content-grid').hidden=!s.setup_complete||s.backend==='igh';
   $('phase-list').hidden=!s.setup_complete||s.backend==='igh';
-  document.querySelector('.demo-badge').textContent=s.backend==='igh'?'IgH · TLC57-E':'SIMULATED';
+  document.querySelector('.demo-badge').textContent=s.backend==='igh'?'IgH · EtherCAT':'SIMULATED';
   document.querySelector('.demo-notice').textContent=s.backend==='igh'?(s.setup_complete?s.message:'IgHモード：CM4上の機器情報を読み取ります。機器確認が完了するまで01へ進めません。'):'DEMO：画面・操作確認用の合成データです。実機の検出・運転は行いません。';
-  document.querySelector('.device-id').innerHTML=s.backend==='igh'?'<span>DUT / 接続確認対象</span><strong>TLC57E</strong><small>CM4 / 単軸 CSP</small>':'<span>DUT / 模擬個体</span><strong>TLC57E · DEMO-001</strong><small>CSP・CSV相当の模擬応答</small>';
+  document.querySelector('.device-id').innerHTML=s.backend==='igh'?`<span>DUT / 接続確認対象</span><strong>${esc(d?.devices?.[0]?.name||'未識別')}</strong><small>CM4 / 単軸 CSP</small>`:'<span>DUT / 模擬個体</span><strong>TLC57E · DEMO-001</strong><small>CSP・CSV相当の模擬応答</small>';
   document.querySelector('.sidebar-bottom').textContent=s.backend==='igh'?'IgH EtherCAT / 実機試験':'Python デモエンジン / 合成データ';
 }
 $('backend').addEventListener('change',()=>{if(state)renderCommissioning(state);});
 $('apply-backend').addEventListener('click',()=>action('backend',{backend:$('backend').value}));
-$('discover').addEventListener('click',()=>action('discover'));
+$('discover').addEventListener('click',()=>$('asset-id').reportValidity()&&action('discover',{asset_id:$('asset-id').value.trim(),detailed_scan:$('detail-scan').checked}));
 $('setup-confirm').addEventListener('click',()=>action('setup_confirm'));
 $('setup-reset').addEventListener('click',()=>action('setup_reset'));
 
@@ -312,22 +340,21 @@ function renderHardware(s){
     const blocked=!online?'WebSocket切断中。自動再接続を待っています。':
       !s.can_control?'閲覧専用です。操作中の別タブを閉じると、試験停止中は約5秒で操作可能になります。':h.problem;
     const guide=h.kind===1 && s.hardware_state==='SETUP' && !h.blocked && online && s.can_control &&
-      (h.hold_draft || /allow_enable|pulses_per_rev|max_/.test(h.problem));
+      /allow_enable|pulses_per_rev|max_/.test(h.problem);
     const hold=h.kind===1, seconds=h.target_count/1000;
     const more=hold && s.hardware_state==='RESULT' && h.hold_index<h.hold_counts.length-1;
-    const next=guide?(h.hold_draft?'設定案を保存済み。下の手順で適用してください。':'下の4つの手順で機器設定を準備してください。'):blocked|| (busy?'処理中…':s.hardware_state==='SETUP'?'下の条件を確認し、OKを押してください。':
+    const next=guide?'下の4つの手順で機器設定を準備してください。':blocked|| (busy?'処理中…':s.hardware_state==='SETUP'?'下の条件を確認し、OKを押してください。':
       s.hardware_state==='READY'?'確認完了。下の開始ボタンで試験を開始します。':
       more?'停止確認済み。波形と実機の状態を確認し、異音・振動・意図しない動きがあれば次へ進まないでください。':
       s.hardware_state==='RESULT'&&h.kind<h.names.length-1?'計測完了。次の試験を選択できます。':h.message);
     hardwareKey=key;
-    panel.innerHTML=`<div class="eyebrow">TLC57-E · IgH / CSP</div>
+    panel.innerHTML=`<div class="eyebrow">${esc(h.model_ref?.asset||'DUT')} · IgH / CSP</div>
     <h2>実機試験 · ${esc(h.names[h.kind])}</h2>
     <div id="hw-select" class="backend-controls"></div>
     <div class="diagnosis ${blocked?'failed':'passed'}" role="status">
       <strong>${esc(next)}</strong>
-      <div>Pythonの機器設定　<code>${esc(s.discovery?.profile||'未指定')}</code></div>
-      ${!guide && h.kind && h.problem && !h.blocked && /allow_enable|pulses_per_rev|max_/.test(h.problem)?
-        '<p>CM4でCとPythonの両方に同じ設定ファイルを指定してください（MOTORLAB_DEVICE_PROFILE）。設定変更後は工程00から再確認し、01を再実行します。</p>':''}
+      <div>機器設定　<code>${h.session_hold?'今回の工程02に反映済み':esc(s.discovery?.profile||'未指定')}</code></div>
+      ${h.kind===2&&h.session_hold?'<p>今回の設定は現在位置保持専用です。相対移動は許可されていません。</p>':''}
       <div>Pythonの接続先　<code>${esc(h.socket_path)}</code></div>
       ${!guide&&!running&&blocked&&!h.blocked?'<button type="button" id="hw-refresh" class="button secondary">状態を再確認</button>':''}
     </div>
@@ -337,7 +364,7 @@ function renderHardware(s){
         `<li ${i===h.hold_index?'aria-current="step"':''}>${i<h.hold_index || (i===h.hold_index&&s.hardware_state==='RESULT')?'✓ ':''}${n/1000} 秒</li>`).join('')}</ol>
       <p>各段階で停止します。時間を延ばしても移動指令はゼロのままです。${h.staged?'確認済みの最大値まで、段階ごとに監視上限が変わります。次の値を確認してからOKを押してください。':'監視上限は固定です。'}</p>
       ${h.summary?`<p class="diagnosis">記録 ${h.count}点 ／ 位置の振れ幅 ${h.summary.span} pulse ／ 最大偏差 ${h.summary.error} pulse ／ 最大速度 ${h.summary.speed} pulse/s</p>`:''}`:''}
-    <div id="hold-guide" class="hold-guide" hidden></div>
+    <details id="hold-editor" hidden><summary>今回の工程02の設定を変更する</summary><div id="hold-guide" class="hold-guide"></div></details>
     <p>無負荷専用。通信試験ではOPへ移行し、制御語をゼロに保ちます。電圧がかかっている場合があります。独立した非常停止を用意してください。</p>
     ${hold&&!guide&&h.effective_limits?holdTable(h.profile,h.staged,h.hold_index):''}
     ${h.kind&&!guide?`<p>${h.kind===2?'移動量 '+esc(h.profile.move_pulses??'未設定')+' pulse ／ ':''}1回転 ${esc(h.profile.pulses_per_rev??'未設定')} pulse<br>
@@ -345,9 +372,13 @@ function renderHardware(s){
     ${h.run_id&&!h.blocked?`<p>${esc(h.message)} · ${esc(h.stop)}</p>`:''}
     <div id="hw-data" class="state-detail"></div><div id="hw-controls" class="backend-controls"></div>
     <p id="hw-links"></p><div id="hw-plot"></div>`;
-    if(guide){
-      $('hold-guide').hidden=false;
+    if(hold&&s.hardware_state==='SETUP'&&!h.blocked&&online&&s.can_control){
+      const editor=$('hold-editor');
+      editor.hidden=false;
+      editor.open=guide;
+      if(guide)editor.querySelector('summary').textContent='今回の工程02を設定する';
       holdGuide($('hold-guide'),h);
+      editor.ontoggle=()=>{if(!guide)$('hw-controls').hidden=editor.open;};
     }
     if($('hw-refresh'))$('hw-refresh').onclick=()=>{
       if(!online){location.reload();return;}
@@ -379,7 +410,7 @@ function renderHardware(s){
     }
     if(h.run_id&&!h.save_error&&!running&&['RESULT','ABORTED'].includes(s.hardware_state)){
       const url='/api/runs/'+h.run_id+'/';
-      $('hw-links').innerHTML=`<a href="${url}samples.csv">実測CSV ↓</a>　<a href="${url}result.json">結果JSON ↓</a>`;
+      $('hw-links').innerHTML=`<a href="${url}samples.csv">実測CSV ↓</a>　<a href="${url}result.json">結果JSON ↓</a>　<a href="${url}identified_model.json">個体同定JSON ↓</a>　<a href="${url}merged_model.json">統合モデル ↓</a><br>${esc(h.analysis||"")}`;
       const plot=$('hw-plot');
       fetch(url+'samples.csv').then(r=>{if(!r.ok)throw Error();return r.text()}).then(csv=>{
         if(!plot.isConnected)return;

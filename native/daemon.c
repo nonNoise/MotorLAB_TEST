@@ -19,6 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "engine.h"
+#include "model_config.h"
 #ifndef MOCK_ENGINE
 #include "startup.h"
 #endif
@@ -31,9 +32,9 @@ static long long millis(void) {
     return 1000LL*t.tv_sec+t.tv_nsec/1000000;
 }
 static int reply(int fd,const char *id,const char *code,int status) {
-    json_t *obj=json_pack("{s:i,s:s,s:b,s:s,s:s,s:{s:i,s:s}}",
+    json_t *obj=json_pack("{s:i,s:s,s:b,s:s,s:s,s:{s:i,s:s,s:s}}",
         "version",1,"request_id",id,"ok",!strcmp(code,"OK"),"code",code,
-        "message",code,"data","exit_code",status,"backend",BACKEND);
+        "message",code,"data","exit_code",status,"backend",BACKEND,"model_hash",MODEL_HASH);
     if (!obj) return -1;
     char *body=json_dumps(obj,JSON_COMPACT);
     json_decref(obj);
@@ -71,7 +72,7 @@ static int valid_id(const char *s) {
     return s && *s && strlen(s)<=64 &&
         strspn(s,"0123456789abcdefABCDEF-_")==strlen(s);
 }
-static int approved(json_t *args,int a[6]) {
+static int approved(json_t *args,int a[6],int session_hold,json_t *profile) {
     size_t n=json_array_size(args);
     if (n!=5 && n!=6) return 0;
     a[5]=4000;
@@ -81,14 +82,26 @@ static int approved(json_t *args,int a[6]) {
         a[i]=(int)json_integer_value(v);
     }
     if ((n==6)!=(a[0]==1) || !valid_samples(a[0],a[5])) return 0;
+    if (session_hold) {
+        if (a[0]!=1 || a[1]!=0 || !json_is_object(profile)) return 0;
+        const char *model=json_string_value(json_object_get(profile,"model"));
+        json_int_t rev=json_integer_value(json_object_get(profile,"pulses_per_rev"));
+        if (!model || strcmp(model,PROFILE_ID) || rev<COMMAND_MIN || rev>COMMAND_MAX ||
+            json_integer_value(json_object_get(profile,"vendor_id"))!=VENDOR ||
+            json_integer_value(json_object_get(profile,"product_code"))!=PRODUCT ||
+            json_integer_value(json_object_get(profile,"revision"))!=MODEL_REVISION ||
+            !json_is_boolean(json_object_get(profile,"staged_hold_limits")) ||
+            !json_is_null(json_object_get(profile,"move_pulses"))) return 0;
+    } else if (profile) return 0;
     if (a[0]==0) return !a[1] && a[2]==INT_MAX && a[3]==INT_MAX && a[4]==INT_MAX;
     const char *path=getenv("MOTORLAB_DEVICE_PROFILE");
-    if (!path || (a[0]!=1 && a[0]!=2)) return 0;
-    json_t *p=json_load_file(path,JSON_REJECT_DUPLICATES,NULL);
+    if ((!session_hold && !path) || (a[0]!=1 && a[0]!=2)) return 0;
+    json_t *p=session_hold?json_incref(profile):json_load_file(path,JSON_REJECT_DUPLICATES,NULL);
     if (!p) return 0;
     const char *keys[]={"move_pulses","max_travel_pulses","max_velocity_pps","max_following_pulses"};
     int ok=json_is_true(json_object_get(p,"allow_enable")) &&
-        json_integer_value(json_object_get(p,"pulses_per_rev"))>0;
+        json_integer_value(json_object_get(p,"pulses_per_rev"))>=COMMAND_MIN &&
+        json_integer_value(json_object_get(p,"pulses_per_rev"))<=COMMAND_MAX;
     for (int i=1;i<5;i++) {
         if (i==1 && a[0]==1) { if (a[i]) ok=0; continue; }
         json_t *v=json_object_get(p,keys[i-1]);
@@ -137,14 +150,15 @@ static void serve(int fd,int listener) {
             strcpy(session,sid); strcpy(run,rid); hello=1;
             diagnostic("[HELLO] run=%s",run);
         } else if (!hello || strcmp(session,sid) || strcmp(run,rid)) code="SESSION";
-        else if (!strcmp(cmd,"START_RUN") && !pid && status<0) {
+        else if ((!strcmp(cmd,"START_RUN") || !strcmp(cmd,"START_SESSION_HOLD")) && !pid && status<0) {
+            int session_hold=!strcmp(cmd,"START_SESSION_HOLD");
             int a[6],pipes[2],type=0;
             socklen_t len=sizeof type;
             if (wave<0 || getsockopt(wave,SOL_SOCKET,SO_TYPE,&type,&len) ||
                 type!=SOCK_SEQPACKET || !json_is_true(json_object_get(payload,"confirmed")) ||
-                !approved(json_object_get(payload,"args"),a)) code="CONFIG";
+                !approved(json_object_get(payload,"args"),a,session_hold,json_object_get(payload,"hold_profile"))) code="CONFIG";
             else {
-                diagnostic("[START_RUN] run=%s kind=%d %s",run,a[0],
+                diagnostic("[%s] run=%s kind=%d %s",cmd,run,a[0],
                     a[0]==0?"PDO通信（励磁指令なし）":a[0]==1?"現在位置保持":"相対位置移動");
                 char marker[80];
                 snprintf(marker,sizeof marker,"run-%s",run);
@@ -240,7 +254,7 @@ int main(void) {
     }
     fprintf(stderr,"MotorLab IPC v1 %s %s/control.sock\n",BACKEND,dir);
     diagnostic("[IDLE] 接続待ち / 工程00とOKはPython側。試験開始時に接続 / profile=%s",
-               configured?"指定あり":"未指定（通信試験のみ）");
+               configured?"指定あり":"未指定（工程02は画面で設定）");
     while (!quitting) {
         struct pollfd p={.fd=listener,.events=POLLIN};
         if (poll(&p,1,200)<=0) continue;

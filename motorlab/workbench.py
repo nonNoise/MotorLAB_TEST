@@ -1,10 +1,11 @@
 import uuid
 import time
-from .hardware import Hardware, NAMES, HOLD_COUNTS
+from .hardware import Hardware, NAMES, HOLD_COUNTS, identity
 from datetime import datetime, timezone
 
 from .commissioning import probe_demo, probe_igh, igh_availability
 from .runner import DemoRunner, Conflict
+from .inventory import inventory
 
 
 class WorkbenchRunner(DemoRunner):
@@ -43,18 +44,43 @@ class WorkbenchRunner(DemoRunner):
                 if self.setup_complete:
                     raise Conflict("工程00に戻ってから確認してください。")
                 # Re-read at OK: an old successful scan cannot authorize progression.
+                prior = self.discovery
                 self.discovery = probe_demo() if self.backend == "demo" else probe_igh()
+                self.discovery = dict(self.discovery)
+                if self.backend=="igh":
+                    if action=="setup_confirm" and prior and prior.get("inventory") and self.discovery["ok"]:
+                        if len(prior["devices"])!=1 or identity(prior)!=identity(self.discovery):
+                            self.preview=None
+                            self.discovery.update(ok=False,code="CHANGED",message="機器変更を検出。再スキャンしてください。")
+                        else:
+                            self.discovery["inventory"]=prior["inventory"]
+                    else:
+                        try:
+                            self.discovery["inventory"]=inventory(self.root,self.discovery,payload.get("asset_id",""),
+                                                                  action=="discover" and payload.get("detailed_scan",False))
+                        except OSError as exc:
+                            self.discovery.update(ok=False,code="SAVE",message=f"スキャン保存失敗 {exc}")
                 self.revision = uuid.uuid4().hex
+                previous = self.preview
                 self.preview = Hardware() if self.backend=="igh" and self.discovery["ok"] else None
+                if action=="setup_confirm" and previous and previous.session_hold and self.preview:
+                    if (identity(prior)!=identity(self.discovery) or
+                            previous.base_profile!=self.preview.base_profile):
+                        raise Conflict("機器または元の設定が変わりました。今回の設定を解除しました。再確認してください。")
+                    self.preview = previous
                 if action == "setup_confirm" and self.discovery["ok"]:
                     if self.backend == "igh":
                         self.hw,self.preview = self.preview,None
+                        refs=self.discovery.get("inventory",[])
+                        if refs:
+                            self.hw.ref={k:refs[0][k] for k in ("key","asset","scan","template_sha256")}
+                            self.hw.supported=refs[0]["tests"]
                     self.setup_complete = True
                 self.last_seen = __import__("time").monotonic()
-            elif action=="stage_hold" and not self.setup_complete:
+            elif action=="apply_hold" and not self.setup_complete:
                 if self.backend!="igh" or self.preview is None or not self.discovery["ok"]:
                     raise Conflict("工程00で機器を確認してから設定してください。")
-                self.preview.stage_hold(self.root,payload.get("hold"))
+                self.preview.apply_hold(payload.get("hold"))
                 self._invalidate()
             else:
                 if not self.setup_complete:
@@ -81,11 +107,11 @@ class WorkbenchRunner(DemoRunner):
                         hw.rows=[]
                         hw.message="次の保持時間で条件を確認してください。"
                         self._invalidate()
-                    elif action == "stage_hold":
+                    elif action == "apply_hold":
                         if (self.state!="SETUP" or hw.kind!=1 or hw.passed<0 or hw.blocked or
                                 hw.process is not None or self.acks):
                             raise Conflict("工程01の完了後、工程02の準備画面で設定してください。")
-                        hw.stage_hold(self.root,payload.get("hold"))
+                        hw.apply_hold(payload.get("hold"))
                         self._invalidate()
                     elif action == "hw_confirm" and self.state=="SETUP" and not hw.info()["problem"]:
                         self.acks = ["無負荷・固定・独立停止・条件確認"]

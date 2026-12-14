@@ -1,14 +1,14 @@
 """Deterministic, virtual-time feedback. Never imports or accesses EtherCAT."""
 import numpy as np
 
-TESTS = [
-    dict(id="T001", name="静止安定性", mode="position", fixture="none", signal="hold", target=0.0, unit="rad", purpose="静止中の位置のばらつきを確認します。"),
-    dict(id="T005", name="位置ステップ応答", mode="position", fixture="none", signal="step", target=0.5, unit="rad", purpose="指令角度に対する立上り・整定・偏差を確認します。"),
-    dict(id="T006", name="速度ステップ応答", mode="velocity", fixture="none", signal="step", target=2.0, unit="rad/s", purpose="速度指令に対する応答と定常偏差を確認します。"),
-    dict(id="T013", name="慣性負荷・位置応答", mode="position", fixture="symmetric", signal="step", target=0.5, unit="rad", purpose="左右対称のおもりを取り付け、負荷による応答の変化を確認します。"),
-    dict(id="T014", name="慣性負荷・速度応答", mode="velocity", fixture="symmetric", signal="step", target=2.0, unit="rad/s", purpose="同じ負荷で速度応答を確認します。取付状態も再確認してください。"),
-    dict(id="T025", name="重力負荷・角度保持", mode="position", fixture="single", signal="hold", target=0.3, unit="rad", purpose="右側だけにおもりを取り付け、保持時の偏差を確認します。単一角度のデモです。"),
-]
+import json
+from .models import MODELS
+
+SIMULATION=json.loads((MODELS/"demo.json").read_text(encoding="utf8"))
+if SIMULATION["simulated"] is not True:
+    raise ValueError("synthetic model required")
+TESTS=[dict(t,target=t["target"]["value"]) for t in SIMULATION["tests"]]
+PARAMS={k:v["value"] for k,v in SIMULATION["parameters"].items()}
 
 
 def simulate(test, config):
@@ -16,14 +16,14 @@ def simulate(test, config):
     t = np.arange(round(config["duration_s"] * 1000)) / 1000
     target = config["target"]
     load = 0 if test["fixture"] == "none" else config["mass_g"] / 1000 * (config["radius_mm"] / 1000) ** 2
-    tau = 0.11 + load * 1300
+    tau = PARAMS["tau"] + load * PARAMS["load_factor"]
     if test["signal"] == "step":
         cmd = np.where(t >= 0.8, target, 0.0)
-        elapsed = np.maximum(0, t - 0.82)
+        elapsed = np.maximum(0, t - (0.8 + PARAMS["delay"]))
         fb = target * (1 - np.exp(-elapsed / tau))
     else:
         cmd = np.full(t.shape, target)
-        fb = np.full(t.shape, target - (load * 8 if test["fixture"] == "single" else 0))
+        fb = np.full(t.shape, target - (load * PARAMS["hold_factor"] if test["fixture"] == "single" else 0))
     fb += 0.0006 * np.sin(t * 89) + 0.0002 * np.sin(t * 217)
     return np.column_stack((np.arange(len(t)), t, cmd, fb, cmd - fb)).tolist()
 

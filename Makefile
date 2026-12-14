@@ -2,11 +2,11 @@ IGH_PREFIX ?= /opt/etherlab
 CC ?= cc
 CFLAGS ?= -O2 -Wall -Wextra -Werror
 
-build/motorlabd: native/daemon.c native/diagnostics.c native/tlc57e.c native/startup.c native/startup.h native/engine.h
+build/motorlabd: native/daemon.c native/diagnostics.c native/drive_state.h native/tlc57e.c native/startup.c native/startup.h native/engine.h
 	mkdir -p build
 	$(CC) $(CFLAGS) -I$(IGH_PREFIX)/include native/daemon.c native/diagnostics.c native/tlc57e.c native/startup.c -L$(IGH_PREFIX)/lib -Wl,-rpath,$(IGH_PREFIX)/lib -lethercat -ljansson -o $@
 
-build/mockd: native/daemon.c native/diagnostics.c native/mock.c native/engine.h
+build/mockd: native/daemon.c native/diagnostics.c native/drive_state.h native/mock.c native/engine.h
 	mkdir -p build
 	$(CC) $(CFLAGS) -DMOCK_ENGINE native/daemon.c native/diagnostics.c native/mock.c -ljansson -o $@
 
@@ -16,6 +16,11 @@ build/test-startup: tests/test_startup.c native/startup.c native/startup.h
 	mkdir -p build
 	$(CC) $(CFLAGS) tests/test_startup.c -o $@
 
-check: build/mockd build/test-startup
+build/test-drive: tests/test_drive.c native/drive_state.h
+	mkdir -p build
+	$(CC) $(CFLAGS) tests/test_drive.c -o $@
+
+check: build/mockd build/test-startup build/test-drive
+	./build/test-drive
 	./build/test-startup
 	$(PYTHON) -m pytest -q tests/test_ipc.py

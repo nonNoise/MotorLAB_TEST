@@ -16,6 +16,7 @@
 
 #define PERIOD 1000000LL
 #include "startup.h"
+#include "drive_state.h"
 static volatile sig_atomic_t interrupted;
 static void cancel(int sig) { (void)sig; interrupted=1; }
 static int64_t now_ns(void) {
@@ -126,7 +127,8 @@ int run_engine(const int args[5],int monitor,int wave) {
         int status=EC_READ_U16(p+sw),bits=status&0x6f;
         int32_t actual=EC_READ_S32(p+pos),speed=EC_READ_S32(p+vel);
         int fault=EC_READ_U16(p+err),display=EC_READ_S8(p+mode);
-        int disabled=(status&0x4f)==0x40;
+        int disabled=switch_on_disabled(status);
+        int idle=idle_sample(kind,status,good,display,fault,speed);
         if (!good && state!=WAIT) reason=12;
         if (good && ((status&8) || fault)) reason=13;
         if (state!=WAIT && state!=STOP && (display!=8 ||
@@ -139,7 +141,7 @@ int run_engine(const int args[5],int monitor,int wave) {
                 .online=ss.online,.al=ss.al_state,.op=ss.operational,
                 .wkc=ds.working_counter,.complete=ds.wc_state==EC_WC_COMPLETE,
                 .status=status,.mode=display,.fault=fault,.pos=actual,.speed=speed,
-                .count=n,.stable=state==STOP?stopped:stable,.good=good,.disabled=disabled,
+                .count=n,.stable=state==STOP?stopped:stable,.good=good,.idle_state=idle_state(kind,status),
                 .reason=reason,.late_us=(now-next)/1000
             });
             last_phase=state;
@@ -151,7 +153,7 @@ int run_engine(const int args[5],int monitor,int wave) {
         switch(state) {
         case WAIT:
             if (good) cmd=base=actual;
-            if (good && disabled && display==8 && speed==0) stable++; else stable=0;
+            if (idle) stable++; else stable=0;
             if (stable>=100) {
                 if (base+delta>INT_MAX || base+delta<INT_MIN) reason=16;
                 else state=kind ? READY : RECORD;
@@ -170,7 +172,8 @@ int run_engine(const int args[5],int monitor,int wave) {
             else { control=15; armed=1; if (bits==0x27) state=RECORD; }
             break;
         case RECORD: {
-            if (kind ? bits!=0x27 : !disabled) {reason=17;break;}
+            if (kind ? bits!=0x27 : !idle_state(kind,status)) {reason=17;break;}
+            if (!kind && speed) {reason=19;break;}
             control=kind ? 15 : 0;
             if (!n) first=now;
             // One second smoothstep, bounded slope <= 1.5 * displacement/s.
@@ -185,7 +188,7 @@ int run_engine(const int args[5],int monitor,int wave) {
             break;
         }
         case STOP:
-            if (good && disabled && !speed && !fault && display==8) stopped++; else stopped=0;
+            if (idle) stopped++; else stopped=0;
             if (stopped>=100) {
                 ecrt_release_master(m);
                 return reason;

@@ -63,7 +63,7 @@ function render(){
   if(s.backend==='igh'){
     const h=s.hardware;
     $('test-list').innerHTML='<li class="'+(h?'':'active')+'"><span class="test-number">00</span>機器確認</li>'+
-      (h?.names||['無励磁PDO通信','無負荷・現在位置保持','無負荷・相対位置移動']).map((name,i)=>
+      (h?.names||['PDO通信（励磁指令なし）','無負荷・現在位置保持','無負荷・相対位置移動']).map((name,i)=>
         `<li class="${h?.kind===i?'active':''}"><span class="test-number">${h?.passed>=i?'✓':'0'+(i+1)}</span>${esc(name)}</li>`).join('');
   }
   $('chart-kind').textContent=s.state==='RUNNING'?'LIVE · 模擬':s.result?'保存済み波形':'計測待機';
@@ -322,7 +322,7 @@ function renderHardware(s){
       <div>Pythonの接続先　<code>${esc(h.socket_path)}</code></div>
       ${!running&&blocked&&!h.blocked?'<button type="button" id="hw-refresh" class="button secondary">状態を再確認</button>':''}
     </div>
-    <p>無負荷専用。通信試験でもOPへ移行し、出力をゼロにします。独立した非常停止を用意してください。</p>
+    <p>無負荷専用。通信試験ではOPへ移行し、制御語をゼロに保ちます。電圧がかかっている場合があります。独立した非常停止を用意してください。</p>
     ${h.kind?`<p>移動量 ${h.profile.move_pulses??'未設定'} pulse ／ 1回転 ${h.profile.pulses_per_rev??'未設定'} pulse<br>
     移動上限 ${h.profile.max_travel_pulses??'—'} pulse ／ 速度上限 ${h.profile.max_velocity_pps??'—'} pulse/s ／ 偏差上限 ${h.profile.max_following_pulses??'—'} pulse</p>` : ''}
     ${h.run_id&&!h.blocked?`<p>${esc(h.message)} · ${esc(h.stop)}</p>`:''}
@@ -350,7 +350,7 @@ function renderHardware(s){
     });
     if(running)add('hw-controls','■ 停止を要求','stop',false,{},'danger');
     else if(s.hardware_state==='SETUP')add('hw-controls','無負荷・固定・独立停止・試験条件を確認しました・OK','hw_confirm',!!h.problem);
-    else if(s.hardware_state==='READY')add('hw-controls',h.kind?'励磁して実機試験開始':'無励磁の通信試験開始','hw_start',!!h.problem);
+    else if(s.hardware_state==='READY')add('hw-controls',h.kind?'励磁して実機試験開始':'PDO通信試験開始（励磁指令なし）','hw_start',!!h.problem);
     else add('hw-controls','再試験の準備','hw_select',!!h.problem,{step:h.kind},'secondary');
     if(h.run_id&&!h.save_error&&!running&&['RESULT','ABORTED'].includes(s.hardware_state)){
       const url='/api/runs/'+h.run_id+'/';

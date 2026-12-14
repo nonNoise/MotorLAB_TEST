@@ -133,7 +133,7 @@ static void serve(int fd,int listener) {
                 !approved(json_object_get(payload,"args"),a)) code="CONFIG";
             else {
                 diagnostic("[START_RUN] run=%s kind=%d %s",run,a[0],
-                    a[0]==0?"無励磁PDO通信":a[0]==1?"現在位置保持":"相対位置移動");
+                    a[0]==0?"PDO通信（励磁指令なし）":a[0]==1?"現在位置保持":"相対位置移動");
                 char marker[80];
                 snprintf(marker,sizeof marker,"run-%s",run);
                 int guard=open(marker,O_WRONLY|O_CREAT|O_EXCL,0600);
@@ -228,7 +228,7 @@ int main(void) {
     }
     fprintf(stderr,"MotorLab IPC v1 %s %s/control.sock\n",BACKEND,dir);
     diagnostic("[IDLE] 接続待ち / 工程00とOKはPython側。試験開始時に接続 / profile=%s",
-               configured?"指定あり":"未指定（無励磁のみ）");
+               configured?"指定あり":"未指定（通信試験のみ）");
     while (!quitting) {
         struct pollfd p={.fd=listener,.events=POLLIN};
         if (poll(&p,1,200)<=0) continue;

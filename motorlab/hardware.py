@@ -10,10 +10,10 @@ from .commissioning import probe_igh, load_profile, IDENTITY
 from .runner import Conflict, write_json
 
 FIELDS = "seq time_ns target_pulse position_pulse velocity_pps status mode error wkc late_ns".split()
-NAMES = ["無励磁PDO通信", "無負荷・現在位置保持", "無負荷・相対位置移動"]
+NAMES = ["PDO通信（励磁指令なし）", "無負荷・現在位置保持", "無負荷・相対位置移動"]
 ERRORS = {10:"停止要求または監視通信断",11:"周期超過",12:"WKCまたはリンク異常",
           13:"ドライブ異常",14:"モード・位置・速度・偏差の範囲外",15:"起動タイムアウト",
-          16:"位置範囲外",17:"状態遷移異常",18:"記録遅延",19:"終端で未静止",
+          16:"位置範囲外",17:"状態遷移異常",18:"記録遅延",19:"静止条件不成立または終端偏差超過",
           20:"DC同期要求失敗",21:"送信失敗",64:"引数不正",65:"PDO登録失敗",
           66:"マスター取得または識別失敗",67:"PDO/DC/SDO構成失敗",68:"有効化失敗",
           69:"RT優先度またはメモリ固定失敗",70:"停止確認タイムアウト",71:"Cエンジンとの通信断・停止未確認",
@@ -57,7 +57,7 @@ class Hardware:
         self.passed = -1
         self.rows = []
         self.process = None
-        self.message = "無励磁の通信試験から開始してください。"
+        self.message = "PDO通信試験から開始してください。"
         self.stop = "未確認"
         self.run_id = None
         self.profile = settings()
@@ -146,10 +146,15 @@ class Hardware:
         if proc.invalid:
             code = self.exit_code = 71
         self.process=None
-        self.stop = "PDOで無効・速度ゼロ確認" if code==0 or 10<=code<=21 else "停止未確認"
+        if code==0 or 10<=code<=21:
+            self.stop = ("PDOで運転許可OFF・速度ゼロ確認（電源遮断は未確認）" if self.kind==0
+                         else "PDOで無効・速度ゼロ確認")
+        else:
+            self.stop = "停止未確認"
         self.blocked = self.stop=="停止未確認"
         ok = code==0 and not self.cancelled and len(self.rows)==4000 and all(
             row[0]==i and row[6]==8 and not row[7] and row[8]>0 and
+            (self.kind!=0 or (row[4]==0 and (row[5]&0x4f==0x40 or row[5]&0x6f==0x21))) and
             (not i or row[1]>self.rows[i-1][1]) for i,row in enumerate(self.rows))
         self.message = "計測完了" if ok else ERRORS.get(code,"中断またはデータ不完全")
         self.meta.update(status="MEASURED" if ok else "ABORTED",exit_code=code,

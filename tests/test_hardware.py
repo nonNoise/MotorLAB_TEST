@@ -140,3 +140,19 @@ def test_save_error_preserves_stop_result(bench):
     info=r.hw.info()
     assert info["blocked"] and "保存失敗 disk full" in info["problem"]
     assert "速度ゼロ確認" in info["problem"] and "停止未確認" not in info["problem"]
+
+
+@pytest.mark.parametrize("status,speed,valid", [
+    (0x0231,0,True), (0x0240,0,True), (0x0233,0,False), (0x0237,0,False),
+    (0x0239,0,False), (0x0231,-1,False)])
+def test_communication_only_statusword(bench,status,speed,valid):
+    r,act=bench
+    act("hw_confirm")
+    act("hw_start")
+    r.hw.reader.join()
+    r.hw.rows=[(*row[:4],speed,status,*row[6:]) for row in r.hw.rows]
+    r.tick()
+    assert (r.state=="RESULT")==valid
+    assert r.hw.passed==(0 if valid else -1)
+    if valid:
+        assert "運転許可OFF" in r.hw.stop and "電源遮断は未確認" in r.hw.stop

@@ -25,7 +25,7 @@ enum phase { WAIT, READY, SWITCH, ENABLE, RECORD, STOP };
 struct snapshot {
     enum phase phase;
     unsigned slaves,al,wkc,status,fault;
-    int link,online,op,complete,mode,pos,speed,count,stable,good,disabled,reason;
+    int link,online,op,complete,mode,pos,speed,count,stable,good,idle_state,reason;
     long long late_us;
 };
 int start_logger(void);

@@ -1,5 +1,6 @@
 // Only the logger process touches the terminal. RT sends fixed-size snapshots.
 #include "engine.h"
+#include "drive_state.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <signal.h>
@@ -25,7 +26,7 @@ static const char *description(int code) {
     case 16: return "目標位置範囲外";
     case 17: return "状態遷移異常";
     case 18: return "波形送信失敗";
-    case 19: return "終端で未静止または偏差超過";
+    case 19: return "静止条件不成立または終端偏差超過";
     case 20: return "DC同期要求失敗";
     case 21: return "送信失敗";
     case 64: return "引数不正";
@@ -54,9 +55,14 @@ static void show(const struct event *e) {
         "SW=0x%04x mode=%d fault=0x%04x pos=%d speed=%d late=%lldus samples=%d/4000",
         names[s->phase],s->link,s->slaves,s->online,s->al,s->op,s->wkc,s->complete,
         s->status,s->mode,s->fault,s->pos,s->speed,s->late_us,s->count);
+    if (s->good)
+        fprintf(stderr," drive=%s voltage_bit=%u",
+            switch_on_disabled(s->status)?"SwitchOnDisabled":
+            ready_to_switch_on(s->status)?"ReadyToSwitchOn":
+            (s->status&0x6f)==0x27?"OperationEnabled":"Other",(s->status>>4)&1u);
     if (s->phase==WAIT || s->phase==STOP)
         fprintf(stderr," stable=%d/100 条件=%s",s->stable,
-            !s->good?"通信未確立":s->fault?"異常あり":!s->disabled?"無効状態待ち":
+            !s->good?"通信未確立":(s->fault || (s->status&8))?"異常あり":!s->idle_state?"開始・停止条件の状態待ち":
             s->mode!=8?"mode=8待ち":s->speed?"速度ゼロ待ち":"連続確認中");
     if (s->reason) fprintf(stderr," reason=%d %s",s->reason,description(s->reason));
     fputc('\n',stderr);

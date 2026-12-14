@@ -59,12 +59,13 @@ function render(){
   $('phase-list').innerHTML=['準備・調整','開始','計測中','保存・解析','結果',s.state==='COMPLETE'?'レポート':'次の試験'].map((n,i)=>`<div class="phase ${i===phaseIndex[s.state]?'active':i<phaseIndex[s.state]?'done':''}"><b>${i<phaseIndex[s.state]?'✓':i+1}</b>${n}</div>`).join('');
   $('test-list').innerHTML=`<li class="${!s.setup_complete?'active':''}"><span class="test-number">${s.setup_complete?'✓':'00'}</span><div><strong>セットアップ・機器確認</strong><small>${s.backend==='igh'?'IgH / EtherCAT':'デモ / 模擬機器'}</small></div></li>`+s.tests.map((t,i)=>`<li class="${s.setup_complete&&i===s.test_index?'active':''}"><span class="test-number">${i<s.test_index||s.state==='COMPLETE'?'✓':String(i+1).padStart(2,'0')}</span><div><strong>${esc(t.name)}</strong><small>${t.id} · ${s.state==='COMPLETE'?'完了':s.setup_complete&&i===s.test_index?'現在の試験':i<s.test_index?'完了':'待機'}</small></div></li>`).join('');
   document.querySelector('.section-label').firstChild.textContent=s.backend==='igh'?'ETHERCAT TEST SEQUENCE ':'DEMO TEST SEQUENCE ';
-  $('suite-count').textContent=s.backend==='igh'?'3':s.tests.length;
+  $('suite-count').textContent=s.backend==='igh'?3+(s.hardware?.experiments?.length||0):s.tests.length;
   if(s.backend==='igh'){
     const h=s.hardware;
     $('test-list').innerHTML='<li class="'+(h?'':'active')+'"><span class="test-number">00</span>機器確認</li>'+
       (h?.names||['PDO通信（励磁指令なし）','無負荷・現在位置保持','無負荷・相対位置移動']).map((name,i)=>
-        `<li class="${h?.kind===i?'active':''}"><span class="test-number">${h?.passed>=i?'✓':'0'+(i+1)}</span>${esc(name)}</li>`).join('');
+        `<li class="${!h?.series&&h?.kind===i?'active':''}"><span class="test-number">${h?.passed>=i?'✓':'0'+(i+1)}</span>${esc(name)}</li>`).join('');
+    if(h?.experiments)$('test-list').innerHTML+=`<li class="${h.series?'active':''}"><span class="test-number">04+</span><div>${h.series?esc(experimentTitle(h)):'起動・動作範囲・動特性'}<small>拡張試験 ${h.experiments.length} 項目</small></div></li>`;
   }
   $('chart-kind').textContent=s.state==='RUNNING'?'LIVE · 模擬':s.result?'保存済み波形':'計測待機';
   $('chart-subtitle').textContent=s.result?'自動保存されたCSVから再読込した確定波形':s.state==='RUNNING'?'合成データを経過時間に合わせて追記しています':'計測開始後に指令とフィードバックを表示します';
@@ -316,7 +317,7 @@ $('setup-reset').addEventListener('click',()=>action('setup_reset'));
 function renderPage(s){
   const setup=!s.setup_complete, complete=s.state==='COMPLETE';
   const path=s.hardware?'/hardware':setup?'/setup':complete?'/summary':'/tests/'+s.test.id;
-  const title=s.hardware?'0'+(s.hardware.kind+1)+' · 実機 · '+s.hardware.names[s.hardware.kind]:setup?'00 · セットアップ・機器確認':complete?'全工程の結果一覧':String(s.test_index+1).padStart(2,'0')+' · '+s.test.name;
+  const title=s.hardware?(s.hardware.series?experimentTitle(s.hardware):'0'+(s.hardware.kind+1)+' · 実機 · '+s.hardware.names[s.hardware.kind]):setup?'00 · セットアップ・機器確認':complete?'全工程の結果一覧':String(s.test_index+1).padStart(2,'0')+' · '+s.test.name;
   if(location.pathname!==path)history.replaceState(null,'',path);
   if(pagePath!==path||document.title!==title+' | MotorLab'){
     pagePath=path;
@@ -359,7 +360,7 @@ function renderHardware(s){
       s.hardware_state==='RESULT'&&h.kind<h.names.length-1?'計測完了。次の試験を選択できます。':h.message);
     hardwareKey=key;
     panel.innerHTML=`<div class="eyebrow">${esc(h.model_ref?.asset||'DUT')} · IgH / CSP</div>
-    <h2>実機試験 · ${esc(h.names[h.kind])}</h2>
+    <h2>実機試験 · ${esc(experimentTitle(h))}</h2>
     <div id="hw-select" class="backend-controls"></div>
     <div class="diagnosis ${blocked?'failed':'passed'}" role="status">
       <strong>${esc(next)}</strong>
@@ -377,11 +378,12 @@ function renderHardware(s){
     <details id="hold-editor" hidden><summary>今回の工程02の設定を変更する</summary><div id="hold-guide" class="hold-guide"></div></details>
     <p>無負荷専用。通信試験ではOPへ移行し、制御語をゼロに保ちます。電圧がかかっている場合があります。独立した非常停止を用意してください。</p>
     ${hold&&!guide&&h.effective_limits?holdTable(h.profile,h.staged,h.hold_index):''}
-    ${h.kind&&!guide?`<p>${h.kind===2?'移動量 '+esc(h.profile.move_pulses??'未設定')+' pulse ／ ':''}1回転 ${esc(h.profile.pulses_per_rev??'未設定')} pulse<br>
+    ${h.kind&&!guide?`<p>${h.kind===2&&!h.series?'移動量 '+esc(h.profile.move_pulses??'未設定')+' pulse ／ ':''}1回転 ${esc(h.profile.pulses_per_rev??'未設定')} pulse<br>
     ${hold&&h.staged?'設定ファイルの最大値 ／ ':''}移動上限 ${esc(h.profile.max_travel_pulses??'—')} pulse ／ 速度上限 ${esc(h.profile.max_velocity_pps??'—')} pulse/s ／ 偏差上限 ${esc(h.profile.max_following_pulses??'—')} pulse</p>` : ''}
     ${h.run_id&&!h.blocked?`<p>${esc(h.message)} · ${esc(h.stop)}</p>`:''}
-    <div id="hw-data" class="state-detail"></div><div id="hw-controls" class="backend-controls"></div>
+    <div id="experiment"></div><div id="hw-data" class="state-detail"></div><div id="hw-controls" class="backend-controls"></div>
     <p id="hw-links"></p><div id="hw-plot"></div>`;
+    experimentPanel(h,s);
     if(hold&&s.hardware_state==='SETUP'&&!h.blocked&&online&&s.can_control){
       const editor=$('hold-editor');
       editor.hidden=false;
@@ -403,7 +405,7 @@ function renderHardware(s){
     }
     h.names.forEach((name,i)=>{
       const label='0'+(i+1)+' '+name;
-      if(i===h.kind){
+      if(i===h.kind&&!h.series){
         const current=document.createElement('strong');
         current.textContent=label+'（選択中）';
         $('hw-select').append(current);
@@ -416,7 +418,10 @@ function renderHardware(s){
     else if(s.hardware_state==='READY')add('hw-controls',hold?`励磁して現在位置を保持・${seconds}秒の試験開始`:h.kind?'励磁して実機試験開始':'PDO通信試験開始（励磁指令なし）','hw_start',!!h.problem);
     else {
       if(more)add('hw-controls',`結果を確認・次の${h.hold_counts[h.hold_index+1]/1000}秒を準備`,'next_hold',!!h.problem);
-      add('hw-controls',hold?'同じ時間で再試験の準備':'再試験の準備','hw_select',!!h.problem,{step:h.kind},'secondary');
+      if(h.series){
+        if(s.hardware_state==='RESULT'&&h.series.index+1<h.series.plans.length&&(h.series.recipe!=='identify'||h.series.candidate))
+          add('hw-controls','停止・結果を確認して次の点を準備','next_point',!!h.problem);
+      }else add('hw-controls',hold?'同じ時間で再試験の準備':'再試験の準備','hw_select',!!h.problem,{step:h.kind},'secondary');
     }
     if(h.run_id&&!h.save_error&&!running&&['RESULT','ABORTED'].includes(s.hardware_state)){
       const url='/api/runs/'+h.run_id+'/';

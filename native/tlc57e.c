@@ -35,9 +35,20 @@ static int offset(ec_slave_config_t *sc,ec_domain_t *d,unsigned idx) {
     if (n<0) {diagnostic("[ERROR] PDO index=0x%04x rc=%d",idx,n);exit(65);}
     return n;
 }
-int run_engine(const int args[6],int monitor,int wave) {
+int run_engine(const int args[6],int monitor,int wave,const struct excitation *signal_plan) {
     int kind=args[0],delta=args[1],travel=args[2],velocity=args[3],following=args[4];
-    if (kind<0 || kind>2 || !valid_samples(kind,args[5]) || travel<=0 || velocity<=0 || following<=0 ||
+    static int32_t points[MAX_POINTS];
+    int32_t low=0,high=0;
+    if (signal_plan) {
+        if (kind!=2 || !compile_signal(signal_plan,args[5],travel,velocity,following,points)) return 64;
+        for (int i=0;i<args[5];i++) {
+            if (points[i]<low) low=points[i];
+            if (points[i]>high) high=points[i];
+        }
+        kind=1; // use the stricter hold rest and enable checks
+        delta=0;
+    }
+    if (kind<0 || kind>2 || (!signal_plan && !valid_samples(kind,args[5])) || travel<=0 || velocity<=0 || following<=0 ||
         (kind==2 ? !delta : delta!=0) || abs(delta)>=travel ||
         2LL*abs(delta)>velocity) return 64;
     signal(SIGTERM,cancel); signal(SIGINT,cancel); signal(SIGPIPE,SIG_IGN);
@@ -54,6 +65,7 @@ int run_engine(const int args[6],int monitor,int wave) {
     diagnostic("[SLAVE] vendor=0x%x product=0x%x revision=%u error=%u",
                si.vendor_id,si.product_code,si.revision_number,(unsigned)si.error_flag);
     if (!matches(si.vendor_id,si.product_code,si.revision_number) || si.error_flag) return 66;
+    if (signal_plan && si.serial_number!=signal_plan->serial) return 66;
     diagnostic("[CONFIG] PDO / DC 1ms / SDO 0x6060");
     ec_domain_t *d=ecrt_master_create_domain(m);
     if (!d) {diagnostic("[ERROR] ecrt_master_create_domain");return 67;}
@@ -88,6 +100,7 @@ int run_engine(const int args[6],int monitor,int wave) {
     int64_t next=now_ns(),heartbeat=next,begin=next,first=0,base=0,cmd=0;
     struct rest_window start_rest={0},stop_rest={0};
     int previous_cw=-1;
+    int enable_record=0;
     int64_t report_at=0;
     enum phase last_phase=WAIT;
     int last_reason=0;
@@ -122,12 +135,14 @@ int run_engine(const int args[6],int monitor,int wave) {
         int idle=idle_sample(kind,status,good,display,fault,speed);
         if (!good && state!=WAIT) reason=12;
         if (good && ((status&8) || fault)) reason=13;
+        if (signal_plan && state!=WAIT && state!=STOP &&
+            (actual<signal_plan->lower || actual>signal_plan->upper)) reason=16;
         if (state!=WAIT && state!=STOP && (display!=DRIVE_MODE ||
             llabs((int64_t)actual-base)>travel || llabs((int64_t)speed)>velocity ||
             llabs(cmd-actual)>following)) reason=14;
         if (kind==1 && !armed && (state==READY || state==SWITCH || state==ENABLE)
                 && good && (actual!=base || speed)) reason=19;
-        if (state!=STOP && now-begin>15000*PERIOD) reason=15;
+        if (state!=STOP && now-begin>(15000LL+(signal_plan && state==RECORD?args[5]:0))*PERIOD) reason=15;
         if (state!=last_phase || reason!=last_reason || now>=report_at) {
             snapshot((struct snapshot){
                 .phase=state,.previous_cw=previous_cw,.link=ms.link_up,.slaves=ms.slaves_responding,
@@ -149,7 +164,9 @@ int run_engine(const int args[6],int monitor,int wave) {
             if (kind==1) stable=hold_rest(&start_rest,idle,status,actual,previous_cw);
             else stable=idle ? stable+1 : 0;
             if (stable>=100) {
-                if (base+delta>INT_MAX || base+delta<INT_MIN) reason=16;
+                if (signal_plan && (base+low-following<signal_plan->lower ||
+                                    base+high+following>signal_plan->upper)) reason=16;
+                else if (base+delta>INT_MAX || base+delta<INT_MIN) reason=16;
                 else state=kind ? READY : RECORD;
             }
             break;
@@ -158,7 +175,17 @@ int run_engine(const int args[6],int monitor,int wave) {
         case ENABLE:
             control=enable_step(&state,kind,status,previous_cw);
             if (control<0) reason=17;
+            if (signal_plan && !armed && control==15) {
+                first=now;
+                enable_record=1;
+            }
             if (control==15) armed=1;
+            if (enable_record && !reason) {
+                if (n>=signal_plan->pre) {reason=17;break;}
+                int64_t row[]={n,now-first,base,actual,speed,status,display,fault,ds.working_counter,now-next};
+                if (!emit_sample(wave,row)) reason=18;
+                n++;
+            }
             break;
         case RECORD: {
             if (kind ? bits!=0x27 : !idle_state(kind,status)) {reason=17;break;}
@@ -167,7 +194,7 @@ int run_engine(const int args[6],int monitor,int wave) {
             if (!n) first=now;
             // One second smoothstep, bounded slope <= 1.5 * displacement/s.
             double u=n<1000?0:n>=2000?1:(n-1000)/1000.0;
-            cmd=base+(int64_t)(delta*u*u*(3-2*u));
+            cmd=base+(signal_plan?points[n]:(int64_t)(delta*u*u*(3-2*u)));
             int64_t row[]={n,now-first,cmd,actual,speed,status,display,fault,ds.working_counter,now-next};
             if (!emit_sample(wave,row)) reason=18;
             if (++n==args[5]) {

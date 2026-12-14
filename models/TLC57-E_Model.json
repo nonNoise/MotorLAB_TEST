@@ -377,6 +377,14 @@
       "communication",
       "hold",
       "relative_move"
+    ],
+    "signals": [
+      "Hold",
+      "Step",
+      "Ramp",
+      "Sine",
+      "Chirp",
+      "Triangle"
     ]
   },
   "resolution": {

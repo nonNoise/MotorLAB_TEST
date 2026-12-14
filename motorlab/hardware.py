@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from .commissioning import probe_igh, load_profile, IDENTITY, MODEL, PROFILE_ID, COMMAND_MIN, COMMAND_MAX
 from .models import fingerprint, supported_tests
 from .identification import archive
+from .characterize import choices,require_scan,build
 from .runner import Conflict, write_json
 
 FIELDS = "seq time_ns target_pulse position_pulse velocity_pps status mode error wkc late_ns".split()
@@ -66,6 +67,7 @@ def arguments(kind, p):
 
 class Hardware:
     def __init__(self):
+        self.series = None
         self.model = MODEL
         self.supported = supported_tests(self.model)
         self.ref = None
@@ -128,7 +130,37 @@ class Hardware:
 
     @property
     def target_count(self):
+        if self.series:
+            return sum(self.signal[k] for k in ("pre","duration","post"))
         return HOLD_COUNTS[self.hold_index] if self.kind==1 else 4000
+
+    @property
+    def signal(self):
+        return self.series["plans"][self.series["index"]]["signal"]
+
+    def experiment_problem(self):
+        if self.passed<2:
+            return "工程03まで完了してください。"
+        try:
+            require_scan(self)
+            arguments(2,self.profile)
+        except Conflict as exc:
+            return str(exc)
+        return ""
+
+    def prepare_experiment(self,config,device):
+        problem=self.experiment_problem()
+        if problem:
+            raise Conflict(problem)
+        try:
+            serial=int(str(device.get("serial")),0)
+        except ValueError:
+            raise Conflict("シリアル番号を取得できません。工程00で再確認してください。") from None
+        self.series=build(self,config,serial)
+        self.kind=2
+        self.run_id=None
+        self.rows=[]
+        self.message="信号と上限を確認してください。"
 
     def info(self):
         problem = ""
@@ -137,6 +169,8 @@ class Hardware:
         try:
             if ("communication","hold","relative_move")[self.kind] not in self.supported:
                 raise Conflict("この機種では非対応の試験です。")
+            if self.series and self.experiment_problem():
+                raise Conflict(self.experiment_problem())
             limits = self.current_limits()
             if self.kind:
                 self.check_scan(self.profile)
@@ -152,7 +186,10 @@ class Hardware:
             if self.save_error:
                 problem += f" ／ 保存失敗 {self.save_error}"
             problem += "。現場で停止を確認し、原因を解消してから工程00へ戻ってください。"
-        return dict(kind=self.kind, names=NAMES, scanned=self.scanned, analysis=self.analysis, command_bounds=[COMMAND_MIN,COMMAND_MAX],model_ref=self.ref, rest_reference=self.rest_reference if self.kind==1 else None, effective_limits=limits,
+        return dict(kind=self.kind, names=NAMES, experiments=choices(self.model), series=self.series,
+                    experiment_problem=self.experiment_problem(),
+                    envelope={k:self.profile.get(k) for k in ("min_position_pulses","max_position_pulses","max_acceleration_pps2")},
+                     scanned=self.scanned, analysis=self.analysis, command_bounds=[COMMAND_MIN,COMMAND_MAX],model_ref=self.ref, rest_reference=self.rest_reference if self.kind==1 else None, effective_limits=limits,
                     staged=self.profile.get("staged_hold_limits") is True, target_count=self.target_count,
                     summary=self.summary if self.run_id else None, hold_counts=HOLD_COUNTS, hold_index=self.hold_index, passed=self.passed, problem=problem, session_hold=self.session_hold, socket_path=str(path), blocked=self.blocked, save_error=self.save_error,
                     profile={k:self.profile.get(k) for k in ("move_pulses","pulses_per_rev",
@@ -185,9 +222,13 @@ class Hardware:
                          simulated=False,backend="igh",run_id=self.run_id,profile=self.profile,
                          device=check["devices"][0],test=NAMES[self.kind],target_count=self.target_count,status="INCOMPLETE",
                          started_at=datetime.now(timezone.utc).isoformat(),confirmations=r.events.copy())
+        if self.series:
+            self.meta.update(test=self.series["recipe"],series=self.series)
         write_json(self.folder/"result.json",self.meta)
         try:
             options = {"hold_profile": self.profile} if session_hold else {}
+            if self.series:
+                options["signal_plan"]=self.signal
             self.process = Engine(r.session_id,self.run_id,args,**options)
         except Conflict as exc:
             self.blocked = True
@@ -218,7 +259,7 @@ class Hardware:
         if proc is None:
             return
         now = time.monotonic()
-        if now-r.last_seen>1 or now-self.started>20:
+        if now-r.last_seen>1 or now-self.started>20+(self.target_count/1000 if self.series else 0):
             self.request_stop()
         if self.exit_code is None:
             self.exit_code = proc.poll()
@@ -229,7 +270,7 @@ class Hardware:
             code = self.exit_code = 71
         self.process=None
         if code==0 or 10<=code<=21:
-            self.stop = ("PDOで運転許可OFF・速度ゼロ確認（電源遮断は未確認）" if self.kind in (0,1)
+            self.stop = ("PDOで運転許可OFF・速度ゼロ確認（電源遮断は未確認）" if self.series or self.kind in (0,1)
                          else "PDOで無効・速度ゼロ確認")
         else:
             self.stop = "停止未確認"
@@ -238,6 +279,7 @@ class Hardware:
             row[0]==i and row[6]==self.model["communication"]["setup"]["mode"]["value"] and not row[7] and row[8]>0 and
             (self.kind!=0 or (row[4]==0 and (row[5]&0x4f==0x40 or row[5]&0x6f==0x21))) and
             (self.kind!=1 or ((row[5]&0x6f)==0x27 and row[2]==self.rows[0][2])) and
+            (not self.series or (row[5]&0x6f)==0x27 or (i<self.signal["pre"] and (row[5]&0x6f)==0x23)) and
             (not i or row[1]>self.rows[i-1][1]) for i,row in enumerate(self.rows))
         self.message = "計測完了" if ok else ERRORS.get(code,"中断またはデータ不完全")
         self.meta.update(status="MEASURED" if ok else "ABORTED",exit_code=code,
@@ -254,7 +296,7 @@ class Hardware:
                 writer=csv.writer(f)
                 writer.writerow(FIELDS)
                 writer.writerows(self.rows)
-            archive(r.root,self.folder,self.model,self.ref,self.meta,self.rows,self.kind)
+            archive(r.root,self.folder,self.model,self.ref,self.meta,self.rows,self.kind,self.series)
             self.analysis=self.meta["analysis"]
             write_json(self.folder/"result.json",self.meta)
         except (OSError,ValueError,KeyError,TypeError) as exc:

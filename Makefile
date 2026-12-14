@@ -2,13 +2,13 @@ IGH_PREFIX ?= /opt/etherlab
 CC ?= cc
 CFLAGS ?= -O2 -Wall -Wextra -Werror
 
-build/motorlabd: build/model_config.h native/daemon.c native/diagnostics.c native/drive_state.h native/tlc57e.c native/startup.c native/startup.h native/engine.h
+build/motorlabd: build/model_config.h native/daemon.c native/diagnostics.c native/drive_state.h native/tlc57e.c native/startup.c native/startup.h native/engine.h native/excitation.h
 	mkdir -p build
-	$(CC) $(CFLAGS) -Ibuild -I$(IGH_PREFIX)/include native/daemon.c native/diagnostics.c native/tlc57e.c native/startup.c -L$(IGH_PREFIX)/lib -Wl,-rpath,$(IGH_PREFIX)/lib -lethercat -ljansson -o $@
+	$(CC) $(CFLAGS) -Ibuild -I$(IGH_PREFIX)/include native/daemon.c native/diagnostics.c native/tlc57e.c native/startup.c -L$(IGH_PREFIX)/lib -Wl,-rpath,$(IGH_PREFIX)/lib -lethercat -ljansson -lm -o $@
 
-build/mockd: build/model_config.h native/daemon.c native/diagnostics.c native/drive_state.h native/mock.c native/engine.h
+build/mockd: build/model_config.h native/daemon.c native/diagnostics.c native/drive_state.h native/mock.c native/engine.h native/excitation.h
 	mkdir -p build
-	$(CC) $(CFLAGS) -Ibuild -DMOCK_ENGINE native/daemon.c native/diagnostics.c native/mock.c -ljansson -o $@
+	$(CC) $(CFLAGS) -Ibuild -DMOCK_ENGINE native/daemon.c native/diagnostics.c native/mock.c -ljansson -lm -o $@
 
 build/model_config.h: models/active.json $(wildcard models/*_Model.json) scripts/model_header.py motorlab/models.py
 	python3 -m scripts.model_header
@@ -23,7 +23,12 @@ build/test-drive: tests/test_drive.c native/drive_state.h
 	mkdir -p build
 	$(CC) $(CFLAGS) -Ibuild tests/test_drive.c -o $@
 
-check: build/mockd build/test-startup build/test-drive
+build/test-excitation: tests/test_excitation.c native/excitation.h
+	mkdir -p build
+	$(CC) $(CFLAGS) tests/test_excitation.c -lm -o $@
+
+check: build/mockd build/test-startup build/test-drive build/test-excitation
+	./build/test-excitation
 	./build/test-drive
 	./build/test-startup
 	$(PYTHON) -m pytest -q tests/test_ipc.py

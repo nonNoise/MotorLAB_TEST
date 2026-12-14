@@ -39,3 +39,9 @@ CM4上で常駐する motorlabd が制御サーバー、Pythonがクライアン
 AF_UNIX SOCK_SEQPACKET、1サンプル96バイト、little-endian。先頭16バイトはASCII MLAB、uint16版1、uint16種別1、uint32本文長80、uint32連番。以降は符号付き64ビット整数10個で、連番、経過ns、指令位置、実位置、実速度、状態語、モード、異常コード、WKC、起床遅延nsの順です。Pythonの書式は `<4sHHII10q` です。生データの送信は非ブロッキングで、送信失敗は中断、連番や長さが不正な試験は無効です。ブラウザー描画はこの経路に入りません。
 
 CONFIGURE、ARM等の独立コマンド、イベント購読、障害後のログ復元は未実装です。Jansson 2.14系（MIT、Debianのlibjansson-dev）でJSONを解析します。Linuxでは `make check` が専用mockdを起動し、IgHをリンクせず通信と停止を検証します。
+
+## START_SIGNAL
+
+工程04〜18のみ使用します。従来の種別2の args と confirmed に加え、motion_confirmed と signal が必要です。Cは移動プロファイルと追加許可、絶対上下限、指令加速度、分解能を検査します。args の移動量は既存プロファイル照合用です。実際の指令には signal から生成した軌道を使用します。Hold用の一時設定を流用しません。
+
+signal の shape は0〜5で Hold、Step、Ramp、Sine、Chirp、Triangle の順です。pre、duration、post、rise は1 ms単位、amplitude はpulse、rate はpulse/s、f0_mhz と f1_mhz はmHz、cycles は往復数です。lower、upper、accel、resolution、serial を照合し、波形を事前計算します。既存の波形フレーム形式、監視通信、停止処理を維持し、受信上限は pre + duration + post 点です。

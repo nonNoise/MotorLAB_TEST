@@ -8,5 +8,9 @@
   "max_travel_pulses": null,
   "max_velocity_pps": null,
   "max_following_pulses": null,
-  "move_pulses": null
+  "move_pulses": null,
+  "allow_characterization": false,
+  "min_position_pulses": null,
+  "max_position_pulses": null,
+  "max_acceleration_pps2": null
 }

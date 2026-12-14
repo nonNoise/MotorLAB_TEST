@@ -49,7 +49,7 @@ def fit_position(rows, result):
     return "閉ループ位置応答の一次近似（同一試験内で検証）"
 
 
-def archive(root,folder,template,ref,meta,rows,kind):
+def archive(root,folder,template,ref,meta,rows,kind,series=None):
     model=deepcopy(template)
     if ref:
         base=asset_folder(root,ref)
@@ -59,6 +59,11 @@ def archive(root,folder,template,ref,meta,rows,kind):
                 model["data_provenance"]["template_sha256"]!=fingerprint(template)):
             raise ValueError("スキャンと機種モデルが一致しません")
     result=model["identified_model"]
+    meta["identification_status"]="NOT_VALIDATED"
+    if series:
+        signal=series["plans"][series["index"]]["signal"]
+        for k,unit in (("lower","pulse"),("upper","pulse"),("accel","pulse/s²")):
+            model["safety_limits"][k]=field(signal[k],unit,"manual")
     reason="中断のため同定対象外"
     if kind:
         rev=meta["profile"]["pulses_per_rev"]
@@ -77,16 +82,26 @@ def archive(root,folder,template,ref,meta,rows,kind):
         if kind:
             model["tested_limits"]["peak_rpm"]=field(convert(speed,rev,"velocity"),"rpm","calculated")
         reason="位置指令の変化がないため動特性は未同定"
-        if kind==2 and len(rows)>100:
+        if not series and kind==2 and len(rows)>100:
             try:
                 reason=fit_position(rows,result)
             except np.linalg.LinAlgError:
                 reason="数値計算が収束せず同定保留"
+        if series:
+            from .characterize import evaluate
+            try:
+                reason=evaluate(meta,rows,result,series)
+            except np.linalg.LinAlgError:
+                reason="数値解析保留"
+    if series:
+        meta["series"]=series
+        model["data_provenance"]["identification_status"]=meta["identification_status"]
     model["data_provenance"].update(run_id=meta["run_id"],analysis=reason,started_at=meta["started_at"])
-    save_new(folder/"identified_model.json",dict(reference=ref,run_id=meta["run_id"],reason=reason,identified_model=result))
+    save_new(folder/"identified_model.json",dict(reference=ref,run_id=meta["run_id"],reason=reason,identification_status=meta["identification_status"],identified_model=result))
     save_new(folder/"merged_model.json",model)
     meta["analysis"]=reason
     if ref:
         save_new(base/"runs"/(meta["run_id"]+".json"),dict(reference=ref,run_id=meta["run_id"],
                  status=meta["status"],analysis=reason,identified_model=result,
+                 identification_status=meta["identification_status"],metrics=meta.get("metrics"),
                  files=[meta["run_id"]+"/"+n for n in ("samples.csv","result.json","merged_model.json","identified_model.json")]))

@@ -75,7 +75,7 @@ def generate(report, esi):
         ("6084:00","PP/PV 設定減速度","uint32","pulse/s²")]:
         c["sdo_objects"][obj]=dict(name=desc,datatype=typ,raw=None,**field(unit=unit))
     m["capabilities"].update(modes=spec(["CSP","PP","PV","HM"]),variables=spec(["position","velocity","status","mode","error"]),
-                             tests=["communication","hold","relative_move"])
+                             signals=["Hold","Step","Ramp","Sine","Chirp","Triangle"],tests=["communication","hold","relative_move"])
     m["resolution"]["command_bounds"]=spec([400,51200],"pulse/rev")
     m["resolution"]["encoder_nominal"]=spec(4000,"counts/rev")
     return m

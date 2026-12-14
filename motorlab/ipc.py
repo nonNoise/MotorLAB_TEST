@@ -28,7 +28,7 @@ def decode(packet, expected):
 
 
 class Engine:
-    def __init__(self, session, run, args, backend="igh", hold_profile=None):
+    def __init__(self, session, run, args, backend="igh", hold_profile=None, signal_plan=None):
         self.session = session.removeprefix("SESSION-")
         self.run = run.removeprefix("IGH-")
         self.control = socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET)
@@ -37,6 +37,7 @@ class Engine:
         self.wave.settimeout(25)
         self.stopping = False
         self.invalid = False
+        self.maximum=sum(signal_plan[k] for k in ("pre","duration","post")) if signal_plan else 4000
         try:
             self.control.connect(str(endpoint()))
             hello = self.request("HELLO")
@@ -45,7 +46,10 @@ class Engine:
             if hello["backend"]!=backend:
                 raise Conflict("Cエンジンの種別が一致しません。")
             payload = {"args":args,"confirmed":True}
-            if hold_profile is not None:
+            if signal_plan is not None:
+                payload.update(signal=signal_plan,motion_confirmed=True)
+                self.request("START_SIGNAL",payload,sender)
+            elif hold_profile is not None:
                 payload["hold_profile"] = hold_profile
                 self.request("START_SESSION_HOLD",payload,sender)
             else:
@@ -81,7 +85,7 @@ class Engine:
                     packet=self.wave.recv(FRAME.size+1)
                     if not packet:
                         return
-                    if len(rows)>=4000:
+                    if len(rows)>=self.maximum:
                         raise ValueError("too many samples")
                     rows.append(decode(packet,len(rows)))
             except (OSError,ValueError):

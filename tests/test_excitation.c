@@ -1,0 +1,28 @@
+#include "../native/excitation.h"
+#undef NDEBUG
+#include <assert.h>
+#include <stdio.h>
+int main(void) {
+    int32_t out[1600];
+    struct excitation p={.pre=100,.duration=1200,.post=300,.rise=100,.amplitude=50,
+        .rate=100,.cycles=2,.lower=-500,.upper=500,.accel=1000000};
+    for (int shape=HOLD;shape<=TRIANGLE;shape++) {
+        p.shape=shape;
+        p.f0_mhz=3000;
+        p.f1_mhz=shape==CHIRP?5000:3000;
+        assert(compile_signal(&p,1600,200,20000,8,out));
+        assert(out[0]==0 && out[99]==0 && out[1599]==out[1300]);
+        if (shape==RAMP) assert(out[1599]==110);
+        if (shape==TRIANGLE) assert(out[400]==50 && out[700]==0);
+        if (shape==STEP) assert(out[1599]==50);
+        if (shape!=HOLD) {
+            assert(!compile_signal(&p,1600,200,1,8,out));
+            assert(!compile_signal(&p,1600,1,20000,8,out));
+        }
+    }
+    p.accel=1;
+    assert(!compile_signal(&p,1600,200,20000,8,out));
+    p.rise=0;
+    assert(!compile_signal(&p,1600,200,20000,8,out));
+    puts("six signal shapes and preflight passed");
+}

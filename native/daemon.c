@@ -72,6 +72,42 @@ static int valid_id(const char *s) {
     return s && *s && strlen(s)<=64 &&
         strspn(s,"0123456789abcdefABCDEF-_")==strlen(s);
 }
+static int parse_signal(json_t *payload,struct excitation *s,int a[6]) {
+    const char *path=getenv("MOTORLAB_DEVICE_PROFILE");
+    json_t *o=json_object_get(payload,"signal");
+    if (!path || a[0]!=2 || !json_is_object(o) ||
+        !json_is_true(json_object_get(payload,"motion_confirmed"))) return 0;
+    const char *keys[]={"shape","pre","duration","post","rise","amplitude","rate",
+                        "f0_mhz","f1_mhz","cycles","lower","upper","accel"};
+    int *dest[]={&s->shape,&s->pre,&s->duration,&s->post,&s->rise,&s->amplitude,&s->rate,
+                 &s->f0_mhz,&s->f1_mhz,&s->cycles,&s->lower,&s->upper,&s->accel};
+    for (size_t i=0;i<sizeof keys/sizeof keys[0];i++) {
+        json_t *v=json_object_get(o,keys[i]);
+        if (!json_is_integer(v) || json_integer_value(v)<-INT_MAX || json_integer_value(v)>INT_MAX) return 0;
+        *dest[i]=(int)json_integer_value(v);
+    }
+    json_t *serial=json_object_get(o,"serial");
+    if (!json_is_integer(serial) || json_integer_value(serial)<0 || json_integer_value(serial)>UINT32_MAX) return 0;
+    s->serial=(uint32_t)json_integer_value(serial);
+    int64_t total=(int64_t)s->pre+s->duration+s->post;
+    if (total<1 || total>MAX_POINTS) return 0;
+    json_t *p=json_load_file(path,JSON_REJECT_DUPLICATES,NULL);
+    if (!p) return 0;
+    int ok=json_is_true(json_object_get(p,"allow_characterization")) &&
+        json_is_integer(json_object_get(p,"min_position_pulses")) &&
+        json_is_integer(json_object_get(p,"max_position_pulses")) &&
+        json_integer_value(json_object_get(p,"min_position_pulses"))==s->lower &&
+        json_integer_value(json_object_get(p,"max_position_pulses"))==s->upper &&
+        json_integer_value(json_object_get(p,"max_acceleration_pps2"))==s->accel &&
+        json_integer_value(json_object_get(p,"pulses_per_rev"))==json_integer_value(json_object_get(o,"resolution")) &&
+        json_integer_value(json_object_get(p,"max_travel_pulses"))==a[2] &&
+        json_integer_value(json_object_get(p,"max_velocity_pps"))==a[3] &&
+        json_integer_value(json_object_get(p,"max_following_pulses"))==a[4] &&
+        json_is_true(json_object_get(p,"allow_enable"));
+    json_decref(p);
+    a[5]=(int)total;
+    return ok;
+}
 static int approved(json_t *args,int a[6],int session_hold,json_t *profile) {
     size_t n=json_array_size(args);
     if (n!=5 && n!=6) return 0;
@@ -150,16 +186,21 @@ static void serve(int fd,int listener) {
             strcpy(session,sid); strcpy(run,rid); hello=1;
             diagnostic("[HELLO] run=%s",run);
         } else if (!hello || strcmp(session,sid) || strcmp(run,rid)) code="SESSION";
-        else if ((!strcmp(cmd,"START_RUN") || !strcmp(cmd,"START_SESSION_HOLD")) && !pid && status<0) {
+        else if ((!strcmp(cmd,"START_RUN") || !strcmp(cmd,"START_SESSION_HOLD") || !strcmp(cmd,"START_SIGNAL")) && !pid && status<0) {
             int session_hold=!strcmp(cmd,"START_SESSION_HOLD");
+            struct excitation plan={0};
+            int extended=!strcmp(cmd,"START_SIGNAL");
             int a[6],pipes[2],type=0;
             socklen_t len=sizeof type;
             if (wave<0 || getsockopt(wave,SOL_SOCKET,SO_TYPE,&type,&len) ||
                 type!=SOCK_SEQPACKET || !json_is_true(json_object_get(payload,"confirmed")) ||
-                !approved(json_object_get(payload,"args"),a,session_hold,json_object_get(payload,"hold_profile"))) code="CONFIG";
+                !approved(json_object_get(payload,"args"),a,session_hold,json_object_get(payload,"hold_profile")) ||
+                (extended && !parse_signal(payload,&plan,a))) code="CONFIG";
             else {
                 diagnostic("[%s] run=%s kind=%d %s",cmd,run,a[0],
                     a[0]==0?"PDO通信（励磁指令なし）":a[0]==1?"現在位置保持":"相対位置移動");
+                if (extended) diagnostic("[SIGNAL] shape=%d count=%d pre=%d duration=%d post=%d",
+                                         plan.shape,a[5],plan.pre,plan.duration,plan.post);
                 char marker[80];
                 snprintf(marker,sizeof marker,"run-%s",run);
                 int guard=open(marker,O_WRONLY|O_CREAT|O_EXCL,0600);
@@ -171,7 +212,7 @@ static void serve(int fd,int listener) {
                         pid=fork();
                         if (!pid) {
                             close(fd);close(listener);close(pipes[1]);
-                            _exit(run_engine(a,pipes[0],wave));
+                            _exit(run_engine(a,pipes[0],wave,extended?&plan:NULL));
                         }
                         close(pipes[0]);
                         heartbeat=pipes[1];

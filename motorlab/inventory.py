@@ -126,6 +126,9 @@ def inventory(root,report,label=""):
             report.update(ok=False,code="MODEL",message=f"モデル登録失敗 {exc}")
             continue
         ref["settings"]={k:v for k,v in details.items() if k!="communication"}
+        mode_mask=details.get("communication",{}).get("sdo_objects",{}).get("6502:00",{}).get("value")
+        if mode_mask is not None:
+            ref["settings"]["mode_mask"]=mode_mask
         ref.update(label=tag,detailed=bool(details),position=dev["position"],name=device.get("name") or "Unknown",
                    read_errors=device.get("read_errors",[]),details=details.get("communication",{}))
         refs.append(ref)

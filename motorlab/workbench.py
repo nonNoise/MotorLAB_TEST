@@ -94,10 +94,25 @@ class WorkbenchRunner(DemoRunner):
                             raise Conflict("前の試験が未完了です。")
                         if k!=hw.kind:
                             hw.hold_index=0
+                        hw.series=None
                         hw.kind = k
                         hw.run_id = None
                         hw.rows = []
                         hw.message = "試験前の確認を行ってください。"
+                        self._invalidate()
+                    elif action=="experiment" and self.state in ("SETUP","RESULT") and not hw.blocked:
+                        hw.prepare_experiment(payload.get("experiment") or {},self.discovery["devices"][0])
+                        self._invalidate()
+                    elif action=="next_point":
+                        series=hw.series
+                        if (not series or self.state!="RESULT" or hw.blocked or hw.process is not None or
+                                len(series["results"])!=series["index"]+1 or series["index"]+1>=len(series["plans"]) or
+                                (series["recipe"]=="identify" and not series.get("candidate"))):
+                            raise Conflict("計測と停止確認が必要です。")
+                        series["index"]+=1
+                        hw.run_id=None
+                        hw.rows=[]
+                        hw.message="次の信号、移動範囲、停止手段を確認してください。"
                         self._invalidate()
                     elif action=="next_hold":
                         if (hw.kind!=1 or self.state!="RESULT" or hw.blocked or

@@ -4,20 +4,20 @@ from decimal import Decimal
 import time
 import uuid
 from datetime import datetime, timezone
-from .characterize import choices
+from .characterize import choices, SHAPES
 from .hardware import COMMAND_MIN, COMMAND_MAX, LIMIT_KEYS
 from .runner import Conflict, write_json
-from .adaptive import Adaptive, SPEED_STAGES, speed_rates
+from .adaptive import Adaptive, SPEED_STAGES, speed_rates, sweep_offer
 from .fixtures import check_limits, registry
 from .models import asset_folder
 
 
-def offer(hw, report, fixture=None, feedback_rpm=''):
+def offer(hw, report, fixture=None, feedback_rpm='', explore=False):
     refs=report.get("inventory",[])
     if len(refs)!=1 or not refs[0]["known"] or "communication" not in refs[0]["tests"]:
         return None
     ref=refs[0]
-    plan=dict(token=uuid.uuid4().hex,scan=ref["scan"],motion=None,fixture=fixture,feedback_rpm=feedback_rpm)
+    plan=dict(token=uuid.uuid4().hex,scan=ref["scan"],motion=None,fixture=fixture,feedback_rpm=feedback_rpm,explore=explore)
     scan=hw.scanned
     res=scan.get("resolution",{})
     rev=res.get("command_per_rev",{}).get("value")
@@ -55,17 +55,41 @@ def offer(hw, report, fixture=None, feedback_rpm=''):
     a=2*q
     # Stable speed needs three windows of ten counts each at 10% tolerance.
     travel=36*q+1
+    sweep=None
+    registered=fixture.get("speed_sweep") if explore and fixture else None
+    sweep_travel=travel
+    sweep_accel=6*a
+    if registered:
+        if hw.hold_candidate:
+            return dict(plan,reason="外部保持プロファイル併用時は治具の拡張昇速を実施できません。")
+        sweep_travel=registered["max_travel_pulses"]
+        sweep_accel=registered["max_acceleration_pps2"]
+    if feedback_rpm:
+        peak=int(Decimal(feedback_rpm)*rev/60)
+    elif explore and fixture:
+        peak=int((registered or fixture)["max_velocity_pps"])
+    elif explore:
+        return dict(plan,reason="上限探索には確認済みの設備許容速度か登録治具が必要です。")
+    if explore:
+        if not any(c["key"]=="speed" and c["supported"] for c in choices(hw.model)):
+            return dict(plan,reason="速度探索に非対応です。")
+        if registered and peak>registered["max_velocity_pps"]:
+            return dict(plan,reason="治具の昇速試験用速度上限を超えます。")
+        sweep=sweep_offer(rev,enc,peak,sweep_travel,sweep_accel)
+        if not sweep:
+            return dict(plan,reason="通常の指令上限を超える探索余地がありません。上限探索を解除して再スキャンしてください。")
+        sweep.update(travel=sweep_travel,accel=sweep_accel,registered=bool(registered))
     # Reserve cumulative displacement for each non-returning trajectory.
     budget=travel+a+4*travel+7*q*4+2*q  # 02B command plus tracking margin
     for c in choices(hw.model):
         if c["key"]=="speed" and c["supported"]:
             # Reserve both runs at each stage before presenting the approval.
-            budget+=2*SPEED_STAGES*travel
+            budget+=2*(sweep["stages"] if sweep else SPEED_STAGES)*sweep_travel
         elif c["shape"]=="Ramp":
             budget+=7*q*(2 if c["sweep"] else 1)
         if c["shape"]=="Step":
             budget+=a*(3 if c["sweep"] else 1)
-    if abs(center)+budget>2147483647 or budget>=rev:
+    if abs(center)+budget>2147483647 or (budget>=rev and not registered):
         return dict(plan,reason="分解能または現在位置が微小試験の範囲外です。")
     limits=dict(zip(LIMIT_KEYS,(travel,2*a,q)))
     if hw.hold_candidate and (hw.base_profile.get("pulses_per_rev")!=rev or any(
@@ -73,18 +97,16 @@ def offer(hw, report, fixture=None, feedback_rpm=''):
         return dict(plan,reason="既存の保持設定と今回の分解能・監視範囲が一致しません。")
     plan["motion"]=dict(pulses_per_rev=rev,center=center,budget=budget,
                         move_pulses=a,max_acceleration_pps2=6*a,**limits)
-    for key,unit,value in (("max_velocity","pulse/s",2*a),("max_acceleration","pulse/s²",6*a),
-                           ("max_deceleration","pulse/s²",6*a),("following_error","pulse",q),
+    for key,unit,value in (("max_velocity","pulse/s",2*a),("max_acceleration","pulse/s²",max(6*a,sweep_accel)),
+                           ("max_deceleration","pulse/s²",max(6*a,sweep_accel)),("following_error","pulse",q),
                            ("min_position","pulse",center-budget),("max_position","pulse",center+budget)):
         entry=scan.get("configured_limits",{}).get(key,{})
         if entry.get("unit")==unit and entry.get("source")=="scanned" and entry.get("value") is not None:
             if (value<entry["value"] if key=="min_position" else value>entry["value"]):
                 return dict(plan,motion=None,reason="実機設定範囲外 "+key)
-    if feedback_rpm:
+    if feedback_rpm or explore:
         # Only an explicitly reviewed machine limit can change input supervision.
         # Never derive it from a failed run, nominal speed or quantization.
-        rpm=Decimal(feedback_rpm)
-        peak=int(rpm*rev/60)
         if not 2*a<=peak<=2147483647:
             return dict(plan,motion=None,reason="設備の実測速度上限が試験条件に合いません。")
         caps=[]
@@ -109,6 +131,8 @@ def offer(hw, report, fixture=None, feedback_rpm=''):
             check_limits(fixture,plan["motion"],ref["key"])
         except Conflict as exc:
             return dict(plan,motion=None,reason=str(exc))
+    if sweep:
+        plan.update(sweep=sweep,speed_ceiling_rpm=sweep["top"]*60/rev)
     return plan
 
 
@@ -127,7 +151,8 @@ class Batch:
         self.label="01 通信確認"
         self.due=0
         self.status="NOT_VALIDATED"
-        self.adaptive=Adaptive()
+        self.adaptive=Adaptive(plan.get("sweep"))
+        self.normal_profile=None
         self.probing=False
         self.coarse=None
         self.completed=False
@@ -137,6 +162,7 @@ class Batch:
         self.step=1
         self.approval=dict(step="現物・固定・独立停止・表示範囲の確認",
                            fixture_confirmed=True,isolation_confirmed=True if plan["fixture"] else None,
+                           sweep_confirmed=True if plan.get("sweep") else None,
                            limits_confirmed=True if plan["motion"] else None,
                            at=datetime.now(timezone.utc).isoformat(),batch=self.id,plan=plan)
         r.events=[self.approval]
@@ -171,7 +197,13 @@ class Batch:
             archive.mkdir(exist_ok=True)
             write_json(archive/(self.id+".json"),data)
 
+    def restore_profile(self,h):
+        if self.normal_profile is not None:
+            h.profile=self.normal_profile
+            self.normal_profile=None
+
     def finish(self,r,message,failed=False):
+        self.restore_profile(r.hw)
         if failed and self.step==10 and not self.adaptive.speed_end:
             self.adaptive.speed_end=message
         if failed:
@@ -208,6 +240,15 @@ class Batch:
             f=self.plan["fixture"]
             if f and registry(r.root).get(f["id"])!=f:
                 raise Conflict("治具設定変更")
+            if self.normal_profile is not None:
+                sweep=self.adaptive.sweep
+                if (not h.series or h.series["recipe"]!="speed" or h.signal["shape"]!=SHAPES.index("Ramp") or
+                        not 0<h.signal["rate"]<=sweep["top"] or
+                        h.signal["accel"]!=sweep["accel"]):
+                    raise Conflict("工程10の承認範囲と波形が一致しません。")
+                # Tighten the command and standstill guard for each lower step.
+                cap=max(self.normal_profile["max_velocity_pps"],h.signal["rate"])
+                h.profile=dict(h.profile,max_velocity_pps=cap)
             self.step=int(self.label[:2])
             self.coverage[self.label]="running"
             self.conditions=(h.signal.copy() if h.series else h.move_signal() if h.kind==2 else
@@ -285,6 +326,7 @@ class Batch:
                         h.run_id=None
                         h.rows=[]
                         return self.start(r)
+            self.restore_profile(h)
             while self.queue:
                 c=self.queue.pop(0)
                 name=f'{18-len(self.queue):02} '+c["name"]
@@ -299,9 +341,21 @@ class Batch:
                     continue
                 try:
                     cfg=self.adaptive.conditions(h,c)
+                    if key=="speed" and self.adaptive.sweep:
+                        sweep=self.adaptive.sweep
+                        if (not self.approval["sweep_confirmed"] or
+                                h.profile.get("feedback_peak_pps")!=sweep["peak"] or
+                                cfg["points"][-1]!=sweep["top"]):
+                            raise Conflict("承認した探索条件との不一致")
+                        # Only this recipe uses the separate command limit
+                        # approved at 00. No limit is learned from trip data.
+                        self.normal_profile=h.profile
+                        h.profile=dict(h.profile,max_velocity_pps=sweep["top"],
+                                       max_travel_pulses=sweep["travel"],max_acceleration_pps2=sweep["accel"])
                     h.prepare_experiment(cfg,device)
                     self.adaptive.tune(h)
                 except Conflict as exc:
+                    self.restore_profile(h)
                     self.coverage[name]="restricted"
                     self.skipped.append(name+" ／ 条件制約 "+str(exc))
                     h.series=None

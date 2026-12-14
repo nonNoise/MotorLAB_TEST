@@ -349,3 +349,111 @@ def test_coarse_failure_blocks_full_move(rig,bad):
     assert not rig.r.automatic.coarse["passed"] and rig.calls==[0,1,2]
     result=json.loads((h.folder/"result.json").read_text(encoding="utf8"))
     assert result["coarse"]==rig.r.automatic.coarse
+
+
+def test_explore_requires_machine_limit_and_separate_approval(rig):
+    b=rig
+    b.act("discover",explore=True)
+    assert not b.r.auto_offer["motion"]
+    b.act("discover",explore=True,feedback_rpm="0.5")
+    plan=b.r.auto_offer
+    assert plan["sweep"]["top"]==29
+    assert plan["feedback_peak_pps"]==83
+    assert plan["motion"]["max_velocity_pps"]==12
+    args=dict(auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,feedback_confirmed=True)
+    with pytest.raises(Conflict,match="工程10"):
+        b.act("auto_start",**args)
+    assert not b.calls
+    b.act("auto_start",sweep_confirmed=True,**args)
+    for _ in range(110):
+        if not b.r.automatic.active:
+            break
+        b.tick()
+        if b.r.hw.process and b.r.hw.kind:
+            p=b.r.hw.profile
+            assert p["max_velocity_pps"]==(max(12,b.r.hw.signal["rate"]) if b.r.automatic.step==10 else 12)
+            assert p["max_travel_pulses"]==109
+    result=b.r.automatic.view()
+    assert result["completed"],result["message"]
+    assert result["best_speed"]["target_pps"]==29
+    assert result["speed_ceiling_rpm"]==pytest.approx(.174)
+    assert [x["target_pps"] for x in result["speed_trials"]]==[n for n in (3,4,6,9,13,19,28,29) for _ in range(2)]
+    assert b.r.hw.profile["max_velocity_pps"]==12
+
+
+def test_explore_fixture_caps_and_abort(rig):
+    b=rig
+    r=b.r
+    f=dict(r.auto_offer["motion"],id="test",arm="a",hub="b",name="sim",model_key=r.preview.model["key"],
+           mass_g=1,radius_mm=1,max_load_g=2,mounting="mock",min_position_pulses=-3000,
+           max_position_pulses=3000,max_velocity_pps=22)
+    path=r.root/"fixtures.json"
+    path.write_text(json.dumps([f]))
+    b.act("discover",fixture_id="test",explore=True,feedback_rpm="1")
+    assert not r.auto_offer["motion"]
+    b.act("discover",fixture_id="test",explore=True)
+    plan=r.auto_offer
+    assert plan["sweep"]["top"]==19 and plan["feedback_peak_pps"]==22
+    b.act("auto_start",auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,
+          feedback_confirmed=True,sweep_confirmed=True,isolation_confirmed=True)
+    for _ in range(75):
+        if r.hw.process and r.automatic.step==10:
+            break
+        b.tick()
+    assert r.hw.profile["max_velocity_pps"]==12
+    count=len(b.calls)
+    r.hw.process.code=14
+    b.tick()
+    assert not r.automatic.active and len(b.calls)==count
+    assert r.hw.profile["max_velocity_pps"]==12
+    assert not r.automatic.view()["best_speed"]
+
+
+def test_registered_sweep_requires_position_budget_and_unchanged_fixture(rig):
+    r=rig.r
+    f=dict(r.auto_offer["motion"],id="axis",arm="a",hub="b",name="sim",model_key=r.preview.model["key"],
+           mass_g=1,radius_mm=1,max_load_g=2,mounting="mock",min_position_pulses=-3000,
+           max_position_pulses=3000,max_velocity_pps=110,max_travel_pulses=500,max_acceleration_pps2=110)
+    f["speed_sweep"]=dict(max_velocity_pps=111,max_travel_pulses=500,max_acceleration_pps2=110)
+    path=r.root/"fixtures.json"
+    path.write_text(json.dumps([f]))
+    with pytest.raises(Conflict):
+        registry(r.root)
+    f["speed_sweep"]["max_velocity_pps"]=110
+    path.write_text(json.dumps([f]))
+    rig.act("discover",fixture_id="axis",explore=True)
+    assert not r.auto_offer["motion"]
+    f.update(min_position_pulses=-20000,max_position_pulses=20000)
+    path.write_text(json.dumps([f]))
+    rig.act("discover",fixture_id="axis",explore=True)
+    plan=r.auto_offer
+    assert plan["sweep"]["top"]==99 and plan["motion"]["budget"]>10000
+    rig.act("auto_start",auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,
+            feedback_confirmed=True,sweep_confirmed=True,isolation_confirmed=True)
+    for _ in range(100):
+        if r.hw.process and r.automatic.step==10 and r.hw.signal["rate"]>29:
+            break
+        rig.tick()
+    assert r.hw.profile["max_travel_pulses"]==500 and r.hw.signal["accel"]==110
+    assert r.hw.profile["max_velocity_pps"]==r.hw.signal["rate"]
+    count=len(rig.calls)
+    f["speed_sweep"]["max_velocity_pps"]=109
+    path.write_text(json.dumps([f]))
+    rig.tick()
+    rig.tick()
+    assert len(rig.calls)==count and r.state=="ABORTED"
+    assert r.hw.profile["max_travel_pulses"]==109
+
+
+def test_explore_checks_raw_speed_setting_without_converting(rig):
+    rig.sdo["0x6080"]=123
+    rig.act("discover",explore=True,feedback_rpm="0.5")
+    plan=rig.r.auto_offer
+    assert plan["feedback_peak_pps"]==83
+    rig.act("auto_start",auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,
+            feedback_confirmed=True,sweep_confirmed=True)
+    rig.tick()
+    rig.sdo["0x6080"]=124
+    rig.tick()
+    assert rig.calls==[0] and rig.r.state=="ABORTED"
+    assert "再読取" in rig.r.automatic.message

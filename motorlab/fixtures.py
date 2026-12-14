@@ -27,6 +27,13 @@ def registry(root):
                     raise ValueError
             if f["mass_g"]>f["max_load_g"] or f["min_position_pulses"]>=f["max_position_pulses"]:
                 raise ValueError
+            if "speed_sweep" in f:
+                sweep=f["speed_sweep"]
+                if not isinstance(sweep,dict):
+                    raise ValueError
+                for k in ("max_travel_pulses","max_acceleration_pps2","max_velocity_pps"):
+                    if type(sweep.get(k))!=int or not 0<sweep[k]<=min(f[k],2147483647):
+                        raise ValueError
             items[f["id"]]=f
     except (OSError,TypeError,ValueError,OverflowError) as exc:
         raise Conflict("治具登録 results/fixtures.json を確認してください。") from exc
@@ -47,6 +54,8 @@ def confirm(plan,payload):
         raise Conflict("現物の固定・負荷・独立停止手段と表示した範囲を確認してください。")
     if plan["fixture"] and payload.get("isolation_confirmed") is not True:
         raise Conflict("治具交換時の停止・隔離と取付完了を確認してください。")
+    if plan.get("sweep") and payload.get("sweep_confirmed") is not True:
+        raise Conflict("今回の工程10の指令速度・移動範囲の承認が必要です。")
     if plan.get("feedback_peak_pps") and payload.get("feedback_confirmed") is not True:
         raise Conflict("工程02Bからの実測速度上限の確認が必要です。")
     if plan["motion"] and payload.get("limits_confirmed") is not True:

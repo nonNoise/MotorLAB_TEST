@@ -12,19 +12,41 @@ MAX_SECONDS=1200
 SPEED_STAGES=5
 
 
-def speed_rates(start,limit):
+def sweep_offer(rev,enc,peak,travel,accel):
+    # The existing ramp has 1 s slopes, three windows of at least ten
+    # encoder counts each, and a 100 ms minimum window. Allow rounding
+    # up by 1 ms per window and reserve one feedback increment.
+    q=(rev+enc-1)//enc
+    room=travel-1-q
+    bounds={"瞬時速度と安定判定の余裕":(10*peak-1)//11,
+            "1秒の加減速":accel,
+            "移動上限と定速観測時間":min((travel-1)//3,room*10//13,
+                                      (room*enc-30*rev)*1000//(1003*enc))}
+    constraint=min(bounds,key=bounds.get)
+    top=bounds[constraint]
+    rates=speed_rates(q,peak,top)
+    if not rates or rates[-1]!=top or top<=4*q:
+        return None
+    return dict(top=top,peak=peak,stages=len(rates),constraint=constraint)
+
+
+def speed_rates(start,limit,ceiling=None):
     # Keep the full +10% stability band strictly below the trip threshold.
     top=(10*limit-1)//11
+    if ceiling is not None:
+        top=min(top,ceiling)
     if not start or start>top:
         return []
     rates=[start]
-    while rates[-1]<top and len(rates)<SPEED_STAGES:
+    stages=SPEED_STAGES if ceiling is None else 100
+    while rates[-1]<top and len(rates)<stages:
         rates.append(min(top,rates[-1]+max(1,rates[-1]//2)))
     return rates
 
 
 class Adaptive:
-    def __init__(self):
+    def __init__(self,sweep=None):
+        self.sweep=sweep
         self.minimum={}
         self.extra=0
         self.deadline=time.monotonic()+MAX_SECONDS
@@ -53,7 +75,13 @@ class Adaptive:
                         points=sorted(set([floor,h.profile["move_pulses"]]))
                     self.reason="起動探索と分解能から定速観測時間を決定"
             if key=="speed":
-                points=speed_rates(self.minimum.get("stable"),h.profile["max_velocity_pps"])
+                start=self.minimum.get("stable")
+                if self.sweep:
+                    points=speed_rates(start,self.sweep["peak"],self.sweep["top"])
+                    if len(points)>self.sweep["stages"]:
+                        raise Conflict("承認済みの段数を超えるため探索できません。")
+                else:
+                    points=speed_rates(start,h.profile["max_velocity_pps"])
                 if len(points)<2:
                     self.speed_end="安定速度未確定または承認範囲内に昇速余地なし"
                     raise Conflict(self.speed_end)

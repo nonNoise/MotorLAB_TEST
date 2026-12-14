@@ -57,6 +57,7 @@ class Adaptive:
         self.stable_increment=None
         self.best_speed=None
         self.speed_end=None
+        self.tracking_loss=None
 
     def conditions(self,h,c):
         key=c["key"]
@@ -138,6 +139,35 @@ class Adaptive:
         if s["recipe"]=="accel":
             s["plans"].reverse()  # long rise first, then higher acceleration
 
+    def record_tracking(self,h,m):
+        # Only a complete, normally stopped ramp can indicate tracking loss.
+        # A guard trip or a single instantaneous velocity sample cannot.
+        if not self.stable_increment or not m.get("plateau_s"):
+            raise Conflict("今回の定速区間の位置変化幅と観測時間を確認できません。")
+        increment=max(self.stable_increment,m["max_position_change_pulse"])
+        target=m["point"]
+        margin=target*h.series["config"]["tolerance"]/100
+        elapsed=m["plateau_s"]
+        measured=m["plateau_delta_pulse"]/elapsed
+        trial=dict(run=m["run_id"],target_pps=target,measured_pps=measured,
+                   deviation_pct=100*(measured-target)/target,
+                   position_change_pulse=increment,observation_s=elapsed,
+                   required_s=increment/margin,peak_pps=h.summary["speed"],
+                   error_pulse=m["peak_error_pulse"],confirmed=False)
+        self.speed_trials.append(trial)
+        windows=m["window_pps"]
+        if (m["stable"] is False and m["rotation_detected"] is True and
+                len(windows)>=3 and elapsed*margin>=increment and
+                measured>0 and measured+increment/elapsed<target-margin and
+                all(0<=v<target-margin for v in windows)):
+            rev=h.profile["pulses_per_rev"]
+            self.tracking_loss=dict(run=m["run_id"],target_rpm=target*60/rev,
+                                    measured_rpm=measured*60/rev,deviation_pct=trial["deviation_pct"],
+                                    last_stable_target_rpm=self.best_speed["target_rpm"] if self.best_speed else None)
+            self.speed_end="定速区間全体で指令より遅く、全判定窓で速度不足を検出。昇速終了"
+            raise Conflict(self.speed_end)
+        return trial
+
     def observe(self,h):
         s=h.series
         if not s:
@@ -160,22 +190,14 @@ class Adaptive:
                 if m.get(metric) is not None:
                     self.observed[metric]=max(self.observed.get(metric,0),abs(m[metric]))
         if key=="speed":
+            trial=self.record_tracking(h,m)
             if m.get("stable") is not True or m.get("rotation_detected") is not True:
                 self.speed_end="安定回転を確認できないため昇速終了"
                 raise Conflict(self.speed_end)
-            if not self.stable_increment:
-                raise Conflict("今回の安定速度探索で位置変化幅を確認できません。")
-            increment=max(self.stable_increment,m["max_position_change_pulse"])
             target=m["point"]
             margin=target*s["config"]["tolerance"]/100
-            elapsed=m["plateau_s"]
-            measured=m["plateau_delta_pulse"]/elapsed
-            trial=dict(run=m["run_id"],target_pps=target,measured_pps=measured,
-                       position_change_pulse=increment,observation_s=elapsed,
-                       required_s=increment/margin,peak_pps=h.summary["speed"],
-                       error_pulse=error,confirmed=False)
-            self.speed_trials.append(trial)
-            if elapsed*margin<increment or abs(measured-target)>margin:
+            measured=trial["measured_pps"]
+            if trial["observation_s"]<trial["required_s"] or abs(measured-target)>margin:
                 self.speed_end="定速部全体の位置差と観測時間から速度を確認できないため昇速終了"
                 raise Conflict(self.speed_end)
             if s["index"]%2==0:
@@ -199,7 +221,7 @@ class Adaptive:
                                  runs=[last["run_id"],m["run_id"]])
             self.reason="2走の安定を確認。承認範囲内の次の速度へ"
             if s["index"]+1==len(s["plans"]):
-                self.speed_end="計画した速度範囲を完了"
+                self.speed_end="試験範囲の上端まで追従。追従限界は未検出"
             return
         if key not in SEARCH:
             return

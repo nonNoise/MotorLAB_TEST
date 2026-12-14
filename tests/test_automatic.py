@@ -108,7 +108,7 @@ def test_auto_all_and_fresh_batch(rig,monkeypatch):
     assert result["best_speed"]["runs"]==[x["run"] for x in speeds[-2:]]
     assert result["best_speed"]["target_rpm"]==pytest.approx(.06)
     assert result["best_speed"]["measured_rpm"]==pytest.approx(.06,rel=.1)
-    assert result["speed_end"]=="計画した速度範囲を完了"
+    assert result["speed_end"]=="試験範囲の上端まで追従。追従限界は未検出"
     assert 0<result["extra"]<=5
     assert result["required"]["discrete_model"] is None
     assert len({x["label"] for x in result["history"]})==19
@@ -185,19 +185,19 @@ def test_no_resolution(rig):
     assert view["guidance"] is None
 
 
-def test_communication_only_explains_missing_speed_and_allows_fresh_scan(rig):
+def test_blank_speed_uses_normal_plan_and_requires_approval(rig):
+    baseline=rig.r.auto_offer
     rig.act("discover",explore=True)
+    plan=rig.r.auto_offer
+    assert plan["motion"]==baseline["motion"]
+    assert "feedback_peak_pps" not in plan and "sweep" not in plan
+    with pytest.raises(Conflict):
+        rig.act("auto_start",auto_token=plan["token"],fixture_confirmed=True)
+    assert not rig.calls
     rig.start()
     rig.tick()
     rig.tick()
-    batch=rig.r.automatic
-    saved=json.loads((rig.r.root/batch.id/"summary.json").read_text(encoding="utf8"))
-    assert saved["termination"]=="communication_only" and not batch.active
-    assert "瞬時速度上限が未入力" in saved["motion_block_reason"]
-    assert "再スキャン" in saved["guidance"]
-    rig.act("setup_reset")
-    rig.act("discover")
-    assert rig.r.auto_offer["motion"] and rig.calls==[0]
+    assert rig.calls==[0,1]
 
 
 def test_fixture_limits(rig):
@@ -372,7 +372,7 @@ def test_coarse_failure_blocks_full_move(rig,bad):
 def test_explore_requires_machine_limit_and_separate_approval(rig):
     b=rig
     b.act("discover",explore=True)
-    assert not b.r.auto_offer["motion"]
+    assert b.r.auto_offer["motion"]["max_velocity_pps"]==12
     b.act("discover",explore=True,feedback_rpm="0.5")
     plan=b.r.auto_offer
     assert plan["sweep"]["top"]==29
@@ -421,7 +421,12 @@ def test_explore_fixture_caps_and_abort(rig):
     assert r.hw.profile["max_velocity_pps"]==12
     count=len(b.calls)
     r.hw.process.code=14
+    r.hw.process.first_issue=dict(reason=14,statusword=0x1237,error_code=0,
+        samples=1600,valid=1,speed=0,position=0,base=0,command=4,
+        velocity_limit=22,output_check=False)
     b.tick()
+    assert r.automatic.view()["speed_guard"]["tracking_error_pulse"]==4
+    assert r.automatic.view()["tracking_loss"] is None
     assert not r.automatic.active and len(b.calls)==count
     assert r.hw.profile["max_velocity_pps"]==12
     assert not r.automatic.view()["best_speed"]
@@ -475,3 +480,24 @@ def test_explore_checks_raw_speed_setting_without_converting(rig):
     rig.tick()
     assert rig.calls==[0] and rig.r.state=="ABORTED"
     assert "再読取" in rig.r.automatic.message
+
+
+@pytest.mark.parametrize("windows,detected", [([6,6,6],True),([6,10,6],False),([14,14,14],False)])
+def test_tracking_loss_requires_persistent_shortfall(windows,detected):
+    from motorlab.adaptive import Adaptive
+    a=Adaptive()
+    a.stable_increment=1
+    a.best_speed=dict(target_rpm=.03)
+    m=dict(point=10,plateau_s=3,plateau_delta_pulse=sum(windows),window_pps=windows,
+           timing_valid=True,stable=False,rotation_detected=True,max_position_change_pulse=1,
+           run_id="run",peak_error_pulse=1)
+    h=SimpleNamespace(profile=dict(pulses_per_rev=10000,max_following_pulses=3),
+                      series=dict(recipe="speed",results=[m],config=dict(tolerance=10)),
+                      summary=dict(speed=14))
+    with pytest.raises(Conflict):
+        a.observe(h)
+    assert bool(a.tracking_loss)==detected
+    assert not a.speed_trials[0]["confirmed"]
+    if detected:
+        assert a.tracking_loss["last_stable_target_rpm"]==.03
+        assert a.tracking_loss["deviation_pct"]==-40

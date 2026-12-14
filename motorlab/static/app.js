@@ -345,6 +345,7 @@ function renderCommissioning(s){
       plan.reason+' '+(plan.guidance||'条件を確認し、変更後に再スキャンしてください。');
     if(m)$('auto-range').textContent+=` 工程10は最大 ${plan.speed_ceiling_rpm.toFixed(5)} rpm まで、各段階2走。安定判定は速度差10%以内、独立検証は R² 0.90 以上。追加は最大5点、次の計測開始は20分以内。`;
     if(m)$('auto-range').textContent+=` 606Ch瞬時監視は保持試験中 ${m.max_velocity_pps} pulse/s、移動時 ${plan.feedback_peak_pps??m.max_velocity_pps} pulse/s（${((plan.feedback_peak_pps??m.max_velocity_pps)*60/m.pulses_per_rev).toFixed(5)} rpm）。`;
+    if(m&&plan.explore&&!plan.sweep)$('auto-range').textContent+=' 設備上限の指定・治具登録がないため通常の微小移動範囲で探索します。';
     if(plan.sweep)$('auto-range').textContent+=` 工程10のみ指令上限 ${plan.sweep.top} pulse/s、移動上限 ${plan.sweep.travel} pulse/走、加減速度上限 ${plan.sweep.accel} pulse/s²、最大${plan.sweep.stages}段階。スキャン位置から最大 ±${(m.budget/m.pulses_per_rev).toFixed(4)} 回転。${plan.sweep.registered?"登録治具の昇速試験範囲を使用。":""}工程10の前後静止区間は通常の指令上限と各段階の指令速度の大きい方で監視。制約　${plan.sweep.constraint}。モーターの物理的な最高速度は未確定です。`;
     $('auto-start').textContent=m?'表示範囲を設備と照合し承認・OK → AUTO 計測開始':'01だけ実行して終了（励磁なし）';
     $('auto-start').onclick=()=>action('auto_start',{auto_token:plan.token,sweep_confirmed:$('sweep-ok').checked,feedback_confirmed:$('feedback-ok').checked,fixture_confirmed:$('physical-ok').checked,isolation_confirmed:$('isolation-ok').checked,limits_confirmed:!!m});
@@ -429,9 +430,11 @@ function renderHardware(s){
         ${a.step===10&&rpm?`<p>速度指令 ${rpm} rpm ／ 同一速度で ${h.series.index%2+1} 走目</p>`:''}
         ${a.coarse?.speed_trip?`<p>02Bで観測した瞬時速度 ${a.coarse.speed_trip.raw_rpm.toFixed(5)} rpm ／ 監視上限 ${a.coarse.speed_trip.limit_rpm.toFixed(5)} rpm。瞬時値から設備の許容速度は決定できません。</p>`:''}
         ${a.speed_ceiling_rpm!=null?`<p>工程10の探索目標上限　${a.speed_ceiling_rpm.toFixed(5)} rpm ／ モーターの限界速度は未確定</p>`:''}
+        ${a.speed_guard?`<p><strong>位置の追従偏差が監視範囲を超えました。</strong> この走行の目標 ${a.speed_guard.target_pps} pulse/s ／ 初発の指令位置 − 実位置 ${a.speed_guard.tracking_error_pulse} pulse。途中停止のため、この速度での安定性は未判定です。</p>`:''}
+        ${a.tracking_loss?`<p><strong>追従不足を検出</strong>　指令 ${a.tracking_loss.target_rpm.toFixed(5)} rpm ／ 実測 ${a.tracking_loss.measured_rpm.toFixed(5)} rpm（${a.tracking_loss.deviation_pct.toFixed(1)}%）<br>直前に2走確認した指令　${a.tracking_loss.last_stable_target_rpm?.toFixed(5)??'未確認'} ${a.tracking_loss.last_stable_target_rpm!=null?'rpm':''}</p>`:''}
         ${a.speed_trials?.length?`<details open><summary>工程10の実測判定 ／ 安定速度探索での最大位置変化 ${a.stable_increment} pulse/周期</summary>
-        <table><thead><tr><th>指令<br>pulse/s</th><th>位置差からの速度<br>pulse/s</th><th>606Chピーク<br>pulse/s</th><th>観測 / 必要<br>秒</th><th>2走確認</th></tr></thead>
-        <tbody>${a.speed_trials.map(t=>`<tr><td>${t.target_pps}</td><td>${t.measured_pps.toFixed(3)}</td><td>${t.peak_pps}</td><td>${t.observation_s.toFixed(3)} / ${t.required_s.toFixed(3)}</td><td>${t.confirmed?'確認済み':'未確定'}</td></tr>`).join('')}</tbody></table></details>`:''}
+        <table><thead><tr><th>指令<br>pulse/s</th><th>位置差からの速度<br>pulse/s</th><th>指令との差</th><th>606Chピーク<br>pulse/s</th><th>観測 / 必要<br>秒</th><th>2走確認</th></tr></thead>
+        <tbody>${a.speed_trials.map(t=>`<tr><td>${t.target_pps}</td><td>${t.measured_pps.toFixed(3)}</td><td>${(Math.abs(t.deviation_pct)<0.05?0:t.deviation_pct).toFixed(1)}%</td><td>${t.peak_pps}</td><td>${t.observation_s.toFixed(3)} / ${t.required_s.toFixed(3)}</td><td>${t.confirmed?'確認済み':'未確定'}</td></tr>`).join('')}</tbody></table></details>`:''}
         ${limited?'':`<p><strong>確認済み最高安定回転数　${a.best_speed?a.best_speed.measured_rpm.toFixed(5)+' rpm':'未確定'}</strong>
         ${a.best_speed?'（指令 '+a.best_speed.target_rpm.toFixed(5)+' rpm・定速部2走平均）':''} ${esc(a.speed_end||'')}</p>
         <p>実測ピーク　区間平均速度 ${a.measured_peaks.mean_pps?.toFixed(2)??'未取得'} pulse/s ／ 加速 ${a.measured_peaks.measured_accel_pps2?.toFixed(2)??'未取得'} ／ 減速 ${a.measured_peaks.measured_decel_pps2?.toFixed(2)??'未取得'} pulse/s²</p>

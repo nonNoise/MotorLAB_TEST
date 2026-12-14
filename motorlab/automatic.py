@@ -68,10 +68,8 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False):
         peak=int(Decimal(feedback_rpm)*rev/60)
     elif explore and fixture:
         peak=int((registered or fixture)["max_velocity_pps"])
-    elif explore:
-        return dict(plan,reason="最高安定速度の探索を選択しましたが、設備の瞬時速度上限が未入力で、登録治具も未選択です。",
-                    guidance="探索する場合は設備で確認した瞬時速度上限（rpm）を入力するか、対応する登録治具を選択してください。通常の微小試験に戻す場合は探索のチェックを外して再スキャンし、表示範囲を確認してください。")
-    if explore:
+    extended=bool(explore and (fixture or feedback_rpm))
+    if extended:
         if not any(c["key"]=="speed" and c["supported"] for c in choices(hw.model)):
             return dict(plan,reason="速度探索に非対応です。")
         if registered and peak>registered["max_velocity_pps"]:
@@ -105,7 +103,7 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False):
         if entry.get("unit")==unit and entry.get("source")=="scanned" and entry.get("value") is not None:
             if (value<entry["value"] if key=="min_position" else value>entry["value"]):
                 return dict(plan,motion=None,reason="実機設定範囲外 "+key)
-    if feedback_rpm or explore:
+    if feedback_rpm or extended:
         # Only an explicitly reviewed machine limit can change input supervision.
         # Never derive it from a failed run, nominal speed or quantization.
         if not 2*a<=peak<=2147483647:
@@ -156,6 +154,7 @@ class Batch:
         self.normal_profile=None
         self.probing=False
         self.coarse=None
+        self.speed_guard=None
         self.completed=False
         self.last_run=None
         self.conditions=None
@@ -184,7 +183,7 @@ class Batch:
                     speed_trials=[t.copy() for t in self.adaptive.speed_trials],
                     stable_increment=self.adaptive.stable_increment,
                     speed_ceiling_rpm=self.plan.get("speed_ceiling_rpm"),
-                    motor_max_rpm=None,
+                    tracking_loss=self.adaptive.tracking_loss,speed_guard=self.speed_guard,motor_max_rpm=None,
                     measured_peaks=self.adaptive.observed.copy(),extra=self.adaptive.extra,
                     required=self.required,missing=[k for k,v in self.required.items() if v is None],
                     fixture=self.plan["fixture"],
@@ -378,6 +377,15 @@ class Batch:
                     return
                 if self.probing:
                     self.coarse=h.meta.get("coarse")
+                if self.step==10:
+                    issue=h.meta.get("first_issue") or {}
+                    if (issue.get("reason")==14 and issue.get("valid") and not issue.get("output_check")
+                            and all(type(issue.get(k)) is int for k in ("position","command"))):
+                        lag=issue["command"]-issue["position"]
+                        if abs(lag)>h.meta["effective_limits"]["max_following_pulses"]:
+                            self.speed_guard=dict(run=h.run_id,tracking_error_pulse=lag,
+                                                  target_pps=self.conditions["rate"],
+                                                  samples=issue.get("samples"))
                 if r.state!="RESULT" or h.blocked or self.cancelled or h.cancelled:
                     return self.finish(r,f"{self.label} 中断 ／ {h.message} ／ {h.stop} {h.save_error}",True)
                 self.coverage[self.label]="measured"

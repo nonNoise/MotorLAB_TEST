@@ -32,9 +32,10 @@
       <div id="scan-options" hidden>
         <label>使用する治具 <select id="fixture-id"><option value="">無負荷・アームなし</option></select></label>
         <p id="fixture-guide"></p>
-        <label><input id="explore" type="checkbox"> 工程10で許容範囲内の最高安定速度を探索</label>
-        <p>低速から各段階を2走します。設備で確認済みの許容速度を指定してください。探索時のみ、空欄なら選択した登録治具の許容速度を使います。両方なければ通信確認のみです。</p>
+        <p>モーターの最高速度は入力不要です。工程10で低速から順に指令し、実際に追従できた速度を測ります。無負荷の標準試験は微小移動の範囲です。</p>
         <details id="speed-settings"><summary>Expert Mode · 実測速度の監視（任意）</summary>
+          <label><input id="explore" type="checkbox"> 登録治具または確認済みの設備上限を使って工程10の探索範囲を拡張</label>
+          <p>設備上限は取付部や治具を含む装置が許容する瞬時速度です。分からない場合は空欄のままにしてください。拡張時は登録治具の上限を使い、どちらもない場合は通常範囲で測ります。</p>
           <label>設備で確認済みの瞬時速度上限（rpm） <input id="feedback-rpm" type="text" inputmode="decimal" pattern="[0-9]{1,8}([.][0-9]{1,6})?" autocomplete="off" placeholder="未確認なら空欄"></label>
           <p>工程02Bからの移動波形で606Chを毎周期監視します。上限探索を選ばない場合は指令速度は変わりません。異常時の読取値やドライブの公称値から許容値を決めないでください。</p>
         </details>

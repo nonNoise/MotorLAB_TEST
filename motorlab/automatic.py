@@ -12,6 +12,26 @@ from .fixtures import check_limits, registry
 from .models import asset_folder
 
 
+def motor_velocity(scan,ref,rev):
+    """Read only a model-mapped maximum from this scan, never a speed sample."""
+    objects=ref.get("details",{}).get("sdo_objects",{})
+    info=dict(pps=None,sdo=None,raw_6080=objects.get("6080:00",{}).get("raw_number"),
+              raw_607f=objects.get("607F:00",{}).get("raw_number"))
+    entry=scan.get("configured_limits",{}).get("max_velocity",{})
+    address=entry.get("sdo")
+    obj=objects.get(address,{})
+    if (not rev or not address or address.upper() in ("606C:00","6081:00","607F:00","60FF:00") or
+            entry.get("source")!="scanned" or obj.get("source")!="scanned" or
+            obj.get("target")!="configured_limits.max_velocity" or
+            obj.get("raw_number")!=entry.get("value") or type(entry.get("value")) is not int or
+            obj.get("unit")!=entry.get("unit") or entry.get("unit") not in ("pulse/s","rpm")):
+        return info
+    value=entry["value"]
+    info.update(sdo=address,value=value,unit=entry["unit"],
+                pps=value if entry["unit"]=="pulse/s" else value*rev//60)
+    return info
+
+
 def offer(hw, report, fixture=None, feedback_rpm='', explore=False):
     refs=report.get("inventory",[])
     if len(refs)!=1 or not refs[0]["known"] or "communication" not in refs[0]["tests"]:
@@ -22,6 +42,8 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False):
     res=scan.get("resolution",{})
     rev=res.get("command_per_rev",{}).get("value")
     enc=res.get("encoder_per_rev",{}).get("value")
+    plan["motor_velocity"]=motor_velocity(scan,ref,rev)
+    motor_cap=plan["motor_velocity"]["pps"]
     center=scan.get("position_pulse")
     loop=scan.get("drive_parameters",{}).get("loop_mode",{}).get("value")
     mode=hw.model["communication"]["setup"]["mode"]["value"]
@@ -64,10 +86,25 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False):
             return dict(plan,reason="外部保持プロファイル併用時は治具の拡張昇速を実施できません。")
         sweep_travel=registered["max_travel_pulses"]
         sweep_accel=registered["max_acceleration_pps2"]
+    # Device settings bound the proposal. Equipment approval is independent
+    # and mandatory before the C engine receives a separate feedback ceiling.
+    peak=None
     if feedback_rpm:
         peak=int(Decimal(feedback_rpm)*rev/60)
     elif explore and fixture:
         peak=int((registered or fixture)["max_velocity_pps"])
+    if motor_cap is not None:
+        if motor_cap<2*a:
+            return dict(plan,reason="実機の最大速度設定が微小試験の指令上限を下回ります。")
+        candidates=[motor_cap]
+        if peak is not None:
+            candidates.append(peak)
+        if fixture:
+            candidates.append(int(fixture["max_velocity_pps"]))
+        if hw.hold_candidate and type(hw.base_profile.get("max_velocity_pps")) is int:
+            candidates.append(hw.base_profile["max_velocity_pps"])
+        peak=min(candidates)
+        plan["motor_velocity"]["applied"]=peak==motor_cap
     extended=bool(explore and (fixture or feedback_rpm))
     if extended:
         if not any(c["key"]=="speed" and c["supported"] for c in choices(hw.model)):
@@ -103,7 +140,7 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False):
         if entry.get("unit")==unit and entry.get("source")=="scanned" and entry.get("value") is not None:
             if (value<entry["value"] if key=="min_position" else value>entry["value"]):
                 return dict(plan,motion=None,reason="実機設定範囲外 "+key)
-    if feedback_rpm or extended:
+    if peak is not None:
         # Only an explicitly reviewed machine limit can change input supervision.
         # Never derive it from a failed run, nominal speed or quantization.
         if not 2*a<=peak<=2147483647:
@@ -162,6 +199,7 @@ class Batch:
         self.step=1
         self.approval=dict(step="現物・固定・独立停止・表示範囲の確認",
                            fixture_confirmed=True,isolation_confirmed=True if plan["fixture"] else None,
+                           feedback_confirmed=True if plan.get("feedback_peak_pps") else None,
                            sweep_confirmed=True if plan.get("sweep") else None,
                            limits_confirmed=True if plan["motion"] else None,
                            at=datetime.now(timezone.utc).isoformat(),batch=self.id,plan=plan)
@@ -183,6 +221,7 @@ class Batch:
                     speed_trials=[t.copy() for t in self.adaptive.speed_trials],
                     stable_increment=self.adaptive.stable_increment,
                     speed_ceiling_rpm=self.plan.get("speed_ceiling_rpm"),
+                    motor_velocity=self.plan["motor_velocity"],
                     tracking_loss=self.adaptive.tracking_loss,speed_guard=self.speed_guard,motor_max_rpm=None,
                     measured_peaks=self.adaptive.observed.copy(),extra=self.adaptive.extra,
                     required=self.required,missing=[k for k,v in self.required.items() if v is None],

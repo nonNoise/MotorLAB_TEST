@@ -306,9 +306,11 @@ class Hardware:
             required={k for k,v in initial.items() if v.get("target") in (
                 "resolution.command_per_rev","resolution.encoder_per_rev","drive_parameters.loop_mode")
                 or (v.get("target","").startswith("configured_limits.") and v.get("raw_number") is not None)}
+            required.update(k for k in ("6080:00","607F:00")
+                            if initial.get(k,{}).get("raw_number") is not None)
             if r.automatic.plan.get("sweep"):
                 # Compare raw settings for drift without assuming their units.
-                required.update(k for k in ("607F:00","6080:00","607D:01","607D:02",
+                required.update(k for k in ("607D:01","607D:02",
                                              "60C5:00","60C6:00","6065:00")
                                 if initial.get(k,{}).get("raw_number") is not None)
             required.add("6502:00")

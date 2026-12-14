@@ -330,6 +330,10 @@ function renderCommissioning(s){
   $('auto-plan').hidden=!plan||pending||s.setup_complete||!!s.turn_start;
   if(plan){
     const m=plan.motion;
+    const v=plan.motor_velocity;
+    $('motor-velocity').textContent=v?.pps!=null?
+      `今回の実機設定　${v.sdo} 最大速度 ${v.value} ${v.unit}（${v.pps} pulse/s）。${m?(v.applied?'設備との照合・承認後に移動中の瞬時監視へ反映します。':'設備側の低い上限を優先します。'):''}`:
+      `実機の最大速度は未確認です。6080h（最高速度候補）${v?.raw_6080??'未取得'} ／ 607Fh（プロファイル速度）${v?.raw_607f??'未取得'}。生値は監視上限に使いません。${m&&!plan.feedback_peak_pps?'移動中の監視値は分解能から計算した '+m.max_velocity_pps+' pulse/s です。':''}`;
     $('auto-title').textContent=m?'おまかせ計測':'01 通信確認のみ ／ 02〜18は実行されません';
     $('auto-plan').classList.toggle('communication-only',!m);
     if($('auto-plan').dataset.token!==plan.token){
@@ -345,7 +349,7 @@ function renderCommissioning(s){
       plan.reason+' '+(plan.guidance||'条件を確認し、変更後に再スキャンしてください。');
     if(m)$('auto-range').textContent+=` 工程10は最大 ${plan.speed_ceiling_rpm.toFixed(5)} rpm まで、各段階2走。安定判定は速度差10%以内、独立検証は R² 0.90 以上。追加は最大5点、次の計測開始は20分以内。`;
     if(m)$('auto-range').textContent+=` 606Ch瞬時監視は保持試験中 ${m.max_velocity_pps} pulse/s、移動時 ${plan.feedback_peak_pps??m.max_velocity_pps} pulse/s（${((plan.feedback_peak_pps??m.max_velocity_pps)*60/m.pulses_per_rev).toFixed(5)} rpm）。`;
-    if(m&&plan.explore&&!plan.sweep)$('auto-range').textContent+=' 設備上限の指定・治具登録がないため通常の微小移動範囲で探索します。';
+    if(m&&plan.explore&&!plan.sweep)$('auto-range').textContent+=' 拡張用の設備上限・治具登録がないため指令は通常の微小移動範囲です。';
     if(plan.sweep)$('auto-range').textContent+=` 工程10のみ指令上限 ${plan.sweep.top} pulse/s、移動上限 ${plan.sweep.travel} pulse/走、加減速度上限 ${plan.sweep.accel} pulse/s²、最大${plan.sweep.stages}段階。スキャン位置から最大 ±${(m.budget/m.pulses_per_rev).toFixed(4)} 回転。${plan.sweep.registered?"登録治具の昇速試験範囲を使用。":""}工程10の前後静止区間は通常の指令上限と各段階の指令速度の大きい方で監視。制約　${plan.sweep.constraint}。モーターの物理的な最高速度は未確定です。`;
     $('auto-start').textContent=m?'表示範囲を設備と照合し承認・OK → AUTO 計測開始':'01だけ実行して終了（励磁なし）';
     $('auto-start').onclick=()=>action('auto_start',{auto_token:plan.token,sweep_confirmed:$('sweep-ok').checked,feedback_confirmed:$('feedback-ok').checked,fixture_confirmed:$('physical-ok').checked,isolation_confirmed:$('isolation-ok').checked,limits_confirmed:!!m});

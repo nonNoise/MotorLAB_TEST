@@ -501,3 +501,40 @@ def test_tracking_loss_requires_persistent_shortfall(windows,detected):
     if detected:
         assert a.tracking_loss["last_stable_target_rpm"]==.03
         assert a.tracking_loss["deviation_pct"]==-40
+
+
+def test_velocity_raw_only_is_not_a_guard(rig):
+    rig.sdo.update({"0x6080":625,"0x607F":999,"0x6081":2222})
+    rig.act("discover")
+    plan=rig.r.auto_offer
+    assert plan["motor_velocity"]==dict(pps=None,sdo=None,raw_6080=625,raw_607f=999)
+    assert "feedback_peak_pps" not in plan
+    rig.start()
+    rig.tick()
+    del rig.sdo["0x6080"]
+    rig.tick()
+    assert rig.calls==[0] and rig.r.state=="ABORTED"
+
+
+@pytest.mark.parametrize("unit,value,pps",[("rpm",4,666),("pulse/s",300,300)])
+def test_model_mapped_motor_velocity_offer(rig,unit,value,pps):
+    from motorlab.automatic import offer
+    from motorlab.fixtures import confirm
+    r=rig.r
+    ref=r.discovery["inventory"][0]
+    # Simulate a model with a verified maximum-speed object.
+    def scan(n,manual=""):
+        obj=dict(raw_number=n,value=n,source="scanned",unit=unit,target="configured_limits.max_velocity")
+        ref["details"]["sdo_objects"]["6080:00"]=obj
+        r.preview.scanned["configured_limits"]=dict(max_velocity=dict(value=n,unit=unit,source="scanned",sdo="6080:00"))
+        return offer(r.preview,r.discovery,feedback_rpm=manual)
+    plan=scan(value)
+    assert plan["feedback_peak_pps"]==pps
+    assert plan["motion"]["max_velocity_pps"]==12
+    with pytest.raises(Conflict,match="実測速度"):
+        confirm(plan,dict(fixture_confirmed=True,limits_confirmed=True))
+    confirm(plan,dict(fixture_confirmed=True,limits_confirmed=True,feedback_confirmed=True))
+    assert scan(value,"0.5")["feedback_peak_pps"]==83
+    assert scan(value,"10")["feedback_peak_pps"]==pps
+    assert not scan(0)["motion"]
+    assert scan(value+1)["feedback_peak_pps"]>pps

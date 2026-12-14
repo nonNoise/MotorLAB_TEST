@@ -27,6 +27,16 @@ ldd build/motorlabd
 
 /opt/etherlab に導入した場合は `make IGH_PREFIX=/opt/etherlab`。パッケージ版で /usr/include/ecrt.h の場合は `make IGH_PREFIX=/usr`。ビルドにはmakeとCコンパイラが必要です。アプリ実行ユーザーに /dev/EtherCAT0 の読み書き権限と、SCHED_FIFO優先度50、メモリ固定の権限を付与してください。systemdではサービスのLimitRTPRIOとLimitMEMLOCK、対話シェルでは `ulimit -r` と `ulimit -l` を確認します。RT設定ができない場合は終了コード69で中断します。
 
+<a id="permissions"></a>
+
+### sudoでしかEtherCATにアクセスできないとき
+
+Pythonも工程00と試験直前にIgH CLIを使います。CとPythonを別ユーザーで起動すると既定のソケットパスが異なります。CM4の一般ユーザーで `sudo apt install acl util-linux` を実行し、下の端末1の `./build/motorlabd` を `sh scripts/start-igh.sh` に置き換えます。スクリプトをsourceせず、shで実行します。
+
+- 必要な場合だけ、[setfacl](https://man7.org/linux/man-pages/man1/setfacl.1.html) で実行ユーザーに /dev/EtherCAT0 の読み書きを許可します。この権限はCの終了後もデバイスが再作成されるまで残ります。再起動後も同じスクリプトで起動できます。デバイス側のACL対応が必要です。
+- [prlimit](https://man7.org/linux/man-pages/man1/prlimit.1.html) でC起動用プロセスと子プロセスにRT優先度上限50、メモリ固定上限64 MiBを設定します。ログインシェルとPythonの上限は変更しません。
+- 端末2で `id -u` と `ethercat slaves --master 0 --verbose` をsudoなしで確認します。C端末のUIDと一致し、機器情報が表示されたらPythonを起動します。以前sudoで作成したresultsに書き込めない場合は、Python起動前に `export MOTORLAB_RESULTS="$HOME/motorlab-results"` で別の保存先を指定できます。
+
 ### モーターを使わずに通信を確認する
 
 テスト依存を `.venv/bin/python -m pip install -e ".[test]"` で導入したら `make check` でテスト用CエンジンとPythonの結合試験を実行できます。テスト用の一時ソケットを使い、IgHや実機には接続しません。通信仕様は[IPC v1](../protocol/README.md)を参照してください。

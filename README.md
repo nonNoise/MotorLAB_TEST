@@ -119,6 +119,16 @@ MOTORLAB_DEVICE_PROFILEを指定しない場合は内蔵のTLC57-E Rev.1識別�
 
 ターミナル1でCエンジンを起動します。
 
+**EtherCATにsudoが必要なCM4** では、下記の通常起動の代わりに次を使えます。両端末とも同じ一般ユーザーで開き、スクリプト自体とPythonにはsudoを付けません。
+
+```sh
+sudo apt install acl util-linux build-essential libjansson-dev
+make IGH_PREFIX=/usr/local
+sh scripts/start-igh.sh
+```
+
+[権限設定の範囲と確認方法](docs/cm4-setup.md#permissions)も参照してください。すでに権限を設定済みの場合は通常起動できます。
+
 ```sh
 sudo apt install build-essential libjansson-dev
 make IGH_PREFIX=/usr/local

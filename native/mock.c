@@ -5,6 +5,8 @@
 
 int run_engine(const int args[5],int monitor,int wave) {
     struct pollfd p={.fd=monitor,.events=POLLIN};
+    diagnostic("[MOCK] simulated samples only");
+    snapshot((struct snapshot){.phase=RECORD,.status=64,.mode=8,.wkc=3,.complete=1});
     for (int i=0;i<4000;i++) {
         if (i%100==0) {
             char c;

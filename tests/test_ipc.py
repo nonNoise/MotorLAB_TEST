@@ -31,7 +31,7 @@ def test_linux_daemon(tmp_path,monkeypatch):
     monkeypatch.setenv("MOTORLAB_RUNTIME_DIR",str(tmp_path))
     tmp_path.chmod(0o700)
     monkeypatch.delenv("MOTORLAB_DEVICE_PROFILE",raising=False)
-    proc=subprocess.Popen(["build/mockd"])
+    proc=subprocess.Popen(["build/mockd"],stderr=subprocess.PIPE)
     try:
         for _ in range(100):
             if endpoint().is_socket():
@@ -78,4 +78,10 @@ def test_linux_daemon(tmp_path,monkeypatch):
         assert proc.poll() is None
     finally:
         proc.terminate()
-        proc.wait(timeout=6)
+        _,stderr=proc.communicate(timeout=6)
+    logs=stderr.decode("utf-8")
+    for marker in ("[IDLE]", "BAD_REQUEST", "[HELLO]", "code=CONFIG", "[START_RUN]",
+                   "[MOCK]", "[RECORD]", "WKC=3", "[RESULT] exit=0", "[STOP_RUN]",
+                   "[RESULT] exit=10", "DUPLICATE_OR_IO", "[STOP]"):
+        assert marker in logs, logs
+    assert "HEARTBEAT" not in logs

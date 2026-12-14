@@ -94,6 +94,7 @@ static int approved(json_t *args,int a[5]) {
 }
 
 static void serve(int fd,int listener) {
+    diagnostic("[IPC] 接続あり / HELLO待ち");
     int heartbeat=-1, status=-1, hello=0;
     pid_t pid=0;
     char session[65]={0},run[65]={0};
@@ -112,12 +113,14 @@ static void serve(int fd,int listener) {
                 json_integer_value(json_object_get(req,"version"))!=1) {
             if (wave>=0) close(wave);
             json_decref(req);
+            diagnostic("[IPC] BAD_REQUEST 不正な要求または接続断");
             reply(fd,"","BAD_REQUEST",-1);
             break;
         }
         const char *code="OK";
         if (!hello && !strcmp(cmd,"HELLO")) {
             strcpy(session,sid); strcpy(run,rid); hello=1;
+            diagnostic("[HELLO] run=%s",run);
         } else if (!hello || strcmp(session,sid) || strcmp(run,rid)) code="SESSION";
         else if (!strcmp(cmd,"START_RUN") && !pid && status<0) {
             int a[5],pipes[2],type=0;
@@ -126,6 +129,8 @@ static void serve(int fd,int listener) {
                 type!=SOCK_SEQPACKET || !json_is_true(json_object_get(payload,"confirmed")) ||
                 !approved(json_object_get(payload,"args"),a)) code="CONFIG";
             else {
+                diagnostic("[START_RUN] run=%s kind=%d %s",run,a[0],
+                    a[0]==0?"無励磁PDO通信":a[0]==1?"現在位置保持":"相対位置移動");
                 char marker[80];
                 snprintf(marker,sizeof marker,"run-%s",run);
                 int guard=open(marker,O_WRONLY|O_CREAT|O_EXCL,0600);
@@ -147,17 +152,21 @@ static void serve(int fd,int listener) {
             }
         } else if (pid>0 && (!strcmp(cmd,"HEARTBEAT") || !strcmp(cmd,"STOP_RUN") || !strcmp(cmd,"GET_STATE"))) {
             if (heartbeat>=0 && !strcmp(cmd,"STOP_RUN")) {
+                diagnostic("[STOP_RUN] 停止要求を受信");
                 close(heartbeat);heartbeat=-1;
             }
             int w=0;
             pid_t done=waitpid(pid,&w,WNOHANG);
             if (done==pid) {
                 status=WIFEXITED(w)?WEXITSTATUS(w):71;
+                result_log(status);
                 pid=0;
             } else if (done<0) code="WAIT";
             else if (heartbeat>=0 && !strcmp(cmd,"HEARTBEAT") && write(heartbeat,".",1)<0 && errno!=EPIPE) code="PIPE";
         } else if (strcmp(cmd,"GET_STATE")) code="SEQUENCE";
         if (wave>=0) close(wave);
+        if (strcmp(code,"OK")) diagnostic("[IPC] %s 拒否 code=%s%s",cmd,code,
+            !strcmp(code,"CONFIG")?" / 設定ファイル・許可・引数・波形FDを確認":"");
         int failed=reply(fd,id,code,status);
         json_decref(req);
         if (failed || strcmp(code,"OK") || status>=0) break;
@@ -165,11 +174,15 @@ static void serve(int fd,int listener) {
     }
     if (heartbeat>=0) close(heartbeat);
     if (pid>0) {
+        diagnostic("[STOP] 切断・監視期限切れ・終了要求による停止確認中 run=%s",run);
+        int w=0;
         long long end=millis()+3500;
-        while (waitpid(pid,NULL,WNOHANG)==0) {
-            if (millis()>end) {kill(pid,SIGKILL);waitpid(pid,NULL,0);break;}
+        pid_t done;
+        while ((done=waitpid(pid,&w,WNOHANG))==0) {
+            if (millis()>end) {diagnostic("[ERROR] 停止確認期限超過");kill(pid,SIGKILL);done=waitpid(pid,&w,0);break;}
             usleep(10000);
         }
+        result_log(done==pid && WIFEXITED(w)?WEXITSTATUS(w):71);
     }
 }
 
@@ -178,6 +191,7 @@ int main(void) {
     signal(SIGTERM,quit); signal(SIGINT,quit);
     umask(0077);
     const char *path=getenv("MOTORLAB_DEVICE_PROFILE");
+    int configured=path && *path;
     if (path && *path && path[0]!='/') {
         char *absolute=realpath(path,NULL);
         if (!absolute || setenv("MOTORLAB_DEVICE_PROFILE",absolute,1)) return 1;
@@ -193,6 +207,7 @@ int main(void) {
         st.st_uid!=getuid() || (st.st_mode&0777)!=0700) {
         fprintf(stderr,"Invalid private runtime directory: %s\n",dir);return 1;
     }
+    if (start_logger()) {perror("logger");return 1;}
     int lock=open("lock",O_CREAT|O_RDWR|O_CLOEXEC,0600);
     if (lock<0 || flock(lock,LOCK_EX|LOCK_NB)) {perror("engine lock");return 1;}
     struct sockaddr_un addr={.sun_family=AF_UNIX,.sun_path="control.sock"};
@@ -202,11 +217,13 @@ int main(void) {
         perror("control.sock");return 1;
     }
     fprintf(stderr,"MotorLab IPC v1 %s %s/control.sock\n",BACKEND,dir);
+    diagnostic("[IDLE] 接続待ち / 工程00とOKはPython側。試験開始時に接続 / profile=%s",
+               configured?"指定あり":"未指定（無励磁のみ）");
     while (!quitting) {
         struct pollfd p={.fd=listener,.events=POLLIN};
         if (poll(&p,1,200)<=0) continue;
         int fd=accept4(listener,NULL,NULL,SOCK_CLOEXEC|SOCK_NONBLOCK);
-        if (fd>=0) {serve(fd,listener);close(fd);}
+        if (fd>=0) {serve(fd,listener);close(fd);if (!quitting) diagnostic("[IDLE] 接続待ち");}
     }
     close(listener);unlink(addr.sun_path);
     return 0;

@@ -2,13 +2,13 @@ IGH_PREFIX ?= /opt/etherlab
 CC ?= cc
 CFLAGS ?= -O2 -Wall -Wextra -Werror
 
-build/motorlabd: native/daemon.c native/tlc57e.c native/engine.h
+build/motorlabd: native/daemon.c native/diagnostics.c native/tlc57e.c native/engine.h
 	mkdir -p build
-	$(CC) $(CFLAGS) -I$(IGH_PREFIX)/include native/daemon.c native/tlc57e.c -L$(IGH_PREFIX)/lib -Wl,-rpath,$(IGH_PREFIX)/lib -lethercat -ljansson -o $@
+	$(CC) $(CFLAGS) -I$(IGH_PREFIX)/include native/daemon.c native/diagnostics.c native/tlc57e.c -L$(IGH_PREFIX)/lib -Wl,-rpath,$(IGH_PREFIX)/lib -lethercat -ljansson -o $@
 
-build/mockd: native/daemon.c native/mock.c native/engine.h
+build/mockd: native/daemon.c native/diagnostics.c native/mock.c native/engine.h
 	mkdir -p build
-	$(CC) $(CFLAGS) -DMOCK_ENGINE native/daemon.c native/mock.c -ljansson -o $@
+	$(CC) $(CFLAGS) -DMOCK_ENGINE native/daemon.c native/diagnostics.c native/mock.c -ljansson -o $@
 
 .PHONY: check
 PYTHON ?= .venv/bin/python

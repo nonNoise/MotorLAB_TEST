@@ -20,3 +20,15 @@ static inline int emit_sample(int fd,const int64_t row[10]) {
     for (int i=0;i<10;i++) frame.values[i]=row[i];
     return send(fd,&frame,sizeof frame,MSG_DONTWAIT|MSG_NOSIGNAL)==sizeof frame;
 }
+
+enum phase { WAIT, READY, SWITCH, ENABLE, RECORD, STOP };
+struct snapshot {
+    enum phase phase;
+    unsigned slaves,al,wkc,status,fault;
+    int link,online,op,complete,mode,pos,speed,count,stable,good,disabled,reason;
+    long long late_us;
+};
+int start_logger(void);
+void diagnostic(const char *fmt,...) __attribute__((format(printf,1,2)));
+void snapshot(struct snapshot s);
+void result_log(int status);

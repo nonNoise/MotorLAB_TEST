@@ -36,10 +36,13 @@ static ec_sync_info_t syncs[]={
     {2,EC_DIR_OUTPUT,1,pdos,EC_WD_ENABLE},
     {3,EC_DIR_INPUT,1,pdos+1,EC_WD_DISABLE}
 };
-enum phase { WAIT, READY, SWITCH, ENABLE, RECORD, STOP };
+#define CHECK(call,code) do { \
+    int result=(call); \
+    if (result) { diagnostic("[ERROR] %s rc=%d",#call,result); return code; } \
+} while (0)
 static int offset(ec_slave_config_t *sc,ec_domain_t *d,unsigned idx) {
     int n=ecrt_slave_config_reg_pdo_entry(sc,idx,0,d,NULL);
-    if (n<0) exit(65);
+    if (n<0) {diagnostic("[ERROR] PDO index=0x%04x rc=%d",idx,n);exit(65);}
     return n;
 }
 int run_engine(const int args[5],int monitor,int wave) {
@@ -49,28 +52,49 @@ int run_engine(const int args[5],int monitor,int wave) {
         2LL*abs(delta)>velocity) return 64;
     signal(SIGTERM,cancel); signal(SIGINT,cancel); signal(SIGPIPE,SIG_IGN);
 
+    diagnostic("[INIT] ecrt_request_master(0)");
     ec_master_t *m=ecrt_request_master(0);
+    if (!m) {diagnostic("[ERROR] master 0 取得失敗 / 権限・他プロセスの使用状況を確認");return 66;}
     ec_slave_info_t si;
     ec_master_info_t mi;
-    if (!m || ecrt_master(m,&mi) || mi.slave_count!=1 || mi.scan_busy ||
-        ecrt_master_get_slave(m,0,&si) || si.vendor_id!=VENDOR ||
-        si.product_code!=PRODUCT || si.revision_number!=1 || si.error_flag) return 66;
+    CHECK(ecrt_master(m,&mi),66);
+    diagnostic("[MASTER] slaves=%u scan_busy=%u",(unsigned)mi.slave_count,(unsigned)mi.scan_busy);
+    if (mi.slave_count!=1 || mi.scan_busy) return 66;
+    CHECK(ecrt_master_get_slave(m,0,&si),66);
+    diagnostic("[SLAVE] vendor=0x%x product=0x%x revision=%u error=%u",
+               si.vendor_id,si.product_code,si.revision_number,(unsigned)si.error_flag);
+    if (si.vendor_id!=VENDOR || si.product_code!=PRODUCT || si.revision_number!=1 || si.error_flag) return 66;
+    diagnostic("[CONFIG] PDO / DC 1ms / SDO 0x6060");
     ec_domain_t *d=ecrt_master_create_domain(m);
+    if (!d) {diagnostic("[ERROR] ecrt_master_create_domain");return 67;}
     ec_slave_config_t *sc=ecrt_master_slave_config(m,0,0,VENDOR,PRODUCT);
-    if (!sc || !d || ecrt_slave_config_pdos(sc,2,syncs) ||
-        ecrt_slave_config_dc(sc,0x300,PERIOD,0,0,0) ||
-        ecrt_slave_config_sdo8(sc,0x6060,0,8)) return 67;
+    if (!sc) {diagnostic("[ERROR] ecrt_master_slave_config");return 67;}
+    CHECK(ecrt_slave_config_pdos(sc,2,syncs),67);
+    CHECK(ecrt_slave_config_dc(sc,0x300,PERIOD,0,0,0),67);
+    CHECK(ecrt_slave_config_sdo8(sc,0x6060,0,8),67);
     int cw=offset(sc,d,0x6040),target=offset(sc,d,0x607a);
     int sw=offset(sc,d,0x6041),pos=offset(sc,d,0x6064),vel=offset(sc,d,0x606c);
     int mode=offset(sc,d,0x6061),err=offset(sc,d,0x603f);
-    if (ecrt_master_application_time(m,now_ns()) || ecrt_master_activate(m)) return 68;
+    diagnostic("[ACTIVATE] ecrt_master_activate");
+    CHECK(ecrt_master_application_time(m,now_ns()),68);
+    CHECK(ecrt_master_activate(m),68);
     uint8_t *p=ecrt_domain_data(d);
     struct sched_param rt={.sched_priority=50};
-    if (!p || mlockall(MCL_CURRENT|MCL_FUTURE) || sched_setscheduler(0,SCHED_FIFO,&rt)) return 69;
+    if (!p) {diagnostic("[ERROR] ecrt_domain_data");return 69;}
+    diagnostic("[RT] mlockall / SCHED_FIFO priority=50");
+    if (mlockall(MCL_CURRENT|MCL_FUTURE)) {
+        diagnostic("[ERROR] mlockall: %s / ulimit -l を確認",strerror(errno));return 69;
+    }
+    if (sched_setscheduler(0,SCHED_FIFO,&rt)) {
+        diagnostic("[ERROR] sched_setscheduler: %s / ulimit -r を確認",strerror(errno));return 69;
+    }
     memset(p+cw,0,16);
     enum phase state=WAIT;
     int stable=0,n=0,reason=0,stopping=0,stopped=0,armed=0;
     int64_t next=now_ns(),heartbeat=next,begin=next,first=0,base=0,cmd=0;
+    int64_t report_at=0;
+    enum phase last_phase=WAIT;
+    int last_reason=0;
     for (;;) {
         next+=PERIOD;
         struct timespec deadline={next/1000000000,next%1000000000};
@@ -105,6 +129,19 @@ int run_engine(const int args[5],int monitor,int wave) {
             llabs((int64_t)actual-base)>travel || llabs((int64_t)speed)>velocity ||
             llabs(cmd-actual)>following)) reason=14;
         if (state!=STOP && now-begin>15000*PERIOD) reason=15;
+        if (state!=last_phase || reason!=last_reason || now>=report_at) {
+            snapshot((struct snapshot){
+                .phase=state,.link=ms.link_up,.slaves=ms.slaves_responding,
+                .online=ss.online,.al=ss.al_state,.op=ss.operational,
+                .wkc=ds.working_counter,.complete=ds.wc_state==EC_WC_COMPLETE,
+                .status=status,.mode=display,.fault=fault,.pos=actual,.speed=speed,
+                .count=n,.stable=state==STOP?stopped:stable,.good=good,.disabled=disabled,
+                .reason=reason,.late_us=(now-next)/1000
+            });
+            last_phase=state;
+            last_reason=reason;
+            report_at=now+1000*PERIOD;
+        }
         if (reason) state=STOP;
         int control=0;
         switch(state) {

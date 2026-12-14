@@ -127,6 +127,8 @@ make IGH_PREFIX=/usr/local
 sh scripts/start-igh.sh
 ```
 
+起動時に `[RT CHECK] SCHED_FIFO priority=50 OK` が出ることを確認します。旧版で `exit=69` と `sched_setscheduler: Operation not permitted` が出ていた場合も、このスクリプトで起動します。別の端末やサービスで起動済みのCには設定が反映されません。
+
 [権限設定の範囲と確認方法](docs/cm4-setup.md#permissions)も参照してください。すでに権限を設定済みの場合は通常起動できます。
 
 ```sh

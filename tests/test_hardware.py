@@ -115,3 +115,28 @@ def test_missing_start_response_blocks_retry(bench):
     assert json.loads((r.hw.folder/"result.json").read_text(encoding="utf-8"))["status"]=="ABORTED"
     with pytest.raises(Conflict):
         act("hw_start")
+
+
+@pytest.mark.parametrize("code,reason", [(69,"RT優先度"), (72,"SCHED_FIFO"), (73,"mlockall")])
+def test_rt_failure_visible_and_blocked(bench, code, reason):
+    r,act=bench
+    act("hw_confirm")
+    act("hw_start")
+    r.hw.reader.join()
+    r.hw.process.code=code
+    r.tick()
+    info=r.hw.info()
+    assert info["blocked"] and f"exit={code}" in info["problem"]
+    assert reason in info["problem"] and "保存失敗" not in info["problem"]
+
+
+def test_save_error_preserves_stop_result(bench):
+    r,act=bench
+    act("hw_confirm")
+    act("hw_start")
+    r.hw.reader.join()
+    with patch("motorlab.hardware.write_json",side_effect=OSError("disk full")):
+        r.tick()
+    info=r.hw.info()
+    assert info["blocked"] and "保存失敗 disk full" in info["problem"]
+    assert "速度ゼロ確認" in info["problem"] and "停止未確認" not in info["problem"]

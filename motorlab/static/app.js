@@ -320,12 +320,12 @@ function renderHardware(s){
     <div class="diagnosis ${blocked?'failed':'passed'}" role="status">
       <strong>${esc(next)}</strong>
       <div>Pythonの接続先　<code>${esc(h.socket_path)}</code></div>
-      ${!running&&blocked?'<button type="button" id="hw-refresh" class="button secondary">状態を再確認</button>':''}
+      ${!running&&blocked&&!h.blocked?'<button type="button" id="hw-refresh" class="button secondary">状態を再確認</button>':''}
     </div>
     <p>無負荷専用。通信試験でもOPへ移行し、出力をゼロにします。独立した非常停止を用意してください。</p>
     ${h.kind?`<p>移動量 ${h.profile.move_pulses??'未設定'} pulse ／ 1回転 ${h.profile.pulses_per_rev??'未設定'} pulse<br>
     移動上限 ${h.profile.max_travel_pulses??'—'} pulse ／ 速度上限 ${h.profile.max_velocity_pps??'—'} pulse/s ／ 偏差上限 ${h.profile.max_following_pulses??'—'} pulse</p>` : ''}
-    ${h.run_id?`<p>${esc(h.message)} · ${esc(h.stop)}</p>`:''}
+    ${h.run_id&&!h.blocked?`<p>${esc(h.message)} · ${esc(h.stop)}</p>`:''}
     <div id="hw-data" class="state-detail"></div><div id="hw-controls" class="backend-controls"></div>
     <p id="hw-links"></p><div id="hw-plot"></div>`;
     if($('hw-refresh'))$('hw-refresh').onclick=()=>{
@@ -352,7 +352,7 @@ function renderHardware(s){
     else if(s.hardware_state==='SETUP')add('hw-controls','無負荷・固定・独立停止・試験条件を確認しました・OK','hw_confirm',!!h.problem);
     else if(s.hardware_state==='READY')add('hw-controls',h.kind?'励磁して実機試験開始':'無励磁の通信試験開始','hw_start',!!h.problem);
     else add('hw-controls','再試験の準備','hw_select',!!h.problem,{step:h.kind},'secondary');
-    if(h.run_id&&!running&&['RESULT','ABORTED'].includes(s.hardware_state)){
+    if(h.run_id&&!h.save_error&&!running&&['RESULT','ABORTED'].includes(s.hardware_state)){
       const url='/api/runs/'+h.run_id+'/';
       $('hw-links').innerHTML=`<a href="${url}samples.csv">実測CSV ↓</a>　<a href="${url}result.json">結果JSON ↓</a>`;
       const plot=$('hw-plot');

@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -81,12 +82,16 @@ int run_engine(const int args[5],int monitor,int wave) {
     uint8_t *p=ecrt_domain_data(d);
     struct sched_param rt={.sched_priority=50};
     if (!p) {diagnostic("[ERROR] ecrt_domain_data");return 69;}
-    diagnostic("[RT] mlockall / SCHED_FIFO priority=50");
+    struct rlimit limit;
+    if (getrlimit(RLIMIT_RTPRIO,&limit)==0)
+        diagnostic("[RT] SCHED_FIFO priority=50 / RLIMIT_RTPRIO soft=%llu hard=%llu",
+                   (unsigned long long)limit.rlim_cur,(unsigned long long)limit.rlim_max);
+    diagnostic("[RT] mlockall");
     if (mlockall(MCL_CURRENT|MCL_FUTURE)) {
-        diagnostic("[ERROR] mlockall: %s / ulimit -l を確認",strerror(errno));return 69;
+        diagnostic("[ERROR] mlockall: %s / sh scripts/start-igh.sh を確認",strerror(errno));return 73;
     }
     if (sched_setscheduler(0,SCHED_FIFO,&rt)) {
-        diagnostic("[ERROR] sched_setscheduler: %s / ulimit -r を確認",strerror(errno));return 69;
+        diagnostic("[ERROR] sched_setscheduler: %s / sh scripts/start-igh.sh を確認",strerror(errno));return 72;
     }
     memset(p+cw,0,16);
     enum phase state=WAIT;

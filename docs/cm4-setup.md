@@ -25,7 +25,7 @@ make IGH_PREFIX=/usr/local
 ldd build/motorlabd
 ```
 
-/opt/etherlab に導入した場合は `make IGH_PREFIX=/opt/etherlab`。パッケージ版で /usr/include/ecrt.h の場合は `make IGH_PREFIX=/usr`。ビルドにはmakeとCコンパイラが必要です。アプリ実行ユーザーに /dev/EtherCAT0 の読み書き権限と、SCHED_FIFO優先度50、メモリ固定の権限を付与してください。systemdではサービスのLimitRTPRIOとLimitMEMLOCK、対話シェルでは `ulimit -r` と `ulimit -l` を確認します。RT設定ができない場合は終了コード69で中断します。
+/opt/etherlab に導入した場合は `make IGH_PREFIX=/opt/etherlab`。パッケージ版で /usr/include/ecrt.h の場合は `make IGH_PREFIX=/usr`。ビルドにはmakeとCコンパイラが必要です。アプリ実行ユーザーに /dev/EtherCAT0 の読み書き権限と、SCHED_FIFO優先度50、メモリ固定の権限を付与してください。systemdではサービスのLimitRTPRIOとLimitMEMLOCK、対話シェルでは `ulimit -r` と `ulimit -l` を確認します。旧版のexit=69はドメイン取得・メモリ固定・優先度設定のいずれかの失敗です。新版はSCHED_FIFO設定失敗をexit=72、mlockall失敗をexit=73として区別します。
 
 <a id="permissions"></a>
 
@@ -34,7 +34,7 @@ ldd build/motorlabd
 Pythonも工程00と試験直前にIgH CLIを使います。CとPythonを別ユーザーで起動すると既定のソケットパスが異なります。CM4の一般ユーザーで `sudo apt install acl util-linux` を実行し、下の端末1の `./build/motorlabd` を `sh scripts/start-igh.sh` に置き換えます。スクリプトをsourceせず、shで実行します。
 
 - 必要な場合だけ、[setfacl](https://man7.org/linux/man-pages/man1/setfacl.1.html) で実行ユーザーに /dev/EtherCAT0 の読み書きを許可します。この権限はCの終了後もデバイスが再作成されるまで残ります。再起動後も同じスクリプトで起動できます。デバイス側のACL対応が必要です。
-- [prlimit](https://man7.org/linux/man-pages/man1/prlimit.1.html) でC起動用プロセスと子プロセスにRT優先度上限50、メモリ固定上限64 MiBを設定します。ログインシェルとPythonの上限は変更しません。
+- [prlimit](https://man7.org/linux/man-pages/man1/prlimit.1.html) でC起動用プロセスと子プロセスにRT優先度上限50、メモリ固定上限64 MiBを設定します。ログインシェルとPythonの上限は変更しません。スクリプトは上限値を表示し、一般ユーザーのまま `chrt -f 50 /usr/bin/true` を実行します。`[RT CHECK] SCHED_FIFO priority=50 OK` が出れば優先度設定の確認に成功しています。確認失敗時はマスターに接続せず終了します。
 - 端末2で `id -u` と `ethercat slaves --master 0 --verbose` をsudoなしで確認します。C端末のUIDと一致し、機器情報が表示されたらPythonを起動します。以前sudoで作成したresultsに書き込めない場合は、Python起動前に `export MOTORLAB_RESULTS="$HOME/motorlab-results"` で別の保存先を指定できます。
 
 ### モーターを使わずに通信を確認する

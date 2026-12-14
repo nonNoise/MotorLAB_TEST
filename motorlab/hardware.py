@@ -16,7 +16,9 @@ ERRORS = {10:"停止要求または監視通信断",11:"周期超過",12:"WKCま
           16:"位置範囲外",17:"状態遷移異常",18:"記録遅延",19:"終端で未静止",
           20:"DC同期要求失敗",21:"送信失敗",64:"引数不正",65:"PDO登録失敗",
           66:"マスター取得または識別失敗",67:"PDO/DC/SDO構成失敗",68:"有効化失敗",
-          69:"RT優先度またはメモリ固定失敗",70:"停止確認タイムアウト",71:"Cエンジンとの通信断・停止未確認"}
+          69:"RT優先度またはメモリ固定失敗",70:"停止確認タイムアウト",71:"Cエンジンとの通信断・停止未確認",
+          72:"SCHED_FIFO 優先度50の設定失敗。C端末で sh scripts/start-igh.sh のRT CHECKを確認してください。",
+          73:"mlockall メモリ固定失敗。C端末でMEMLOCK上限を確認してください。"}
 
 
 def identity(check):
@@ -61,6 +63,8 @@ class Hardware:
         self.profile = settings()
         self.cancelled = False
         self.blocked = False
+        self.exit_code = None
+        self.save_error = ""
 
     def info(self):
         problem = ""
@@ -74,8 +78,12 @@ class Hardware:
         except Conflict as exc:
             problem = str(exc)
         if self.blocked:
-            problem = "停止未確認または保存失敗。現場確認後に工程00からやり直してください。"
-        return dict(kind=self.kind, names=NAMES, passed=self.passed, problem=problem, socket_path=str(path), blocked=self.blocked,
+            label = f"exit={self.exit_code}" if self.exit_code is not None else "接続・開始失敗"
+            problem = f"{label} ／ {self.message} ／ {self.stop}"
+            if self.save_error:
+                problem += f" ／ 保存失敗 {self.save_error}"
+            problem += "。現場で停止を確認し、原因を解消してから工程00へ戻ってください。"
+        return dict(kind=self.kind, names=NAMES, passed=self.passed, problem=problem, socket_path=str(path), blocked=self.blocked, save_error=self.save_error,
                     profile={k:self.profile.get(k) for k in ("move_pulses","pulses_per_rev",
                         "max_travel_pulses","max_velocity_pps","max_following_pulses")},
                     message=self.message,stop=self.stop,run_id=self.run_id,
@@ -88,6 +96,7 @@ class Hardware:
         check = probe_igh()
         if not check["ok"] or identity(check) != identity(r.discovery) or settings()!=self.profile:
             raise Conflict("機器状態または設定が変わりました。工程00で再確認してください。")
+        self.exit_code = None
         self.run_id = "IGH-"+uuid.uuid4().hex
         self.folder = r.root/self.run_id
         self.folder.mkdir()
@@ -103,9 +112,11 @@ class Hardware:
             self.stop = "停止未確認"
             self.message = str(exc)
             self.meta.update(status="ABORTED",stop=self.stop,message=self.message,count=0)
-            write_json(self.folder/"result.json",self.meta)
+            try:
+                write_json(self.folder/"result.json",self.meta)
+            except OSError as save_exc:
+                self.save_error = str(save_exc)
             raise
-        self.exit_code = None
         self.cancelled = False
         self.started = r.last_seen = time.monotonic()
         self.stop = "未確認"
@@ -133,7 +144,7 @@ class Hardware:
             return
         code = self.exit_code
         if proc.invalid:
-            code = 71
+            code = self.exit_code = 71
         self.process=None
         self.stop = "PDOで無効・速度ゼロ確認" if code==0 or 10<=code<=21 else "停止未確認"
         self.blocked = self.stop=="停止未確認"
@@ -156,7 +167,7 @@ class Hardware:
             write_json(self.folder/"result.json",self.meta)
         except OSError as exc:
             self.blocked=True
-            self.message=f"保存失敗 {exc}"
+            self.save_error=str(exc)
             ok=False
         self.passed=self.kind if ok else min(self.passed,self.kind-1)
         r.state="RESULT" if ok else "ABORTED"

@@ -35,6 +35,8 @@ static const char *description(int code) {
     case 68: return "マスター有効化失敗";
     case 69: return "RT設定・メモリ固定・ドメイン取得失敗";
     case 70: return "停止確認タイムアウト";
+    case 72: return "SCHED_FIFO priority=50 設定失敗";
+    case 73: return "mlockall メモリ固定失敗";
     default: return "ワーカー異常終了";
     }
 }

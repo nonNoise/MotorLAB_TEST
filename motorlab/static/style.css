@@ -18,3 +18,9 @@
 @media(max-width:700px){.report-overview-header{display:block}.report-overview-table{font-size:11px}#report-summary{padding:18px}}
 
 [hidden]{display:none!important}.commissioning-panel{padding:24px;margin-bottom:24px}.backend-controls{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:16px 0}.backend-controls select{padding:10px;border:1px solid #bbcbbb;border-radius:6px;background:#fff}.commissioning-panel li{margin:10px 0;line-height:1.7}.commissioning-panel pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto}.commissioning-panel td,.commissioning-panel th{padding:10px;text-align:left}.commissioning-panel p{line-height:1.7}
+
+.diagnosis{border-left:4px solid #167565;background:#f0f8f5;padding:16px;overflow-wrap:anywhere}
+.diagnosis.failed{border-color:#ba4924;background:#fff5ec}
+.diagnosis.failed strong{color:#962f12}
+.diagnosis pre{background:white;padding:12px}
+.diagnosis details{margin:12px 0}

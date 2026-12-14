@@ -16,11 +16,11 @@ Device: Main
 State: PREOP
 Flag: +
 Identity:
-  Vendor Id:       0x00000001
-  Product code:    0x00000002
-  Revision number: 0x00000003
+  Vendor Id:       0x00000a79
+  Product code:    0x00003000
+  Revision number: 0x00000001
   Serial number:   0x00000004
-"""  # Parser fixture only; these are NOT TLC57E identifiers.
+"""  # ESI identity with a fictional serial number.
 
 
 def act(r, name, **extra):
@@ -61,13 +61,13 @@ def test_gate_and_switch_reset(availability, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("raw,code,expected", [
     (RAW, 0, True), ("", 0, False), (RAW+RAW.replace("Slave 0", "Slave 1"), 0, False),
-    (RAW.replace("0x00000002", "0x00000009"), 0, False),
+    (RAW.replace("0x00003000", "0x00000009"), 0, False),
     (RAW.replace("Flag: +", "Flag: E"), 0, False),
     (RAW.replace("State: PREOP", "State: INIT"), 0, False), (RAW, 1, False),
 ])
 def test_probe_identity_and_errors(tmp_path, monkeypatch, raw, code, expected):
     profile = tmp_path / "device.json"
-    profile.write_text(json.dumps(dict(model="TLC57E", vendor_id="0x1", product_code="0x2", revision="0x3")))
+    profile.write_text(json.dumps(dict(model="TLC57E", vendor_id="0xa79", product_code="0x3000", revision="0x1")))
     monkeypatch.setenv("MOTORLAB_DEVICE_PROFILE", str(profile))
     with patch.object(commissioning.platform, "system", return_value="Linux"), \
          patch.object(commissioning.shutil, "which", return_value="/usr/bin/ethercat"), \
@@ -124,3 +124,22 @@ def test_environment_selection(tmp_path, system, executable, available):
             assert r.backend == "demo"
             act(r, "setup_confirm")
             assert r.setup_complete
+
+
+@pytest.mark.parametrize("out,err,code", [
+    (RAW,"","OK"),("","","NO_SLAVE"),("","Permission denied","PERMISSION"),
+    (RAW.replace("0x00003000","0x00003001"),"","IDENTITY"),
+    (RAW.replace("PREOP","INIT"),"","AL_STATE"),("invalid","","FORMAT"),
+])
+def test_setup_diagnostics_without_profile(monkeypatch,out,err,code):
+    monkeypatch.delenv("MOTORLAB_DEVICE_PROFILE",raising=False)
+    monkeypatch.setattr(commissioning.platform,"system",lambda:"Linux")
+    monkeypatch.setattr(commissioning.shutil,"which",lambda name:"/usr/bin/ethercat")
+    monkeypatch.setattr(commissioning.subprocess,"run",lambda *a,**kw:
+                        SimpleNamespace(stdout=out,stderr=err,returncode=int(bool(err))))
+    d=commissioning.probe_igh()
+    assert d["code"]==code and d["ok"]==(code=="OK") and d["hint"]
+    assert commissioning.load_profile()["allow_enable"] is False
+    monkeypatch.setenv("MOTORLAB_DEVICE_PROFILE","missing-profile.json")
+    if out==RAW:
+        assert commissioning.probe_igh()["code"]=="PROFILE"

@@ -22,9 +22,9 @@ async function action(name, extra={}) {
     operatorToken=prompt('CM4で設定した実機操作キーを入力してください。')||'';
     if(!operatorToken)return;
   }
-  busy=true;document.querySelectorAll('#actions button, #save-config').forEach(b=>b.disabled=true);
+  busy=true;renderCommissioning(state);document.querySelectorAll('#actions button, #save-config').forEach(b=>b.disabled=true);
   try{state=await api('/api/actions/'+name,{revision:state.revision,...extra});$('error').hidden=true;renderKey='';render();}
-  catch(e){operatorToken='';error(e.message);}finally{busy=false;refresh=true;renderKey='';render();}
+  catch(e){operatorToken='';error(e.message);$('error').scrollIntoView({block:'center'});}finally{busy=false;refresh=true;renderKey='';render();}
 }
 function button(label,name,cls='primary',extra={}){
   const b=document.createElement('button');b.className='button '+cls;b.textContent=label;b.disabled=busy||!online||!state.can_control;b.addEventListener('click',()=>action(name,extra));$('actions').appendChild(b);
@@ -219,6 +219,23 @@ function connectLive(){
 }
 setInterval(()=>{if(socket&&performance.now()-lastFrame>1400&&socket.readyState===WebSocket.OPEN)socket.close();},300);
 connectLive();
+function diagnostics(d){
+  if(d.simulated)return '<p>'+esc(d.message)+'</p>';
+  const hex=n=>'0x'+Number(n).toString(16).padStart(8,'0');
+  const cells=o=>['vendor_id','product_code','revision'].map(k=>'<td>'+esc(o[k]??'—')+'</td>').join('');
+  const expected=Object.fromEntries(Object.entries(d.expected||{}).map(([k,v])=>[k,hex(v)]));
+  return `<div class="diagnosis ${d.ok?'passed':'failed'}">
+    <strong>${d.ok?'確認済み':'00で停止'} [${esc(d.code)}] ${esc(d.message)}</strong>
+    <p>${esc(d.hint||'')}</p>
+    <div>設定　${esc(d.profile)} ／ 検出 ${d.devices.length} 台</div>
+    <div class="report-table-wrap"><table><thead><tr><th>照合</th><th>Vendor ID</th><th>Product Code</th><th>Revision</th><th>AL / Flag</th></tr></thead>
+    <tbody><tr><td>期待値</td>${cells(expected)}<td>PREOP 等 / +</td></tr>
+    ${d.devices.map(x=>`<tr><td>検出 ${esc(x.master)}:${esc(x.position)}</td>${cells(x)}<td>${esc(x.state)} / ${esc(x.flag)}</td></tr>`).join('')}</tbody></table></div>
+    <details ${d.ok?'':'open'}><summary>診断ログ ／ 終了コード ${esc(d.exit_code??'—')}</summary>
+    <pre>${esc([d.host,d.checked_at,d.executable,d.command,d.raw||'出力なし'].join('\n'))}</pre></details>
+    <button class="button secondary" id="diagnostic-download">診断JSONを保存</button></div>`;
+}
+
 function renderCommissioning(s){
   if($('backend').dataset.current!==s.backend){$('backend').value=s.backend;$('backend').dataset.current=s.backend;}
   const locked=busy||!online||!s.can_control||['RUNNING','SAVING','SAVE_FAILED'].includes(s.state);
@@ -238,8 +255,17 @@ function renderCommissioning(s){
   const key=JSON.stringify([s.backend,d]);
   if($('discovery-result').dataset.key!==key){
     $('discovery-result').dataset.key=key;
-    $('discovery-result').innerHTML=d?`<p><strong>${d.ok?'✓ 確認済み':'確認が必要です'}</strong> · ${esc(d.message)}</p><small>${esc(d.host)} / ${esc(d.checked_at)}</small>${d.devices.length?`<div class="report-table-wrap"><table><thead><tr><th>位置</th><th>Vendor ID</th><th>Product Code</th><th>Revision</th><th>AL状態</th></tr></thead><tbody>${d.devices.map(x=>`<tr><td>${x.position}</td><td>${esc(x.vendor_id)}</td><td>${esc(x.product_code)}</td><td>${esc(x.revision)}</td><td>${esc(x.state)} / ${esc(x.flag)}</td></tr>`).join('')}</tbody></table></div>`:''}${d.raw?`<details><summary>IgHの読み取り結果</summary><pre>${esc(d.raw)}</pre></details>`:''}`:s.backend==='demo'?'<p>デモでは機器確認を省略できます。「確認完了・OK」で01へ進んでください。</p>':'<p>機器確認はまだ実施していません。</p>';
+    $('discovery-result').innerHTML=d?diagnostics(d):s.backend==='demo'?'<p>デモでは機器確認を省略できます。「確認完了・OK」で01へ進んでください。</p>':'<p>「機器を確認」を押してMaster 0を読み取ってください。</p>';
+    if($('diagnostic-download'))$('diagnostic-download').onclick=()=>{
+      const link=document.createElement('a');
+      link.href=URL.createObjectURL(new Blob([JSON.stringify(d,null,2)],{type:'application/json'}));
+      link.download='MotorLab-00.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+    };
   }
+  const pending=$('backend').value!==s.backend;
+  $('setup-status').textContent=!online?'通信切断':!s.can_control?'閲覧専用':pending?'「モードを適用」を押してください':busy?'確認中…':s.setup_complete?'確認完了':d?.ok?'OK待ち':d?'確認失敗 · '+d.code:'未確認';
+  $('discovery-result').hidden=pending;
+  if(pending)$('backend-availability').textContent='選択したモードはまだ適用されていません。上の「モードを適用」を押してください。';
   document.querySelector('.content-grid').hidden=!s.setup_complete||s.backend==='igh';
   $('phase-list').hidden=!s.setup_complete||s.backend==='igh';
   document.querySelector('.demo-badge').textContent=s.backend==='igh'?'IgH · TLC57-E':'SIMULATED';

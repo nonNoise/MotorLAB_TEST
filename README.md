@@ -91,6 +91,26 @@ Linux／ARM64でのインストール・動作は未検証です。依存パッ�
 
 条件変更・再試験・次の試験では調整OKを解除します。操作できるブラウザーは1つで、別画面は閲覧専用です。操作画面との通信が5秒途切れると模擬計測を中断します。
 
+## 工程00で進めないとき
+
+「EtherCAT」を選択して「モードを適用」→「機器を確認」を押します。失敗時には画面にコード、対処方法、期待値と実機の比較、IgHの出力が表示されます。診断JSONはホスト名、機器シリアル、設定パスを含むため、共有前に確認してください。
+
+CM4のMotorLab起動ユーザー・同じ環境変数で、リポジトリ直下からも確認できます。読み取りのみで、励磁やOP移行は行いません。
+
+```sh
+.venv/bin/python -m motorlab.commissioning
+```
+
+| コード | 確認する箇所 |
+|---|---|
+| CLI / MASTER / PERMISSION | ethercatのPATH、マスターの起動、/dev/EtherCAT0 の権限 |
+| NO_SLAVE / COUNT | 専用NICのリンク、電源、IN端子、接続台数 |
+| PROFILE | MOTORLAB_DEVICE_PROFILEの指定先とJSON |
+| IDENTITY / UNSUPPORTED | 銘板・ESIとVendor ID、Product Code、Revision |
+| AL_STATE | AL状態とエラーフラグ、ドライブの異常表示 |
+
+MOTORLAB_DEVICE_PROFILEを指定しない場合は内蔵のTLC57-E Rev.1識別値で照合します。利用できる実機試験は無励磁PDO通信のみです。明示した設定ファイルが無効な場合は停止します。
+
 ## CM4でEtherCATを使う
 
 [CM4実機手順](docs/cm4-setup.md)に従い、IgHのマスターと開発環境を用意します。無負荷で、独立した停止手段を準備してください。
@@ -144,7 +164,7 @@ printf '%s\n' "$MOTORLAB_OPERATOR_KEY"
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-2026-12-14時点で**37件成功**。確認ゲート、環境判定、識別照合、保存・停止、レポート、PDFなどを検証しています。TestClient由来のhttpx非推奨警告が1件あります。
+2026-12-14時点で**43件成功**。確認ゲート、環境判定、識別照合、保存・停止、レポート、PDFなどを検証しています。TestClient由来のhttpx非推奨警告が1件あります。
 
 ブラウザー試験には、別途Node.js・Playwright・Chromeが必要です。現在のE2EはWindowsのデモ環境向けです。
 

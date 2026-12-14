@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from datetime import datetime, timezone
 
-from .commissioning import probe_igh
+from .commissioning import probe_igh, load_profile, IDENTITY
 from .runner import Conflict, write_json
 
 ROW = struct.Struct("<10q")
@@ -32,8 +32,8 @@ def identity(check):
 
 def settings():
     try:
-        p = json.loads(Path(os.environ["MOTORLAB_DEVICE_PROFILE"]).read_text(encoding="utf-8-sig"))
-        if p["model"] != "TLC57E" or [int(str(p[k]),0) for k in ("vendor_id","product_code","revision")] != [0xa79,0x3000,1]:
+        p = load_profile()
+        if p["model"] != "TLC57E" or [int(str(p[k]),0) for k in ("vendor_id","product_code","revision")] != list(IDENTITY.values()):
             raise ValueError("LC-EH V1.2のTLC57-E識別値と不一致")
         return p
     except (KeyError, TypeError, ValueError, OSError) as exc:

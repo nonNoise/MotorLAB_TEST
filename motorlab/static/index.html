@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ja">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MotorLab · 試験ワークベンチ</title><link rel="stylesheet" href="/style.css"><script src="/vendor/plotly.min.js" defer></script><script src="/hold.js" defer></script><script src="/motion.js" defer></script><script src="/experiments.js" defer></script><script src="/app.js" defer></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MotorLab · 試験ワークベンチ</title><link rel="stylesheet" href="/style.css"><script src="/vendor/plotly.min.js" defer></script><script src="/handturn.js" defer></script><script src="/hold.js" defer></script><script src="/motion.js" defer></script><script src="/experiments.js" defer></script><script src="/app.js" defer></script></head>
 <body>
 <aside class="sidebar">
   <a class="brand" href="/"><span class="brand-icon">M<span>↗</span></span><span>MotorLab<small>ARTIFACTNOISE / SPEC</small></span></a>
@@ -22,21 +22,24 @@
       <div class="backend-controls"><label>実行モード <select id="backend"><option value="demo">デモ（模擬TLC57E）</option><option value="igh">EtherCAT / IgH（CM4）</option></select></label><button id="apply-backend" class="button secondary">モードを適用・00から開始</button></div>
       <p>切り替えると現在の工程・調整OKをリセットします。保存済みの結果とレポートは残ります。</p>
       <p id="backend-availability"></p>
-      <details id="setup-guide" open><summary>CM4のセットアップ手順</summary><ol>
+      <details id="setup-guide"><summary>CM4のセットアップ手順</summary><ol>
       <li>CM4のOS・カーネル・専用EtherCAT NICを確認。管理用ネットワークとEtherCAT配線を分けます。</li>
       <li>使用カーネルに対応するIgHをインストールし、マスターのMACアドレスとNICドライバを設定してサービスを起動します。</li>
       <li>CM4で <code>ethercat master</code> と <code>ethercat slaves --master 0 --verbose</code> を確認。アプリ実行ユーザーにマスターの読み取り権限を設定します。</li>
       <li>電源・INポートへの配線と銘板を確認。機器を停止してスキャンします。</li>
-      <li>CM4でMotorLabを起動し、「停止を確認してスキャン」を押します。一致確認後、「確認完了・OK」で01へ進みます。</li>
+      <li>CM4でMotorLabを起動し、「停止を確認してスキャン」を押します。一致確認後、「01の通信確認へ」で01に進みます。</li>
       </ol><p>詳細：プロジェクトの docs/cm4-setup.md。この工程では励磁しません。実機試験には専用エンジンが必要です。</p></details>
       <div id="scan-options" hidden>
-        <label>個体ID <input id="asset-id" maxlength="48" pattern="[A-Za-z0-9_-]{0,48}" placeholder="例 motor-01"></label>
+        <label>個体ID（任意） <input id="asset-id" maxlength="48" pattern="[A-Za-z0-9_-]{0,48}" placeholder="例 motor-01"></label>
         <p>軸を停止してからスキャンしてください。毎回、PDOと対応するSDOを読み直します。機器への書き込みは行いません。</p>
         <p>シリアル番号が0の場合は毎回同じ個体IDを入力してください。空欄なら毎回別の個体として保存します。複数台の同時検出時は個体IDを使わず、読み取りのみ行います。再スキャンで今回の保持設定は解除されます。</p>
       </div>
+      <div class="backend-controls"><button id="discover" class="button secondary">停止を確認してスキャン</button></div>
+      <section id="hand-turn" hidden></section>
       <div id="discovery-result" role="status"></div>
-    <div id="setup-profile" hidden></div>
-      <div class="backend-controls"><button id="discover" class="button secondary">停止を確認してスキャン</button><button id="setup-confirm" disabled class="button primary">確認完了・OK → 01へ</button><button id="setup-reset" class="button quiet">00から確認し直す</button></div>
+    <details id="profile-options" hidden><summary>詳細設定 · 工程02で励磁する場合のみ</summary>
+      <div id="setup-profile" hidden></div></details>
+      <div class="backend-controls"><button id="setup-confirm" disabled class="button primary">任意 · 01の通信確認へ</button><button id="setup-reset" class="button quiet">00から確認し直す</button></div>
     </section>
     <div id="page-navigation" class="backend-controls" hidden><button id="return-setup" class="button quiet">モード変更・00からやり直す</button></div>
     <section id="hardware-pending" class="panel commissioning-panel" hidden></section>

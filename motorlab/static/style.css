@@ -54,3 +54,12 @@
 .hold-baseline{background:#e3f3ed;color:#114d41;border-radius:6px;padding:12px 16px;margin:12px 0}
 .hold-help summary{cursor:pointer;color:#116755;font-weight:700;padding:8px 0}
 @media(max-width:760px){.hold-field{grid-template-columns:1fr;gap:8px;padding:12px}.hold-guide{padding:12px}}
+
+#hand-turn{border:1px solid #a8d3c5;border-radius:12px;background:#f2faf7;padding:20px;margin:16px 0;color:#16483f}
+#hand-turn h3{font-size:20px;margin:6px 0 14px}
+#hand-turn .turn-values{display:flex;gap:14px;flex-wrap:wrap}
+#hand-turn .turn-values div{flex:1 1 190px;background:white;border-radius:8px;padding:14px}
+#hand-turn strong{display:block;font-size:21px;font-variant-numeric:tabular-nums;margin-top:4px}
+#hand-turn label{display:block;margin:16px 0}
+#hand-turn input{width:auto}
+#hand-turn summary,#profile-options summary,#discovery-result summary{cursor:pointer;font-weight:600;padding:10px 0}

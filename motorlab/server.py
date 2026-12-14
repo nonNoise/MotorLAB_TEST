@@ -83,6 +83,7 @@ class Action(BaseModel):
     config: Config | None = None
     hold: HoldSettings | None = None
     motion: MotionSettings | None = None
+    manual_confirmed: bool = Field(default=False,strict=True)
     experiment: dict | None = None
     asset_id: str = Field(default="",pattern=r"^[A-Za-z0-9_-]{0,48}$")
     detailed_scan: bool = Field(default=True,strict=True)  # Accepted for older clients. Always scan.
@@ -194,6 +195,14 @@ def series(request: Request, run_id: str, after: int = -1):
         # 200 Hz display only; full 1 kHz virtual series is saved in CSV.
         rows = [row for row in runner.samples[::5] if row[0] > after]
         return dict(run_id=run_id, rows=rows, source="synthetic", display_decimation=5)
+
+
+@app.get("/api/turns/{turn_id}")
+def turn_file(turn_id: str):
+    if re.fullmatch("[0-9a-f]{32}",turn_id):
+        for path in runner.root.glob(f"models/*/*/turns/{turn_id}.json"):
+            return FileResponse(path,filename=path.name)
+    raise HTTPException(404)
 
 
 @app.get("/api/scans/{scan_id}")

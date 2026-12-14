@@ -96,6 +96,7 @@ class Hardware:
         self.rejection=None
         self.session_hold = False
         self.session_motion = False
+        self.turn_result = None
         self.hold_result = None
         self.hold_profile = None
         self.rest_reference = None
@@ -311,6 +312,8 @@ class Hardware:
                          simulated=False,backend="igh",run_id=self.run_id,profile=self.profile,
                          device=check["devices"][0],test=NAMES[self.kind],target_count=self.target_count,status="INCOMPLETE",
                          started_at=datetime.now(timezone.utc).isoformat(),confirmations=r.events.copy())
+        if self.turn_result:
+            self.meta["hand_turn"]=self.turn_result
         if self.session_motion:
             self.meta.update(session_motion=True,motion_candidate=self.motion_candidate(),
                              signal=self.signal if self.series else self.move_signal())

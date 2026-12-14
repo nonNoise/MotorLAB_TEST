@@ -58,6 +58,10 @@ def archive(root,folder,template,ref,meta,rows,kind,series=None):
         if (model["key"]!=template["key"] or
                 model["data_provenance"]["template_sha256"]!=fingerprint(template)):
             raise ValueError("スキャンと機種モデルが一致しません")
+    if meta.get("hand_turn"):
+        turn=meta["hand_turn"]
+        model["resolution"]["measured_feedback_per_rev"]=turn["feedback_per_turn"]
+        model["data_provenance"]["hand_turn_id"]=turn["id"]
     result=model["identified_model"]
     meta["identification_status"]="NOT_VALIDATED"
     if series or meta.get("session_motion"):

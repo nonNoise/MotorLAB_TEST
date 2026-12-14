@@ -6,12 +6,15 @@ from datetime import datetime, timezone
 from .commissioning import probe_demo, probe_igh, igh_availability
 from .runner import DemoRunner, Conflict
 from .inventory import inventory
+from . import handturn
 
 
 class WorkbenchRunner(DemoRunner):
     def __init__(self, root):
         self.preview = None
         self.hw = None
+        self.turn_start=None
+        self.turn_result=None
         self.backend = "demo"
         self.setup_complete = False
         self.discovery = None
@@ -22,6 +25,43 @@ class WorkbenchRunner(DemoRunner):
             self.own(client)
             if payload.get("revision") != self.revision:
                 raise Conflict("画面を更新してから操作してください。")
+            if self.turn_start and action not in ("turn_end","turn_cancel"):
+                raise Conflict("手回し測定中です。軸から手を離し、測定を終了してください。")
+            if action in ("turn_start","turn_end","turn_cancel"):
+                refs=(self.discovery or {}).get("inventory",[])
+                if (self.backend!="igh" or self.setup_complete or not self.preview or len(refs)!=1 or
+                        not refs[0]["known"] or not self.discovery["ok"] or payload.get("manual_confirmed") is not True):
+                    raise Conflict("工程00で機器と手回しの条件を確認してください。")
+                if action=="turn_cancel":
+                    if not self.turn_start:
+                        raise Conflict("手回し測定中ではありません。")
+                    self.turn_start=None
+                    self.turn_result=None
+                    self.preview=None
+                    self.discovery=None
+                else:
+                    if (action=="turn_end")!=bool(self.turn_start):
+                        raise Conflict("開始位置から測定してください。")
+                    if self.turn_start and self.turn_start.get("invalid"):
+                        raise Conflict("接続変更後は中止して再スキャンしてください。")
+                    check=probe_igh()
+                    if not check["ok"] or identity(check)!=identity(self.discovery):
+                        if self.turn_start:
+                            self.turn_start["invalid"]=True
+                            self.revision=uuid.uuid4().hex
+                        raise Conflict("接続状態が変わりました。手回しを中止し、再スキャンしてください。")
+                    point=handturn.read_point(check)
+                    if action=="turn_start":
+                        fresh=Hardware()
+                        self.turn_start=point
+                        self.turn_result=None
+                        self.preview=fresh
+                        self.preview.scanned=refs[0]["settings"]
+                    else:
+                        self.turn_result=handturn.finish(self.root,refs[0],self.turn_start,point)
+                        self.turn_start=None
+                self.revision=uuid.uuid4().hex
+                return self.snapshot(client)
             if action in ("backend", "setup_reset"):
                 if self.state in ("RUNNING", "SAVING", "SAVE_FAILED"):
                     raise Conflict("停止と保存の完了後に切り替えてください。")
@@ -32,6 +72,7 @@ class WorkbenchRunner(DemoRunner):
                     raise Conflict("この環境ではIgHを利用できません。デモを選択してください。")
                 self.preview = None
                 self.hw = None
+                self.turn_result=None
                 self.backend = backend
                 self.setup_complete = False
                 self.discovery = None
@@ -44,6 +85,8 @@ class WorkbenchRunner(DemoRunner):
                 if self.setup_complete:
                     raise Conflict("工程00に戻ってから確認してください。")
                 # Re-read at OK: an old successful scan cannot authorize progression.
+                if action=="discover":
+                    self.turn_result=None
                 prior = self.discovery
                 self.discovery = probe_demo() if self.backend == "demo" else probe_igh()
                 self.discovery = dict(self.discovery)
@@ -73,6 +116,9 @@ class WorkbenchRunner(DemoRunner):
                     if self.backend == "igh":
                         self.hw,self.preview = self.preview,None
                         refs=self.discovery.get("inventory",[])
+                        if self.turn_result and (not refs or self.turn_result["scan"]!=refs[0]["scan"]):
+                            self.turn_result=None
+                        self.hw.turn_result=self.turn_result
                         if refs:
                             self.hw.ref={k:refs[0][k] for k in ("key","asset","scan","template_sha256")}
                             self.hw.supported=refs[0]["tests"]
@@ -183,6 +229,7 @@ class WorkbenchRunner(DemoRunner):
         with self.lock:
             result = super().snapshot(client)
             result.update(backend=self.backend, setup_complete=self.setup_complete,
+                          turn_start=self.turn_start,turn_result=self.turn_result,
                           discovery=self.discovery, motion_available=self.backend == "demo",
                           igh=igh_availability())
             if not self.setup_complete:

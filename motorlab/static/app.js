@@ -229,7 +229,7 @@ function diagnostics(d){
   const hex=n=>'0x'+Number(n).toString(16).padStart(8,'0');
   const cells=o=>['vendor_id','product_code','revision'].map(k=>'<td>'+esc(o[k]??'—')+'</td>').join('');
   const expected=Object.fromEntries(Object.entries(d.expected||{}).map(([k,v])=>[k,hex(v)]));
-  return `<div class="diagnosis ${d.ok?'passed':'failed'}">
+  return `<details ${d.ok?'':'open'}><summary>${d.ok?'スキャン詳細・リミット・診断JSON':'機器の確認が必要です'}</summary><div class="diagnosis ${d.ok?'passed':'failed'}">
     <strong>${d.ok?'確認済み':'00で停止'} [${esc(d.code)}] ${esc(d.message)}</strong>
     <p>${esc(d.hint||'')}</p>
     <div>設定　${esc(d.profile)} ／ 検出 ${d.devices.length} 台</div>
@@ -245,14 +245,15 @@ function diagnostics(d){
       <pre>${esc(JSON.stringify({差分:r.differences,詳細:r.details,読取エラー:r.read_errors},null,2))}</pre></details></section>`).join('')}
     <details ${d.ok?'':'open'}><summary>診断ログ ／ 終了コード ${esc(d.exit_code??'—')}</summary>
     <pre>${esc([d.host,d.checked_at,d.executable,d.command,d.raw||'出力なし'].join('\n'))}</pre></details>
-    <button class="button secondary" id="diagnostic-download">診断JSONを保存</button></div>`;
+    <button class="button secondary" id="diagnostic-download">診断JSONを保存</button></div></details>`;
 }
 
 function renderCommissioning(s){
   if($('backend').dataset.current!==s.backend){$('backend').value=s.backend;$('backend').dataset.current=s.backend;}
-  const locked=busy||!online||!s.can_control||['RUNNING','SAVING','SAVE_FAILED'].includes(s.state);
+  const locked=!!s.turn_start||busy||!online||!s.can_control||['RUNNING','SAVING','SAVE_FAILED'].includes(s.state);
   $('apply-backend').disabled=locked;$('backend').disabled=locked;
   $('discover').disabled=$('backend').value!==s.backend||locked||s.setup_complete;
+  $('setup-confirm').textContent=s.backend==='demo'?'確認完了・OK → 01へ':'任意 · 01の通信確認へ';
   $('setup-confirm').disabled=$('backend').value!==s.backend||locked||s.setup_complete||(s.backend==='igh'&&!s.discovery?.ok);
   $('scan-options').hidden=s.backend==='demo'||s.setup_complete;
   $('asset-id').disabled=$('discover').disabled;
@@ -276,14 +277,17 @@ function renderCommissioning(s){
     $('scan-options').dataset.reset='yes';
   }
   if(s.discovery)$('scan-options').dataset.reset='';
-  $('discover').hidden=s.backend==='demo';
+  $('discover').hidden=s.backend==='demo'||!!s.turn_start;
   $('backend').querySelector('[value=igh]').disabled=!s.igh?.available;
   $('backend').querySelector('[value=igh]').hidden=!s.igh?.available;
   $('backend-availability').textContent=s.igh?.reason||'';
-  $('setup-guide').hidden=s.backend==='demo';
+  $('setup-guide').hidden=s.backend==='demo'||!!s.turn_start;
+  $('setup-confirm').hidden=!!s.turn_start;
+  $('setup-reset').hidden=!s.setup_complete;
+  if(s.turn_start)$('scan-options').hidden=true;
   $('setup-reset').disabled=locked||!s.setup_complete;
   $('setup-status').textContent=s.setup_complete?'確認完了':'未完了';
-  if($('setup-guide').dataset.completed!==String(s.setup_complete)){$('setup-guide').open=!s.setup_complete;$('setup-guide').dataset.completed=String(s.setup_complete);}
+  if($('setup-guide').dataset.completed!==String(s.setup_complete)){$('setup-guide').open=false;$('setup-guide').dataset.completed=String(s.setup_complete);}
   document.querySelector('.page-footer').lastElementChild.textContent=s.backend==='igh'?'IgH · CSP':'SIMULATED · NO PHYSICAL I/O';
   const d=s.discovery;
   const key=JSON.stringify([s.backend,d]);
@@ -298,8 +302,13 @@ function renderCommissioning(s){
   }
   const pending=$('backend').value!==s.backend;
   $('setup-status').textContent=!online?'通信切断':!s.can_control?'閲覧専用':pending?'「モードを適用」を押してください':busy?'確認中…':s.setup_complete?'確認完了':d?.ok?'OK待ち':d?'確認失敗 · '+d.code:'未確認';
-  $('discovery-result').hidden=pending;
-  setupProfile(s,pending);
+  $('discovery-result').hidden=pending||!!s.turn_start;
+  $('profile-options').hidden=pending||!!s.turn_start||!s.hold_setup||!d?.ok;
+  if($('profile-options').hidden)$('profile-options').open=false;
+  if(s.turn_start)$('setup-status').textContent='手回し測定中';
+  else if(d?.ok&&s.backend==='igh')$('setup-status').textContent='スキャン完了';
+  handTurn(s,pending);
+  setupProfile(s,pending||!!s.turn_start);
   if(pending)$('backend-availability').textContent='選択したモードはまだ適用されていません。上の「モードを適用」を押してください。';
   document.querySelector('.content-grid').hidden=!s.setup_complete||s.backend==='igh';
   $('phase-list').hidden=!s.setup_complete||s.backend==='igh';
@@ -428,6 +437,11 @@ function renderHardware(s){
         if(s.hardware_state==='RESULT'&&h.series.index+1<h.series.plans.length&&(h.series.recipe!=='identify'||h.series.candidate))
           add('hw-controls','停止・結果を確認して次の点を準備','next_point',!!h.problem);
       }else add('hw-controls',hold?'同じ時間で再試験の準備':'再試験の準備','hw_select',!!h.problem,{step:h.kind},'secondary');
+    }
+    if(h.kind===0&&s.hardware_state==='RESULT'){
+      $('hw-data').insertAdjacentHTML('beforebegin',`<div class="hold-baseline"><strong>通信確認が完了しました。</strong>
+        ${s.turn_result?'手回しの測定結果は1回転 '+esc(s.turn_result.feedback_per_turn.value)+' pulse です。':''}
+        設備の上限が分からない場合は、ここで終了してください。工程02からは励磁します。</div>`);
     }
     if(h.run_id&&!h.save_error&&!running&&['RESULT','ABORTED'].includes(s.hardware_state)){
       const url='/api/runs/'+h.run_id+'/';

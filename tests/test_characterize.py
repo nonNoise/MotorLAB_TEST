@@ -100,3 +100,37 @@ def test_ramp_sine_and_preconditions(hw):
     hw.profile["min_position_pulses"]=None
     with pytest.raises(Conflict):
         build(hw,CONFIG|dict(key="enable"),0)
+
+
+def test_motion_candidates_and_approval(hw):
+    from motorlab.characterize import suggested_conditions
+    hw.session_hold=True
+    hw.passed=1
+    hw.profile.update(move_pulses=None,pulses_per_rev=10000)
+    hw.scanned["resolution"]["command_per_rev"]["value"]=10000
+    hw.hold_result=dict(position=-3003,span=1,limits=[1000,10000,10000],run_id="hold")
+    suggested=hw.motion_candidate()
+    values=suggested["values"]
+    assert values["move_pulses"]==3 and values["max_following_pulses"]==4
+    assert values["min_position_pulses"]==-4003 and values["max_position_pulses"]==-2003
+    assert not hw.session_motion
+    for change in (dict(approved=False),dict(max_velocity_pps=10001),dict(max_acceleration_pps2=17),
+                   dict(move_pulses=0),dict(max_position_pulses=-3000),dict(max_following_pulses=10000)):
+        with pytest.raises(Conflict):
+            hw.apply_motion(values|dict(approved=True)|change,dict(serial="0"))
+    hw.apply_motion(values|dict(approved=True,allow_characterization=True),dict(serial="0"))
+    assert hw.session_motion and not hw.session_hold
+    assert hw.move_signal()["amplitude"]==3
+    assert hw.experiment_problem()
+    hw.passed=2
+    drafts=suggested_conditions(hw)
+    assert "enable" in drafts and "step" in drafts and "sine" in drafts
+    assert "score" not in drafts["identify"] and "tolerance" not in drafts["stable"]
+    for key,v in drafts.items():
+        recipe=next(c for c in choices(hw.model) if c["key"]==key)
+        cfg=dict(v,key=key,score=90,tolerance=10,approved=True)
+        if recipe["sweep"]:
+            cfg["points"]=list(map(int,cfg.pop(recipe["sweep"]).split(",")))
+        build(hw,cfg,0)
+    hw.hold_result["limits"]=[2,10,10]
+    assert "error" in hw.motion_candidate()

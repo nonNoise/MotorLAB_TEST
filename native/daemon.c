@@ -72,10 +72,10 @@ static int valid_id(const char *s) {
     return s && *s && strlen(s)<=64 &&
         strspn(s,"0123456789abcdefABCDEF-_")==strlen(s);
 }
-static int parse_signal(json_t *payload,struct excitation *s,int a[6]) {
+static int parse_signal(json_t *payload,struct excitation *s,int a[6],json_t *motion,int initial) {
     const char *path=getenv("MOTORLAB_DEVICE_PROFILE");
     json_t *o=json_object_get(payload,"signal");
-    if (!path || a[0]!=2 || !json_is_object(o) ||
+    if ((!path && !motion) || a[0]!=2 || !json_is_object(o) ||
         !json_is_true(json_object_get(payload,"motion_confirmed"))) return 0;
     const char *keys[]={"shape","pre","duration","post","rise","amplitude","rate",
                         "f0_mhz","f1_mhz","cycles","lower","upper","accel"};
@@ -91,9 +91,13 @@ static int parse_signal(json_t *payload,struct excitation *s,int a[6]) {
     s->serial=(uint32_t)json_integer_value(serial);
     int64_t total=(int64_t)s->pre+s->duration+s->post;
     if (total<1 || total>MAX_POINTS) return 0;
-    json_t *p=json_load_file(path,JSON_REJECT_DUPLICATES,NULL);
+    if (initial && (s->shape!=STEP || s->amplitude!=a[1] || s->pre!=1000 || s->duration!=2000 ||
+                    s->post!=1000 || s->rise!=1000 || s->accel<6LL*abs(a[1]))) return 0;
+    if (motion && (!json_is_integer(json_object_get(motion,"serial")) ||
+                   json_integer_value(json_object_get(motion,"serial"))!=s->serial)) return 0;
+    json_t *p=motion?json_incref(motion):json_load_file(path,JSON_REJECT_DUPLICATES,NULL);
     if (!p) return 0;
-    int ok=json_is_true(json_object_get(p,"allow_characterization")) &&
+    int ok=(initial || json_is_true(json_object_get(p,"allow_characterization"))) &&
         json_is_integer(json_object_get(p,"min_position_pulses")) &&
         json_is_integer(json_object_get(p,"max_position_pulses")) &&
         json_integer_value(json_object_get(p,"min_position_pulses"))==s->lower &&
@@ -108,7 +112,7 @@ static int parse_signal(json_t *payload,struct excitation *s,int a[6]) {
     a[5]=(int)total;
     return ok;
 }
-static const char *config_error(json_t *args,int a[6],int session_hold,json_t *profile) {
+static const char *config_error(json_t *args,int a[6],int session_hold,json_t *profile,json_t *motion) {
     size_t n=json_array_size(args);
     if (n!=5 && n!=6) return "CONFIG_ARGS";
     a[5]=4000;
@@ -118,21 +122,35 @@ static const char *config_error(json_t *args,int a[6],int session_hold,json_t *p
         a[i]=(int)json_integer_value(v);
     }
     if ((n==6)!=(a[0]==1) || !valid_samples(a[0],a[5])) return "CONFIG_ARGS";
-    if (session_hold) {
-        if (a[0]!=1 || a[1]!=0 || !json_is_object(profile)) return "CONFIG_HOLD";
+    if (motion) {
+        if (session_hold || profile || a[0]!=2 || !json_is_object(motion) ||
+            !json_is_true(json_object_get(motion,"allow_motion")) ||
+            !json_is_boolean(json_object_get(motion,"allow_characterization"))) return "CONFIG_CONFIRM";
+        profile=motion;
+    }
+    if (session_hold || motion) {
+        if (session_hold && (a[0]!=1 || a[1]!=0 || !json_is_object(profile))) return "CONFIG_HOLD";
         const char *model=json_string_value(json_object_get(profile,"model"));
         if (!model || strcmp(model,PROFILE_ID) ||
             json_integer_value(json_object_get(profile,"vendor_id"))!=VENDOR ||
             json_integer_value(json_object_get(profile,"product_code"))!=PRODUCT ||
             json_integer_value(json_object_get(profile,"revision"))!=MODEL_REVISION) return "CONFIG_IDENTITY";
-        if (!json_is_boolean(json_object_get(profile,"staged_hold_limits")) ||
-            !json_is_null(json_object_get(profile,"move_pulses"))) return "CONFIG_HOLD";
+        if (session_hold && (!json_is_boolean(json_object_get(profile,"staged_hold_limits")) ||
+            !json_is_null(json_object_get(profile,"move_pulses")))) return "CONFIG_HOLD";
     } else if (profile) return "CONFIG_ARGS";
     if (a[0]==0) return !a[1] && a[2]==INT_MAX && a[3]==INT_MAX && a[4]==INT_MAX ? NULL : "CONFIG_ARGS";
     const char *path=getenv("MOTORLAB_DEVICE_PROFILE");
     if (a[0]!=1 && a[0]!=2) return "CONFIG_ARGS";
-    if (!session_hold && (!path || !*path)) return "CONFIG_NO_PROFILE";
-    json_t *p=session_hold?json_incref(profile):json_load_file(path,JSON_REJECT_DUPLICATES,NULL);
+    if (motion && path && *path) {
+        json_t *disk=json_load_file(path,JSON_REJECT_DUPLICATES,NULL);
+        if (!disk) return "CONFIG_PROFILE_READ";
+        int legacy=json_is_null(json_object_get(disk,"move_pulses")) &&
+            json_is_true(json_object_get(disk,"allow_enable"));
+        json_decref(disk);
+        if (!legacy) return "CONFIG_MOVE";
+    }
+    if (!profile && (!path || !*path)) return "CONFIG_NO_PROFILE";
+    json_t *p=profile?json_incref(profile):json_load_file(path,JSON_REJECT_DUPLICATES,NULL);
     if (!p) return "CONFIG_PROFILE_READ";
     const char *keys[]={"move_pulses","max_travel_pulses","max_velocity_pps","max_following_pulses"};
     const char *codes[]={"CONFIG_MOVE","CONFIG_TRAVEL","CONFIG_VELOCITY","CONFIG_FOLLOWING"};
@@ -158,6 +176,7 @@ static const char *config_error(json_t *args,int a[6],int session_hold,json_t *p
     }
     json_decref(p);
     if (error) return error;
+    if (motion && (int64_t)abs(a[1])+a[4]>a[2]) return "CONFIG_RANGE";
     if (abs(a[1])>=a[2] || 2LL*abs(a[1])>a[3] || (a[0]==2 && !a[1])) return "CONFIG_RANGE";
     return NULL;
 }
@@ -191,19 +210,23 @@ static void serve(int fd,int listener) {
             strcpy(session,sid); strcpy(run,rid); hello=1;
             diagnostic("[HELLO] run=%s",run);
         } else if (!hello || strcmp(session,sid) || strcmp(run,rid)) code="SESSION";
-        else if ((!strcmp(cmd,"START_RUN") || !strcmp(cmd,"START_SESSION_HOLD") || !strcmp(cmd,"START_SIGNAL")) && !pid && status<0) {
+        else if ((!strcmp(cmd,"START_RUN") || !strcmp(cmd,"START_SESSION_HOLD") || !strcmp(cmd,"START_SIGNAL") ||
+                  !strcmp(cmd,"START_SESSION_MOVE") || !strcmp(cmd,"START_SESSION_SIGNAL")) && !pid && status<0) {
             int session_hold=!strcmp(cmd,"START_SESSION_HOLD");
             struct excitation plan={0};
-            int extended=!strcmp(cmd,"START_SIGNAL");
+            int initial=!strcmp(cmd,"START_SESSION_MOVE");
+            int local_motion=initial || !strcmp(cmd,"START_SESSION_SIGNAL");
+            json_t *motion=json_object_get(payload,"motion_profile");
+            int extended=local_motion || !strcmp(cmd,"START_SIGNAL");
             int a[6],pipes[2],type=0;
             socklen_t len=sizeof type;
             if (wave<0 || getsockopt(wave,SOL_SOCKET,SO_TYPE,&type,&len) ||
                 type!=SOCK_SEQPACKET) code="CONFIG_WAVE";
-            else if (!json_is_true(json_object_get(payload,"confirmed"))) code="CONFIG_CONFIRM";
+            else if (local_motion!=(motion!=NULL) || !json_is_true(json_object_get(payload,"confirmed"))) code="CONFIG_CONFIRM";
             else {
-                const char *error=config_error(json_object_get(payload,"args"),a,session_hold,json_object_get(payload,"hold_profile"));
+                const char *error=config_error(json_object_get(payload,"args"),a,session_hold,json_object_get(payload,"hold_profile"),motion);
                 if (error) code=error;
-                else if (extended && !parse_signal(payload,&plan,a)) code="CONFIG_SIGNAL";
+                else if (extended && !parse_signal(payload,&plan,a,motion,initial)) code="CONFIG_SIGNAL";
             }
             if (!strcmp(code,"OK")) {
                 diagnostic("[%s] run=%s kind=%d %s",cmd,run,a[0],

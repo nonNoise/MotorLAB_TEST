@@ -60,8 +60,8 @@ def archive(root,folder,template,ref,meta,rows,kind,series=None):
             raise ValueError("スキャンと機種モデルが一致しません")
     result=model["identified_model"]
     meta["identification_status"]="NOT_VALIDATED"
-    if series:
-        signal=series["plans"][series["index"]]["signal"]
+    if series or meta.get("session_motion"):
+        signal=series["plans"][series["index"]]["signal"] if series else meta["signal"]
         for k,unit in (("lower","pulse"),("upper","pulse"),("accel","pulse/s²")):
             model["safety_limits"][k]=field(signal[k],unit,"manual")
     reason="中断のため同定対象外"

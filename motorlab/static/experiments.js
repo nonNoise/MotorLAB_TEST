@@ -46,6 +46,12 @@ function experimentPanel(h,s){
       ${Object.entries(x.fields).map(([k,title])=>`<label>${title}${x.sweep===k?'（昇順、カンマ区切り）':''}<input required name="${k}" ${k===x.sweep?'type="text"':'type="number" min="1" step="1"'}></label>`).join('')}
       <label><input type="checkbox" required> 指令範囲、固定、停止手段と実機の安全限界を確認し、今回の信号を承認する</label>
       <button class="button secondary" ${busy||h.experiment_problem?'disabled':''}>条件を検証して準備</button>`;
+    const draft=h.suggestions?.[x.key];
+    if(draft){
+      for(const [key,value] of Object.entries(draft))form.elements.namedItem(key).value=value;
+      form.insertAdjacentHTML('afterbegin','<p>工程03で確認した指令と上限から算出した候補です。実測済みの性能ではありません。方向・位置・周波数を確認し、判定基準は別途入力してください。</p>');
+    }
+    form.oninput=e=>{if(e.target.type!=='checkbox')form.querySelector('[type=checkbox]').checked=false;};
     form.onsubmit=e=>{
       e.preventDefault();
       const experiment={key:x.key,approved:true};
@@ -58,5 +64,5 @@ function experimentPanel(h,s){
   }
   select.onchange=change;
   change();
-  $('extend').ontoggle=()=>{if(!running)$('hw-controls').hidden=$('extend').open||$('hold-editor').open;};
+  $('extend').ontoggle=()=>{if(!running)$('hw-controls').hidden=$('extend').open||$('hold-editor').open||$('motion-editor').open;};
 }

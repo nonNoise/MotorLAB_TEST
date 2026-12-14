@@ -347,3 +347,32 @@ def test_config_rejected_before_worker_requires_new_ok(bench):
     assert json.loads((r.hw.folder/"result.json").read_text(encoding="utf8"))["status"]=="REJECTED"
     with pytest.raises(Conflict):
         act("hw_start")
+
+
+def test_one_hold_then_prepare_move(bench):
+    r,act=bench
+    with pytest.raises(Conflict):
+        act("finish_hold")
+    for kind in (0,1):
+        act("hw_select",step=kind)
+        act("hw_confirm")
+        act("hw_start")
+        r.hw.reader.join()
+        r.tick()
+    assert r.hw.target_count==500
+    status=act("finish_hold")
+    assert status["hardware"]["kind"]==2 and not r.acks and r.hw.process is None
+    with pytest.raises(Conflict):
+        act("hw_start")
+
+
+def test_combined_button_only_for_communication(bench):
+    r,act=bench
+    act("start_communication")
+    assert r.state=="RUNNING" and r.acks and r.hw.kind==0
+    r.hw.reader.join()
+    r.tick()
+    act("hw_select",step=1)
+    with pytest.raises(Conflict):
+        act("start_communication")
+    assert r.state=="SETUP" and not r.acks and not r.hw.process

@@ -92,6 +92,11 @@ class WorkbenchRunner(DemoRunner):
                         k = payload.get("step")
                         if type(k) is not int or k not in range(len(NAMES)) or k > hw.passed+1:
                             raise Conflict("前の試験が未完了です。")
+                        if k!=2 and hw.session_motion:
+                            hw.profile=hw.hold_profile
+                            hw.session_hold=True
+                            hw.session_motion=False
+                            hw.passed=min(hw.passed,1)
                         if k!=hw.kind:
                             hw.hold_index=0
                         hw.series=None
@@ -100,6 +105,22 @@ class WorkbenchRunner(DemoRunner):
                         hw.run_id = None
                         hw.rows = []
                         hw.message = "試験前の確認を行ってください。"
+                        self._invalidate()
+                    elif action=="finish_hold":
+                        if (hw.kind!=1 or self.state!="RESULT" or hw.blocked or hw.process or
+                                not hw.hold_result or hw.hold_result["run_id"]!=hw.run_id):
+                            raise Conflict("保持試験の正常終了と停止確認が必要です。")
+                        hw.passed=1
+                        hw.kind=2
+                        hw.rows=[]
+                        hw.run_id=None
+                        hw.message="保持結果を確認しました。移動条件を確認してください。"
+                        self._invalidate()
+                    elif action=="apply_motion":
+                        if (hw.kind!=2 or hw.passed<1 or hw.blocked or hw.process or
+                                self.state!="SETUP" or self.acks or hw.series):
+                            raise Conflict("工程03の準備画面で移動条件を確認してください。")
+                        hw.apply_motion(payload.get("motion"),self.discovery["devices"][0])
                         self._invalidate()
                     elif action=="experiment" and self.state in ("SETUP","RESULT") and not hw.blocked:
                         hw.prepare_experiment(payload.get("experiment") or {},self.discovery["devices"][0])
@@ -134,7 +155,12 @@ class WorkbenchRunner(DemoRunner):
                         self.acks = ["無負荷・固定・独立停止・条件確認"]
                         self.events.append(dict(step=self.acks[0],at=datetime.now(timezone.utc).isoformat()))
                         self.state="READY"
-                    elif action == "hw_start" and self.state=="READY" and self.acks:
+                    elif ((action=="hw_start" and self.state=="READY" and self.acks) or
+                          (action=="start_communication" and self.state=="SETUP" and hw.kind==0 and
+                           not hw.info()["problem"] and not hw.process)):
+                        if action=="start_communication":
+                            self.acks=["無負荷・固定・独立停止・通信条件確認"]
+                            self.events.append(dict(step=self.acks[0],at=datetime.now(timezone.utc).isoformat()))
                         try:
                             hw.start(self)
                         except Exception:

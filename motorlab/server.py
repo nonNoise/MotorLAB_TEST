@@ -62,6 +62,19 @@ class HoldSettings(BaseModel):
     max_following_pulses: int = Field(gt=0, le=2147483647)
 
 
+class MotionSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    approved: bool
+    allow_characterization: bool = False
+    move_pulses: int
+    max_travel_pulses: int
+    max_velocity_pps: int
+    max_following_pulses: int
+    min_position_pulses: int
+    max_position_pulses: int
+    max_acceleration_pps2: int
+
+
 class Action(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: str
@@ -69,6 +82,7 @@ class Action(BaseModel):
     backend: str | None = None
     config: Config | None = None
     hold: HoldSettings | None = None
+    motion: MotionSettings | None = None
     experiment: dict | None = None
     asset_id: str = Field(default="",pattern=r"^[A-Za-z0-9_-]{0,48}$")
     detailed_scan: bool = Field(default=True,strict=True)  # Accepted for older clients. Always scan.

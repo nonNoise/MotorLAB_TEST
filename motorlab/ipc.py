@@ -54,13 +54,15 @@ class StartRejected(Conflict):
         hint=""
         if kind==1:
             hint=" 工程02の設定を開き、実機値と上限を確認して「今回の試験に反映」を押してください。"
+        elif command in ("START_SESSION_SIGNAL","START_SESSION_MOVE"):
+            hint=" 工程03の移動条件とC側のプロファイルを確認してください。"
         elif kind==2:
             hint=" CとPythonの移動用設定を照合してください。保持専用設定は使用できません。"
         super().__init__(f"試験未開始 [{code} / {command}] {CONFIG_REASONS[code]}{hint}")
 
 
 class Engine:
-    def __init__(self, session, run, args, backend="igh", hold_profile=None, signal_plan=None):
+    def __init__(self, session, run, args, backend="igh", hold_profile=None, signal_plan=None, motion_profile=None, extended=False):
         self.session = session.removeprefix("SESSION-")
         self.run = run.removeprefix("IGH-")
         self.control = socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET)
@@ -80,7 +82,11 @@ class Engine:
             payload = {"args":args,"confirmed":True}
             if signal_plan is not None:
                 payload.update(signal=signal_plan,motion_confirmed=True)
-                self.request("START_SIGNAL",payload,sender)
+                if motion_profile is not None:
+                    payload["motion_profile"]=motion_profile
+                    self.request("START_SESSION_SIGNAL" if extended else "START_SESSION_MOVE",payload,sender)
+                else:
+                    self.request("START_SIGNAL",payload,sender)
             elif hold_profile is not None:
                 payload["hold_profile"] = hold_profile
                 self.request("START_SESSION_HOLD",payload,sender)
@@ -111,7 +117,7 @@ class Engine:
         if reply.get("ok") is not True:
             code=reply.get("code","IPC error")
             if (reply.get("ok") is False and code in CONFIG_REASONS and
-                    command in ("START_RUN","START_SESSION_HOLD","START_SIGNAL") and
+                    command in ("START_RUN","START_SESSION_HOLD","START_SIGNAL","START_SESSION_MOVE","START_SESSION_SIGNAL") and
                     reply.get("data",{}).get("exit_code")==-1):
                 raise StartRejected(code,command,payload["args"][0])
             raise Conflict(code)

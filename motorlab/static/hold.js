@@ -54,7 +54,7 @@ function holdGuide(node,h) {
     <p>ソフト監視用の値です。機械端での停止を保証しません。</p></fieldset>
     <fieldset hidden><legend>4 / 4　今回の設定を確認</legend>
     <p id="hold-review"></p><div id="hold-preview"></div>
-    <p>工程02は現在位置で0.5秒から始め、1秒、2秒、4秒と段階的に確認します。設定は今回の工程02の全段階に適用します。変更すると0.5秒から再確認します。反映だけでは励磁しません。工程03の移動は許可されません。</p>
+    <p>工程02は0.5秒の正常終了後、結果を確認して03へ進めます。必要なら1秒、2秒、4秒を追加できます。変更すると0.5秒から再確認します。反映だけでは励磁しません。工程03の移動は許可されません。</p>
     <label><input type="checkbox" name="limits_checked" required> 実機の設定・監視上限を照合し、今回の工程02の励磁を許可する</label></fieldset>
     <div class="backend-controls"><button type="button" class="button secondary" hidden>戻る</button><button type="submit" class="button primary">確認完了・OK → 次へ</button></div>
     </form>`;

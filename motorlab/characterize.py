@@ -73,12 +73,16 @@ def require_scan(hw):
 
 
 def build(hw,config,serial):
-    rev,encoder,(lower,upper,accel)=require_scan(hw)
     if not isinstance(config,dict):
         raise Conflict("試験条件を確認してください。")
     c=next((c for c in choices(hw.model) if c["key"]==config.get("key") and c["supported"]),None)
     if not c or config.get("approved") is not True:
         raise Conflict("対応試験を選び、条件を承認してください。")
+    return validate_plan(hw,c,config,serial)
+
+
+def validate_plan(hw,c,config,serial):
+    rev,encoder,(lower,upper,accel)=require_scan(hw)
     if type(serial)!=int or not 0<=serial<=0xffffffff:
         raise Conflict("個体シリアルの読取が必要です。")
     config={k:config[k] for k in (*c["fields"],"points","key","approved") if k in config}
@@ -276,3 +280,57 @@ def evaluate(meta, rows, result, series):
     metrics["validation_r2"]=score
     meta["identification_status"]="VALIDATED" if passed else "REJECTED"
     return "閉ループ一次モデル・独立検証合格" if passed else "独立検証不合格・モデル未確定"
+
+
+def suggested_conditions(hw):
+    """Draft only. Derive times and amplitudes from the last confirmed 03 trajectory."""
+    p=hw.profile
+    ref=hw.move_signal()
+    a=abs(ref["amplitude"])
+    span=ref["rise"]
+    step=hw.motion_candidate()["values"]["move_pulses"]
+    out={}
+    for recipe in choices(hw.model):
+        key,shape=recipe["key"],recipe["shape"]
+        if not recipe["supported"]:
+            continue
+        values=dict(pre=ref["pre"],duration=ref["duration"],post=ref["post"],rise=span,
+                    window=span//10,amplitude=a)
+        if shape=="Ramp":
+            rate=min(a,p["max_velocity_pps"],p["max_acceleration_pps2"],
+                     (p["max_travel_pulses"]-1)//3)
+            values.update(rate=rate,duration=4*span)
+            if recipe["sweep"]=="rate":
+                values["points"]=sorted({max(1,rate//2),rate})
+            if recipe["sweep"]=="rise":
+                values["points"]=[span//2,span]
+        if shape=="Triangle":
+            values.update(cycles=2,duration=8*span)
+        if key=="step":
+            values["points"]=sorted({max(1,step//2),step,a})
+        if shape in ("Sine","Chirp"):
+            # Stretch time until both the taper and the oscillation fit the approved bounds.
+            for scale in range(1,10):
+                f=1000//scale
+                values.update(rise=span*scale,duration=6*span*scale,f0_mhz=f//2,f1_mhz=f)
+                if key=="frequency":
+                    values["points"]=[f//2,f]
+                if key=="sine":
+                    values["f0_mhz"]=f
+                if (values["duration"]-2*values["rise"])*values["f0_mhz"]<2_000_000:
+                    values["duration"]+=span
+                try:
+                    validate_plan(hw,recipe,values,ref["serial"])
+                    break
+                except Conflict:
+                    continue
+        # Tolerance and validation score belong to the operator. Never propose acceptance criteria.
+        check=dict(values,tolerance=1,score=100)
+        try:
+            validate_plan(hw,recipe,check,ref["serial"])
+        except Conflict:
+            continue
+        out[key]={k:values[k] for k in recipe["fields"] if k in values}
+        if recipe["sweep"]:
+            out[key][recipe["sweep"]]=",".join(map(str,values["points"]))
+    return out

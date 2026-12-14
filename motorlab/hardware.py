@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from .commissioning import probe_igh, load_profile, IDENTITY, MODEL, PROFILE_ID, COMMAND_MIN, COMMAND_MAX
 from .models import fingerprint, supported_tests
 from .identification import archive
-from .characterize import choices,require_scan,build
+from .characterize import choices,require_scan,build,suggested_conditions
 from .runner import Conflict, write_json
 
 FIELDS = "seq time_ns target_pulse position_pulse velocity_pps status mode error wkc late_ns".split()
@@ -68,6 +68,7 @@ def arguments(kind, p):
 class Hardware:
     def __init__(self):
         self.series = None
+        self.suggestions={}
         self.model = MODEL
         self.supported = supported_tests(self.model)
         self.ref = None
@@ -94,6 +95,9 @@ class Hardware:
             self.profile["allow_enable"]=False
         self.rejection=None
         self.session_hold = False
+        self.session_motion = False
+        self.hold_result = None
+        self.hold_profile = None
         self.rest_reference = None
 
     def hold_setup(self):
@@ -128,6 +132,8 @@ class Hardware:
         if not COMMAND_MIN <= profile["pulses_per_rev"] <= COMMAND_MAX:
             raise Conflict("PA_003の実機設定を確認してください。")
         self.profile = profile
+        self.session_motion=False
+        self.hold_result=None
         self.session_hold = True
         self.hold_candidate=False
         self.rejection=None
@@ -144,6 +150,79 @@ class Hardware:
     @property
     def signal(self):
         return self.series["plans"][self.series["index"]]["signal"]
+
+    def motion_candidate(self):
+        h=self.hold_result
+        if not h or not self.rest_reference or not self.ref or self.base_profile.get("move_pulses") is not None:
+            return None
+        resolution=self.scanned.get("resolution",{})
+        rev=resolution.get("command_per_rev",{}).get("value")
+        enc=resolution.get("encoder_per_rev",{}).get("value")
+        if self.base_profile.get("allow_enable") is False and "move_pulses" in self.base_profile:
+            return dict(error="ファイル側の励磁許可がありません。移動用プロファイルを確認してください。")
+        mask=self.scanned.get("mode_mask")
+        if mask is not None and not mask & (1<<(self.model["communication"]["setup"]["mode"]["value"]-1)):
+            return dict(error="スキャン結果でCSP対応を確認できません。")
+        if not rev or rev!=self.profile["pulses_per_rev"] or not enc or enc<1:
+            return None
+        noise=max(self.rest_reference["span"],h["span"])
+        step=max(noise+1,(rev+enc-1)//enc)
+        travel,velocity,following=h["limits"]
+        if travel<=step or velocity<2*step:
+            return dict(error="可検出な移動量が工程02の監視範囲に収まりません。上限と分解能を確認してください。")
+        center=h["position"]
+        values=dict(move_pulses=step,max_travel_pulses=travel,max_velocity_pps=velocity,
+                    max_following_pulses=min(following,travel-step,step+noise),
+                    min_position_pulses=max(-2147483647,center-travel),
+                    max_position_pulses=min(2147483647,center+travel),
+                    max_acceleration_pps2=6*step)
+        return dict(values=values,center=center,noise=noise,rev=rev,encoder=enc,
+                    limits=h["limits"],hold_run=h["run_id"])
+
+    def apply_motion(self,values,device):
+        candidate=self.motion_candidate()
+        if not candidate or "error" in candidate or not values or values.get("approved") is not True:
+            raise Conflict("今回のスキャン・保持結果と移動範囲の承認が必要です。")
+        if "relative_move" not in self.supported:
+            raise Conflict("非対応機種です。")
+        p={k:values.get(k) for k in candidate["values"]}
+        if any(type(n)!=int or abs(n)>2147483647 for n in p.values()):
+            raise Conflict("全項目を整数で入力してください。")
+        try:
+            serial=int(str(device.get("serial")),0)
+        except ValueError:
+            raise Conflict("機器を再スキャンしてください。") from None
+        if not 0<=serial<=0xffffffff:
+            raise Conflict("シリアル番号を確認してください。")
+        p.update(model=PROFILE_ID,**IDENTITY,pulses_per_rev=candidate["rev"],serial=serial,
+                 allow_enable=True,allow_motion=True,allow_characterization=values.get("allow_characterization") is True)
+        self.check_scan(p)
+        _,delta,travel,speed,following=arguments(2,p)
+        if any(p[k]>cap for k,cap in zip(LIMIT_KEYS,candidate["limits"])):
+            raise Conflict("工程02で確認した上限を超えています。自動で拡大できません。")
+        pos=candidate["center"]
+        if (abs(delta)+following>travel or min(pos,pos+delta)-following<p["min_position_pulses"] or
+                max(pos,pos+delta)+following>p["max_position_pulses"] or p["max_acceleration_pps2"]<6*abs(delta)):
+            raise Conflict("移動と許容偏差が位置範囲を超えるか、指令加速度が上限を超えます。")
+        if not self.session_motion:
+            self.hold_profile=self.profile.copy()
+        self.profile=p
+        self.suggestions={}
+        self.session_motion=True
+        self.session_hold=False
+        self.rejection=None
+        self.series=None
+        self.passed=1
+        self.run_id=None
+        self.rows=[]
+        self.message="今回の移動条件を反映しました。まだ運転していません。"
+
+    def move_signal(self):
+        p=self.profile
+        return dict(shape=1,pre=1000,duration=2000,post=1000,rise=1000,cycles=1,
+                    amplitude=p["move_pulses"],rate=0,f0_mhz=0,f1_mhz=0,
+                    lower=p["min_position_pulses"],upper=p["max_position_pulses"],
+                    accel=p["max_acceleration_pps2"],serial=p["serial"],resolution=p["pulses_per_rev"])
 
     def experiment_problem(self):
         if self.passed<2:
@@ -193,7 +272,9 @@ class Hardware:
             if self.save_error:
                 problem += f" ／ 保存失敗 {self.save_error}"
             problem += "。現場で停止を確認し、原因を解消してから工程00へ戻ってください。"
-        return dict(kind=self.kind, names=NAMES, rejection=self.rejection,hold_candidate=self.hold_candidate, experiments=choices(self.model), series=self.series,
+        return dict(kind=self.kind, names=NAMES, suggestions=self.suggestions if self.session_motion and self.passed>=2 else {}, session_motion=self.session_motion,
+                    motion_candidate=self.motion_candidate() if self.kind==2 else None,
+                    extended_allowed=self.profile.get("allow_characterization") is True, rejection=self.rejection,hold_candidate=self.hold_candidate, experiments=choices(self.model), series=self.series,
                     experiment_problem=self.experiment_problem(),
                     envelope={k:self.profile.get(k) for k in ("min_position_pulses","max_position_pulses","max_acceleration_pps2")},
                      scanned=self.scanned, analysis=self.analysis, command_bounds=[COMMAND_MIN,COMMAND_MAX],model_ref=self.ref, rest_reference=self.rest_reference if self.kind==1 else None, effective_limits=limits,
@@ -230,12 +311,17 @@ class Hardware:
                          simulated=False,backend="igh",run_id=self.run_id,profile=self.profile,
                          device=check["devices"][0],test=NAMES[self.kind],target_count=self.target_count,status="INCOMPLETE",
                          started_at=datetime.now(timezone.utc).isoformat(),confirmations=r.events.copy())
+        if self.session_motion:
+            self.meta.update(session_motion=True,motion_candidate=self.motion_candidate(),
+                             signal=self.signal if self.series else self.move_signal())
         if self.series:
             self.meta.update(test=self.series["recipe"],series=self.series)
         write_json(self.folder/"result.json",self.meta)
         try:
             options = {"hold_profile": self.profile} if session_hold else {}
-            if self.series:
+            if self.session_motion:
+                options.update(motion_profile=self.profile,signal_plan=self.meta["signal"],extended=bool(self.series))
+            elif self.series:
                 options["signal_plan"]=self.signal
             self.process = Engine(r.session_id,self.run_id,args,**options)
         except Conflict as exc:
@@ -284,16 +370,17 @@ class Hardware:
             code = self.exit_code = 71
         self.process=None
         if code==0 or 10<=code<=21:
-            self.stop = ("PDOで運転許可OFF・速度ゼロ確認（電源遮断は未確認）" if self.series or self.kind in (0,1)
+            self.stop = ("PDOで運転許可OFF・速度ゼロ確認（電源遮断は未確認）" if self.series or self.session_motion or self.kind in (0,1)
                          else "PDOで無効・速度ゼロ確認")
         else:
             self.stop = "停止未確認"
         self.blocked = self.stop=="停止未確認"
+        pre=self.signal["pre"] if self.series else 1000
         ok = code==0 and not self.cancelled and len(self.rows)==self.target_count and all(
             row[0]==i and row[6]==self.model["communication"]["setup"]["mode"]["value"] and not row[7] and row[8]>0 and
             (self.kind!=0 or (row[4]==0 and (row[5]&0x4f==0x40 or row[5]&0x6f==0x21))) and
             (self.kind!=1 or ((row[5]&0x6f)==0x27 and row[2]==self.rows[0][2])) and
-            (not self.series or (row[5]&0x6f)==0x27 or (i<self.signal["pre"] and (row[5]&0x6f)==0x23)) and
+            (not (self.series or self.session_motion) or (row[5]&0x6f)==0x27 or (i<pre and (row[5]&0x6f)==0x23)) and
             (not i or row[1]>self.rows[i-1][1]) for i,row in enumerate(self.rows))
         self.message = "計測完了" if ok else ERRORS.get(code,"中断またはデータ不完全")
         self.meta.update(status="MEASURED" if ok else "ABORTED",exit_code=code,
@@ -323,9 +410,14 @@ class Hardware:
                 start = self.rows[0][3]
                 self.rest_reference = dict(start=start, travel=max(abs(row[3]-start) for row in self.rows),
                                            span=self.summary["span"], speed=self.summary["speed"])
+        if self.kind==1:
+            self.hold_result=(dict(position=self.rows[-1][3],span=self.summary["span"],limits=self.current_limits(),
+                                   run_id=self.run_id) if ok else None)
         if self.kind==1 and self.hold_index<len(HOLD_COUNTS)-1:
             self.passed=0
         else:
             self.passed=self.kind if ok else min(self.passed,self.kind-1)
+        if ok and self.session_motion and not self.series and not self.experiment_problem():
+            self.suggestions=suggested_conditions(self)
         r.state="RESULT" if ok else "ABORTED"
         r.revision=uuid.uuid4().hex

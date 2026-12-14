@@ -49,3 +49,7 @@ START系要求でワーカーを生成する前に拒否した場合、Cは ok=f
 工程04〜18のみ使用します。従来の種別2の args と confirmed に加え、motion_confirmed と signal が必要です。Cは移動プロファイルと追加許可、絶対上下限、指令加速度、分解能を検査します。args の移動量は既存プロファイル照合用です。実際の指令には signal から生成した軌道を使用します。Hold用の一時設定を流用しません。
 
 signal の shape は0〜5で Hold、Step、Ramp、Sine、Chirp、Triangle の順です。pre、duration、post、rise は1 ms単位、amplitude はpulse、rate はpulse/s、f0_mhz と f1_mhz はmHz、cycles は往復数です。lower、upper、accel、resolution、serial を照合し、波形を事前計算します。既存の波形フレーム形式、監視通信、停止処理を維持し、受信上限は pre + duration + post 点です。
+
+## ブラウザ承認の移動試験
+
+START_SESSION_MOVE は工程03専用の1秒静止、1秒移動、2秒保持です。START_SESSION_SIGNAL は拡張試験用です。いずれも種別2の引数と motion_profile、signal、motion_confirmed が必要です。専用プロファイルに機種ID、指令分解能、シリアル、移動量・各上限と明示の allow_motion を含めます。拡張にはさらに allow_characterization が必要です。C側は試験ごとに照合し、既存の移動用ファイルの上書きを拒否します。保持専用の START_SESSION_HOLD から移動は要求できません。

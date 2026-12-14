@@ -95,6 +95,30 @@ def test_linux_daemon(tmp_path,monkeypatch):
         assert result==0 and len(rows)==500 and not engine.invalid
         with pytest.raises(Conflict,match="CONFIG"):
             open_run(uuid.uuid4().hex,config)
+        motion=profile|dict(move_pulses=3,serial=0,allow_motion=True,allow_characterization=False,
+            min_position_pulses=-80,max_position_pulses=80,max_acceleration_pps2=18)
+        plan=dict(shape=1,pre=1000,duration=2000,post=1000,rise=1000,cycles=1,amplitude=3,
+                  rate=0,f0_mhz=0,f1_mhz=0,lower=-80,upper=80,accel=18,serial=0,resolution=10000)
+        def move(p,s,extended=False):
+            return Engine(session,uuid.uuid4().hex,[2,3,80,800,16],backend="mock",
+                          motion_profile=p,signal_plan=s,extended=extended)
+        for p,s in ((motion|dict(allow_motion=False),plan),(motion,plan|dict(amplitude=4)),
+                    (motion,plan|dict(serial=1)),(motion,plan|dict(lower=-81))):
+            with pytest.raises(Conflict,match="CONFIG"):
+                move(p,s)
+        with pytest.raises(Conflict,match="CONFIG"):
+            move(motion,plan,True)
+        engine=move(motion,plan)
+        rows=[]
+        reader=threading.Thread(target=engine.read,args=(rows,),daemon=True)
+        reader.start()
+        for _ in range(500):
+            result=engine.poll()
+            if result is not None:
+                break
+            time.sleep(.01)
+        reader.join(2)
+        assert result==0 and len(rows)==4000 and rows[-1][2]-rows[0][2]==3
         engine=open_run(run)
         engine.control.close()
         engine.wave.settimeout(2)

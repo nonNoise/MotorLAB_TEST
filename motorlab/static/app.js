@@ -354,9 +354,9 @@ function renderHardware(s){
       /allow_enable|pulses_per_rev|max_/.test(h.problem);
     const hold=h.kind===1, seconds=h.target_count/1000;
     const more=hold && s.hardware_state==='RESULT' && h.hold_index<h.hold_counts.length-1;
-    const next=guide?'下の4つの手順で機器設定を準備してください。':blocked|| (busy?'処理中…':s.hardware_state==='SETUP'?'下の条件を確認し、OKを押してください。':
+    const next=h.kind===0&&s.hardware_state==='SETUP'&&!blocked?'無負荷・固定・独立停止を確認して、通信試験を開始してください。':h.kind===2&&h.session_hold&&h.motion_candidate?.values&&s.hardware_state==='SETUP'?'移動条件の候補を確認してください。まだ運転しません。':guide?'下の4つの手順で機器設定を準備してください。':blocked|| (busy?'処理中…':s.hardware_state==='SETUP'?'下の条件を確認し、OKを押してください。':
       s.hardware_state==='READY'?'確認完了。下の開始ボタンで試験を開始します。':
-      more?'停止確認済み。波形と実機の状態を確認し、異音・振動・意図しない動きがあれば次へ進まないでください。':
+      more?'停止確認済み。実機と波形を確認して03へ進めます。保持時間の延長は任意です。':
       s.hardware_state==='RESULT'&&h.kind<h.names.length-1?'計測完了。次の試験を選択できます。':h.message);
     hardwareKey=key;
     panel.innerHTML=`<div class="eyebrow">${esc(h.model_ref?.asset||'DUT')} · IgH / CSP</div>
@@ -366,8 +366,8 @@ function renderHardware(s){
       <strong>${esc(next)}</strong>
       ${h.rejection?`<p role="alert">${esc(h.rejection)}</p>`:''}
       ${h.hold_candidate?'<p>以前の保持設定は入力候補です。工程02で実機値と上限を確認して「今回の試験に反映」を押してください。</p>':''}
-      <div>機器設定　<code>${h.session_hold?'今回の工程02に反映済み':esc(s.discovery?.profile||'未指定')}</code></div>
-      ${h.kind===2&&h.session_hold?'<p>今回の設定は現在位置保持専用です。相対移動は許可されていません。</p>':''}
+      <div>機器設定　<code>${h.session_motion?'今回の移動条件を反映済み':h.session_hold?'今回の工程02に反映済み':esc(s.discovery?.profile||'未指定')}</code></div>
+      ${h.kind===2&&h.session_hold?'<p>移動条件の確認と承認が必要です。</p>':''}
       <div>Pythonの接続先　<code>${esc(h.socket_path)}</code></div>
       ${!guide&&!running&&blocked&&!h.blocked?'<button type="button" id="hw-refresh" class="button secondary">状態を再確認</button>':''}
     </div>
@@ -380,12 +380,14 @@ function renderHardware(s){
     <details id="hold-editor" hidden><summary>今回の工程02の設定を変更する</summary><div id="hold-guide" class="hold-guide"></div></details>
     <p>無負荷専用。通信試験ではOPへ移行し、制御語をゼロに保ちます。電圧がかかっている場合があります。独立した非常停止を用意してください。</p>
     ${hold&&!guide&&h.effective_limits?holdTable(h.profile,h.staged,h.hold_index):''}
-    ${h.kind&&!guide?`<p>${h.kind===2&&!h.series?'移動量 '+esc(h.profile.move_pulses??'未設定')+' pulse ／ ':''}1回転 ${esc(h.profile.pulses_per_rev??'未設定')} pulse<br>
+    ${h.kind&&!guide&&!(h.kind===2&&h.session_hold)?`<p>${h.kind===2&&!h.series?'移動量 '+esc(h.profile.move_pulses??'未設定')+' pulse ／ ':''}1回転 ${esc(h.profile.pulses_per_rev??'未設定')} pulse<br>
     ${hold&&h.staged?'設定ファイルの最大値 ／ ':''}移動上限 ${esc(h.profile.max_travel_pulses??'—')} pulse ／ 速度上限 ${esc(h.profile.max_velocity_pps??'—')} pulse/s ／ 偏差上限 ${esc(h.profile.max_following_pulses??'—')} pulse</p>` : ''}
     ${h.run_id&&!h.blocked?`<p>${esc(h.message)} · ${esc(h.stop)}</p>`:''}
+    <details id="motion-editor" hidden></details>
     <div id="experiment"></div><div id="hw-data" class="state-detail"></div><div id="hw-controls" class="backend-controls"></div>
     <p id="hw-links"></p><div id="hw-plot"></div>`;
     experimentPanel(h,s);
+    motionEditor(h,s);
     if(hold&&s.hardware_state==='SETUP'&&!h.blocked&&online&&s.can_control){
       const editor=$('hold-editor');
       editor.hidden=false;
@@ -416,10 +418,12 @@ function renderHardware(s){
     });
     if(guide)$('hw-controls').hidden=true;
     else if(running)add('hw-controls','■ 停止を要求','stop',false,{},'danger');
+    else if(s.hardware_state==='SETUP'&&h.kind===0)add('hw-controls','無負荷・固定・独立停止を確認し、PDO通信試験開始（励磁指令なし）','start_communication',!!h.problem);
     else if(s.hardware_state==='SETUP')add('hw-controls','無負荷・固定・独立停止・試験条件を確認しました・OK','hw_confirm',!!h.problem);
     else if(s.hardware_state==='READY')add('hw-controls',hold?`励磁して現在位置を保持・${seconds}秒の試験開始`:h.kind?'励磁して実機試験開始':'PDO通信試験開始（励磁指令なし）','hw_start',!!h.problem);
     else {
-      if(more)add('hw-controls',`結果を確認・次の${h.hold_counts[h.hold_index+1]/1000}秒を準備`,'next_hold',!!h.problem);
+      if(more)add('hw-controls','保持結果を確認・03の移動準備へ','finish_hold',!!h.problem);
+      if(more)add('hw-controls',`任意・次の${h.hold_counts[h.hold_index+1]/1000}秒を準備`,'next_hold',!!h.problem);
       if(h.series){
         if(s.hardware_state==='RESULT'&&h.series.index+1<h.series.plans.length&&(h.series.recipe!=='identify'||h.series.candidate))
           add('hw-controls','停止・結果を確認して次の点を準備','next_point',!!h.problem);

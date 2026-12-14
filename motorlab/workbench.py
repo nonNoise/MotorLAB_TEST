@@ -45,8 +45,8 @@ class WorkbenchRunner(DemoRunner):
                 confirm(plan,payload)
                 base=self.preview.base_profile
                 self.action(client,"setup_confirm",payload)
-                if not self.hw or self.hw.base_profile!=base or self.hw.ref["scan"]!=plan["scan"]:
-                    raise Conflict("設定または接続変更。工程00から再確認してください。")
+                if not self.hw or self.hw.base_profile!=base or not self.hw.ref or self.hw.ref["scan"]!=plan["scan"]:
+                    raise Conflict(self.discovery.get("message") if not self.discovery["ok"] else "設定または接続変更。工程00から再確認してください。")
                 self.automatic=Batch(self,plan)
                 self.automatic.start(self)
                 return self.snapshot(client)
@@ -115,6 +115,7 @@ class WorkbenchRunner(DemoRunner):
                 # Re-read at OK: an old successful scan cannot authorize progression.
                 if action=="discover":
                     self.turn_result=None
+                changed=False
                 prior = self.discovery
                 self.discovery = probe_demo() if self.backend == "demo" else probe_igh()
                 self.discovery = dict(self.discovery)
@@ -123,6 +124,33 @@ class WorkbenchRunner(DemoRunner):
                         if len(prior["devices"])!=1 or identity(prior)!=identity(self.discovery):
                             self.preview=None
                             self.discovery.update(ok=False,code="CHANGED",message="機器変更を検出。再スキャンしてください。")
+                        elif prior["inventory"][0].get("detailed"):
+                            old=prior["inventory"][0]
+                            try:
+                                refs=inventory(self.root,self.discovery,old["label"],verify=old)
+                            except OSError as exc:
+                                refs=[]
+                                self.discovery.update(ok=False,code="SAVE",message=f"スキャン保存失敗 {exc}")
+                            self.discovery["inventory"]=refs
+                            if len(refs)!=1 or not refs[0]["detailed"]:
+                                if self.discovery["ok"]:
+                                    self.discovery.update(ok=False,code="SCAN",message="設定の再読取に失敗しました。")
+                            else:
+                                fresh=refs[0]
+                                changed=fresh["scan"]!=old["scan"]
+                                if changed and self.turn_result and self.turn_result["scan"]==old["scan"]:
+                                    # Hand turning intentionally changes 6064. Require the new
+                                    # endpoint and every other object to match the reviewed scan.
+                                    def without_position(ref):
+                                        detail=ref["details"].copy()
+                                        detail["sdo_objects"]=dict(detail.get("sdo_objects",{}))
+                                        detail["sdo_objects"].pop("6064:00",None)
+                                        return detail
+                                    if (old["template_sha256"]==fresh["template_sha256"] and
+                                            fresh["settings"].get("position_pulse")==self.turn_result["end"]["position"]["value"] and
+                                            without_position(old)==without_position(fresh)):
+                                        changed=False
+                                        self.turn_result=dict(self.turn_result,original_scan=old["scan"],scan=fresh["scan"])
                         else:
                             self.discovery["inventory"]=prior["inventory"]
                     else:
@@ -135,6 +163,11 @@ class WorkbenchRunner(DemoRunner):
                 self.preview = Hardware() if self.backend=="igh" and self.discovery["ok"] else None
                 if self.preview and self.discovery.get("inventory"):
                     self.preview.scanned=self.discovery["inventory"][0]["settings"]
+                if changed:
+                    self.turn_result=None
+                    self.discovery.update(ok=False,code="SETTINGS_CHANGED",
+                        message="工程00で設定値・位置または読取状態の変化を検出しました。最新値を表示しています。停止を確認して再スキャンしてください。")
+                    self.preview=None
                 if action=="discover" and self.preview:
                     self.fixtures=registry(self.root)
                     fid=payload.get("fixture_id","")

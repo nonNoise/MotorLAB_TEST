@@ -11,6 +11,18 @@ from .runner import Conflict
 SEARCH={"step":"rotation_detected","start":"rotation_detected","stable":"stable"}
 MAX_EXTRA=5
 MAX_SECONDS=1200
+SPEED_STAGES=5
+
+
+def speed_rates(start,limit):
+    # Keep the full +10% stability band strictly below the trip threshold.
+    top=(10*limit-1)//11
+    if not start or start>top:
+        return []
+    rates=[start]
+    while rates[-1]<top and len(rates)<SPEED_STAGES:
+        rates.append(min(top,rates[-1]+max(1,rates[-1]//2)))
+    return rates
 
 
 def previous(root,ref,plan):
@@ -41,6 +53,8 @@ class Adaptive:
         self.reason="今回のスキャンに基づく静止確認"
         self.observed={}
         self.extended_identification=False
+        self.best_speed=None
+        self.speed_end=None
 
     def conditions(self,h,c):
         key=c["key"]
@@ -64,9 +78,12 @@ class Adaptive:
                     if len(points)<2:
                         points=sorted(set([floor,h.profile["move_pulses"]]))
                     self.reason="起動探索と分解能から定速観測時間を決定"
-            if key=="speed" and "stable" in self.minimum:
-                points=sorted(set(points+[self.minimum["stable"]]))
-                self.reason="今回の安定速度を速度掃引点に追加"
+            if key=="speed":
+                points=speed_rates(self.minimum.get("stable"),h.profile["max_velocity_pps"])
+                if len(points)<2:
+                    self.speed_end="安定速度未確定または承認範囲内に昇速余地なし"
+                    raise Conflict(self.speed_end)
+                self.reason="今回の最低安定速度から2走ずつ確認して段階昇速"
             cfg["points"]=points
         if key in ("latency","reverse","repeat") and "step" in self.minimum:
             cfg["amplitude"]=self.minimum["step"]
@@ -102,7 +119,7 @@ class Adaptive:
 
     def tune(self,h):
         s=h.series
-        if s["recipe"]=="stable":
+        if s["recipe"] in ("stable","speed"):
             # Each rate gets its own duration. Revalidate the entire signal.
             for p in s["plans"]:
                 rate=p["point"]
@@ -110,10 +127,12 @@ class Adaptive:
                 span=max(span,s["config"]["window"])
                 cfg=dict(s["config"],duration=2*p["signal"]["rise"]+3*span)
                 # Validate this point directly without assuming its neighbours fit.
-                recipe=next(c for c in choices(h.model) if c["key"]=="stable")
+                recipe=next(c for c in choices(h.model) if c["key"]==s["recipe"])
                 cfg.update(rate=rate,points=[])
                 tuned=validate_plan(h,dict(recipe,sweep=None),cfg,p["signal"]["serial"])
                 p.update(tuned["plans"][0],point=rate,speed_window=span)
+        if s["recipe"]=="speed":
+            s["plans"]=[trial for p in s["plans"] for trial in (p,deepcopy(p))]
         if s["recipe"]=="accel":
             s["plans"].reverse()  # long rise first, then higher acceleration
 
@@ -138,6 +157,28 @@ class Adaptive:
             for metric in ("mean_pps","measured_accel_pps2","measured_decel_pps2"):
                 if m.get(metric) is not None:
                     self.observed[metric]=max(self.observed.get(metric,0),abs(m[metric]))
+        if key=="speed":
+            if m.get("stable") is not True or m.get("rotation_detected") is not True:
+                self.speed_end="安定回転を確認できないため昇速終了"
+                raise Conflict(self.speed_end)
+            if s["index"]%2==0:
+                self.reason="同じ回転数で再現性を確認"
+                return
+            last=s["results"][-2]
+            rate=m["point"]
+            if (last["point"]!=rate or last.get("stable") is not True or
+                    abs(last["mean_pps"]-m["mean_pps"])>rate*s["config"]["tolerance"]/100):
+                self.speed_end="定速区間の再現性不足"
+                raise Conflict(self.speed_end)
+            rev=h.profile["pulses_per_rev"]
+            mean=(last["mean_pps"]+m["mean_pps"])/2
+            self.best_speed=dict(target_pps=rate,target_rpm=rate*60/rev,
+                                 measured_pps=mean,measured_rpm=mean*60/rev,
+                                 runs=[last["run_id"],m["run_id"]])
+            self.reason="2走の安定を確認。承認範囲内の次の速度へ"
+            if s["index"]+1==len(s["plans"]):
+                self.speed_end="計画した速度範囲を完了"
+            return
         if key not in SEARCH:
             return
         flag=SEARCH[key]

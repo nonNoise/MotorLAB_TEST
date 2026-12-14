@@ -337,7 +337,7 @@ function renderCommissioning(s){
     $('auto-range').textContent=m?
       `01 通信 → 02 保持 → 03 微小移動 → 04〜18 対応試験・同定。繰り返し励磁し、正逆に動きます。スキャン位置 ${m.center} pulse から ±${m.budget} pulse（約 ±${(360*m.budget/m.pulses_per_rev).toFixed(3)}°）内。1回の移動上限 ${m.max_travel_pulses} pulse、速度 ${m.max_velocity_pps} pulse/s、指令加速度 ${m.max_acceleration_pps2} pulse/s²、偏差 ${m.max_following_pulses} pulse。分解能から計算した試験案です。設備の許容範囲を確認できない場合は開始しないでください。ブラウザを開いたまま監視してください。`:
       '01 通信確認のみ。励磁指令なし。02以降を省略します。'+plan.reason;
-    if(m)$('auto-range').textContent+=' 安定判定は速度差10%以内、独立検証は R² 0.90 以上。追加は最大5点、次の計測開始は20分以内。';
+    if(m)$('auto-range').textContent+=` 工程10は最大 ${plan.speed_ceiling_rpm.toFixed(5)} rpm まで、各段階2走。安定判定は速度差10%以内、独立検証は R² 0.90 以上。追加は最大5点、次の計測開始は20分以内。`;
     $('auto-start').textContent=m?'表示範囲を設備と照合し承認・OK → AUTO 計測開始':'固定・停止手段を確認して OK → 通信のみ計測';
     $('auto-start').onclick=()=>action('auto_start',{auto_token:plan.token,fixture_confirmed:$('physical-ok').checked,isolation_confirmed:$('isolation-ok').checked,limits_confirmed:!!m});
   }
@@ -400,6 +400,7 @@ function renderHardware(s){
       hardwareKey=key;
       const c=a.conditions||{};
       const params=c.duration?`振幅 ${c.amplitude} pulse ／ 速度指令 ${c.rate} pulse/s ／ 信号 ${c.duration} ms ／ ${c.f0_mhz} → ${c.f1_mhz} mHz`:`${c.samples} samples`;
+      const rpm=c.rate&&c.resolution?(c.rate*60/c.resolution).toFixed(5):null;
       const next=h.series&&h.series.index+1<h.series.plans.length?'同じ試験の次の点':a.next;
       panel.innerHTML=`<h2>${esc(a.message)}</h2>
         <progress value="${a.completed?a.step:a.step-1}" max="18"></progress> 工程 ${a.step} / 18 · ${esc(a.fixture?.name||'無負荷')}
@@ -410,6 +411,9 @@ function renderHardware(s){
         '<p id="auto-final">モデル検証　'+esc(({VALIDATED:'合格',REJECTED:'不合格'})[a.identification]||'未検証')+'　<a href="/api/runs/'+a.id+'/summary.json">結果一覧 JSON ↓</a></p>'}
         ${!a.active&&!a.completed&&h.run_id&&h.exit_code!=null&&!h.save_error?`<p>中断時の記録　<a href="/api/runs/${h.run_id}/result.json">診断 JSON</a> · <a href="/api/runs/${h.run_id}/samples.csv">波形 CSV</a></p>`:''}
         <p id="hw-data"></p><div id="hw-plot"></div>
+        ${a.step===10&&rpm?`<p>速度指令 ${rpm} rpm ／ 同一速度で ${h.series.index%2+1} 走目</p>`:''}
+        <p><strong>確認済み最高安定回転数　${a.best_speed?a.best_speed.measured_rpm.toFixed(5)+' rpm':'未確定'}</strong>
+        ${a.best_speed?'（指令 '+a.best_speed.target_rpm.toFixed(5)+' rpm・定速部2走平均）':''} ${esc(a.speed_end||'')}</p>
         <p>実測ピーク　区間平均速度 ${a.measured_peaks.mean_pps?.toFixed(2)??'未取得'} pulse/s ／ 加速 ${a.measured_peaks.measured_accel_pps2?.toFixed(2)??'未取得'} ／ 減速 ${a.measured_peaks.measured_decel_pps2?.toFixed(2)??'未取得'} pulse/s²</p>
         <p>再現した最小値　移動 ${a.minimum.step??'未確定'} pulse ／ 起動 ${a.minimum.start??'未確定'} pulse/s ／ 安定 ${a.minimum.stable??'未確定'} pulse/s</p>
         ${!a.active&&a.identification==='VALIDATED'?'<p>ゲイン '+esc(a.required.gain)+' ／ 時定数 '+esc(a.required.time_constant)+' s ／ むだ時間 '+esc(a.required.delay)+' s</p>':''}

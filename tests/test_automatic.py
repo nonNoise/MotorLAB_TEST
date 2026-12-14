@@ -94,6 +94,12 @@ def test_auto_all_and_reuse(rig):
     assert result["minimum"]["step"]==3
     assert result["minimum"]["start"]==3
     assert result["minimum"]["stable"]==3
+    speeds=[x for x in result["history"] if x["label"].startswith("10 ")]
+    assert [x["conditions"]["rate"] for x in speeds]==[3,3,4,4,6,6,9,9,10,10]
+    assert result["best_speed"]["runs"]==[x["run"] for x in speeds[-2:]]
+    assert result["best_speed"]["target_rpm"]==pytest.approx(.06)
+    assert result["best_speed"]["measured_rpm"]==pytest.approx(.06,rel=.1)
+    assert result["speed_end"]=="計画した速度範囲を完了"
     assert 0<result["extra"]<=5
     assert result["required"]["discrete_model"] is None
     assert len({x["label"] for x in result["history"]})==18
@@ -198,3 +204,40 @@ def test_reject_changed_profile_and_stale_confirmations(rig):
     b.r.hw.base_profile["allow_enable"]=True
     b.tick()
     assert b.calls==[0] and b.r.state=="ABORTED"
+
+
+@pytest.mark.parametrize("address,value",[("0x2302",20000),("0x230C",None),("0x6064",-1)])
+def test_confirm_refreshes_and_invalidates_changed_settings(rig,address,value):
+    old=rig.r.auto_offer["scan"]
+    if value is None:
+        del rig.sdo[address]
+    else:
+        rig.sdo[address]=value
+    with pytest.raises(Conflict,match="変化"):
+        rig.start()
+    assert not rig.calls and not rig.r.setup_complete
+    assert rig.r.discovery["inventory"][0]["scan"]!=old
+    assert not rig.r.auto_offer
+    rig.act("discover")
+    if value is None:
+        assert not rig.r.auto_offer["motion"]
+    elif address=="0x2302":
+        assert rig.r.auto_offer["motion"]["pulses_per_rev"]==value
+    else:
+        assert rig.r.auto_offer["motion"]["center"]==value
+
+
+def test_failed_second_run_keeps_previous_speed(rig):
+    rig.start()
+    r=rig.r
+    for _ in range(75):
+        if r.hw.process and r.automatic.step==10 and r.hw.series["index"]==3:
+            break
+        rig.tick()
+    assert r.automatic.adaptive.best_speed["target_pps"]==3
+    r.hw.reader.join()
+    r.hw.rows[:]=[row[:3]+(0,)+row[4:] for row in r.hw.rows]
+    rig.tick()
+    assert r.state=="ABORTED" and not r.automatic.active
+    assert r.automatic.view()["best_speed"]["target_pps"]==3
+    assert r.automatic.view()["speed_end"]

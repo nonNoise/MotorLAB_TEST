@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from .characterize import choices
 from .hardware import COMMAND_MIN, COMMAND_MAX, LIMIT_KEYS
 from .runner import Conflict, write_json
-from .adaptive import Adaptive, previous
+from .adaptive import Adaptive, previous, SPEED_STAGES, speed_rates
 from .fixtures import check_limits, registry
 from .models import asset_folder
 
@@ -57,7 +57,10 @@ def offer(hw, report, fixture=None):
     # Reserve cumulative displacement for each non-returning trajectory.
     budget=travel+a+4*travel+7*q*4
     for c in choices(hw.model):
-        if c["shape"]=="Ramp":
+        if c["key"]=="speed" and c["supported"]:
+            # Reserve both runs at each stage before presenting the approval.
+            budget+=2*SPEED_STAGES*travel
+        elif c["shape"]=="Ramp":
             budget+=7*q*(2 if c["sweep"] else 1)
         if c["shape"]=="Step":
             budget+=a*(3 if c["sweep"] else 1)
@@ -77,6 +80,7 @@ def offer(hw, report, fixture=None):
             if (value<entry["value"] if key=="min_position" else value>entry["value"]):
                 return dict(plan,motion=None,reason="実機設定範囲外 "+key)
     plan["resolution"]=res
+    plan["speed_ceiling_rpm"]=speed_rates(a,limits["max_velocity_pps"])[-1]*60/rev
     if fixture:
         try:
             check_limits(fixture,plan["motion"],ref["key"])
@@ -120,6 +124,7 @@ class Batch:
                     step=self.step,completed=self.completed,conditions=self.conditions,
                     next=nxt if self.plan["motion"] else "結果保存",last_run=self.last_run,
                     decision=self.adaptive.reason,minimum=self.adaptive.minimum.copy(),
+                    best_speed=self.adaptive.best_speed,speed_end=self.adaptive.speed_end,
                     measured_peaks=self.adaptive.observed.copy(),extra=self.adaptive.extra,
                     required=self.required,missing=[k for k,v in self.required.items() if v is None],
                     fixture=self.plan["fixture"],
@@ -136,6 +141,8 @@ class Batch:
             write_json(archive/(self.id+".json"),data)
 
     def finish(self,r,message,failed=False):
+        if failed and self.step==10 and not self.adaptive.speed_end:
+            self.adaptive.speed_end=message
         if failed:
             self.coverage[self.label]="interrupted"
         self.termination="interrupted" if failed else "communication_only" if not self.plan["motion"] else (
@@ -237,14 +244,16 @@ class Batch:
                 c=self.queue.pop(0)
                 name=f'{18-len(self.queue):02} '+c["name"]
                 key=c["key"]
+                if key=="speed":
+                    name="10 段階昇速・最高安定回転数"
                 if key=="accel":
                     name+="・減速・速度ステップ応答（加速度制限付き）"
                 if key not in h.suggestions:
                     self.coverage[name]="restricted" if c["supported"] else "unsupported"
                     self.skipped.append(name+(" ／ 承認範囲内で条件を生成できません" if c["supported"] else " ／ 非対応"))
                     continue
-                cfg=self.adaptive.conditions(h,c)
                 try:
+                    cfg=self.adaptive.conditions(h,c)
                     h.prepare_experiment(cfg,device)
                     self.adaptive.tune(h)
                 except Conflict as exc:

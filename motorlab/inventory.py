@@ -110,7 +110,7 @@ def read_details(tool,device,model,deadline,only=None):
     return details
 
 
-def inventory(root,report,label=""):
+def inventory(root,report,label="",*,verify=None):
     refs=[]
     deadline=time.monotonic()+12
     for dev in report.get("devices",[]):
@@ -125,6 +125,14 @@ def inventory(root,report,label=""):
         if report.get("executable") and report.get("exit_code")==0:
             details=read_details(report["executable"],device,model,deadline)
         tag=label if len(report["devices"])==1 else ""
+        # The second read verifies the immutable scan. Avoid a phantom new
+        # anonymous device when the exact settings and model still match.
+        if verify and len(report["devices"])==1 and model and details:
+            from .models import fingerprint
+            if (verify["template_sha256"]==fingerprint(model) and
+                    verify["details"]==details.get("communication")):
+                refs.append(verify)
+                continue
         try:
             ref=record_scan(root,device,label=tag,details=details)
         except (ValueError,KeyError,TypeError) as exc:

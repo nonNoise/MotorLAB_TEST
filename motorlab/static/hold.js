@@ -179,6 +179,7 @@ function setupProfile(s,pending){
   node.dataset.key=key;
   node.innerHTML=`<h3>工程02の初期設定（任意）</h3>
     <p>現在の設定　${h.session_hold?'今回の試験に反映済み':esc(s.discovery.profile)} ／ ${h.enabled?'励磁許可あり':'励磁許可なし'}</p>
+    ${h.hold_candidate?"<p>以前の保持設定は入力候補です。実機値と上限を確認し、「今回の試験に反映」を押してください。C側で同じファイルを指定する必要はありません。</p>":""}
     ${holdTable(h.profile,h.staged)}
     <p>${h.session_hold?'設定は反映済みです。「確認完了・OK」で工程01へ進んでください。00からやり直すと解除されます。':'設定せずに「確認完了・OK」で工程01へ進めます。工程02の直前でも設定できます。'}</p>
     <details><summary>${h.session_hold?'今回の設定を変更する':'1回転のパルス数・監視上限を設定する'}</summary>

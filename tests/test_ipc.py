@@ -110,3 +110,22 @@ def test_linux_daemon(tmp_path,monkeypatch):
                    "[RESULT] exit=10", "DUPLICATE_OR_IO", "[STOP]"):
         assert marker in logs, logs
     assert "HEARTBEAT" not in logs
+
+
+@pytest.mark.parametrize("cmd,status,refused",[("START_RUN",-1,True),("START_SESSION_HOLD",-1,True),
+                                               ("HEARTBEAT",-1,False),("START_RUN",0,False)])
+def test_config_ack_only_for_explicit_start_rejection(cmd,status,refused):
+    from motorlab.ipc import StartRejected
+    class Control:
+        def sendmsg(self,buffers,anc):
+            self.request=json.loads(buffers[1])
+        def recv(self,n):
+            body=json.dumps(dict(version=1,request_id=self.request["request_id"],ok=False,
+                                 code="CONFIG_NO_PROFILE",data=dict(exit_code=status))).encode()
+            return len(body).to_bytes(4,"big")+body
+    engine=Engine.__new__(Engine)
+    engine.session=engine.run="test"
+    engine.control=Control()
+    with pytest.raises(Conflict) as exc:
+        engine.request(cmd,dict(args=[1]))
+    assert isinstance(exc.value,StartRejected)==refused

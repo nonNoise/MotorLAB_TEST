@@ -40,6 +40,10 @@ AF_UNIX SOCK_SEQPACKET、1サンプル96バイト、little-endian。先頭16バ�
 
 CONFIGURE、ARM等の独立コマンド、イベント購読、障害後のログ復元は未実装です。Jansson 2.14系（MIT、Debianのlibjansson-dev）でJSONを解析します。Linuxでは `make check` が専用mockdを起動し、IgHをリンクせず通信と停止を検証します。
 
+## 開始前の設定拒否
+
+START系要求でワーカーを生成する前に拒否した場合、Cは ok=false、exit_code=-1 と CONFIG 系の理由コードを返します。Pythonは要求ID・プロトコル版・応答内容が一致する場合だけ開始前拒否として記録し、調整確認を失効させます。通信断やタイムアウトは停止未確認のまま扱います。
+
 ## START_SIGNAL
 
 工程04〜18のみ使用します。従来の種別2の args と confirmed に加え、motion_confirmed と signal が必要です。Cは移動プロファイルと追加許可、絶対上下限、指令加速度、分解能を検査します。args の移動量は既存プロファイル照合用です。実際の指令には signal から生成した軌道を使用します。Hold用の一時設定を流用しません。

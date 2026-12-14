@@ -305,3 +305,45 @@ def test_reference_uses_measured_rest_and_clears_on_failure(bench):
     r.hw.process.code=14
     r.tick()
     assert r.hw.rest_reference is None
+
+
+def test_saved_hold_requires_fresh_browser_confirmation(bench,tmp_path,monkeypatch):
+    r,act=bench
+    old=PROFILE|dict(move_pulses=None,staged_hold_limits=True)
+    path=tmp_path/"hold.json"
+    path.write_text(json.dumps(old))
+    monkeypatch.setenv("MOTORLAB_DEVICE_PROFILE",str(path))
+    act("setup_reset")
+    preview=act("discover")["hold_setup"]
+    assert preview["hold_candidate"] and not preview["enabled"]
+    act("setup_confirm")
+    act("hw_confirm")
+    act("hw_start")
+    r.hw.reader.join()
+    r.tick()
+    act("hw_select",step=1)
+    with pytest.raises(Conflict):
+        act("hw_confirm")
+    act("apply_hold",hold=old|dict(fixture_checked=True,limits_checked=True,pa002=2))
+    act("hw_confirm")
+    act("hw_start")
+    assert r.hw.process.hold_profile==r.hw.profile
+    assert not r.hw.hold_candidate and r.hw.session_hold
+    assert json.loads(path.read_text())==old
+    r.hw.reader.join()
+    r.tick()
+    assert r.state=="RESULT"
+
+
+def test_config_rejected_before_worker_requires_new_ok(bench):
+    r,act=bench
+    act("hw_confirm")
+    with patch("motorlab.hardware.Engine",side_effect=hardware.StartRejected("CONFIG_WAVE","START_RUN",0)):
+        with pytest.raises(Conflict,match="試験未開始"):
+            act("hw_start")
+    assert not r.hw.blocked and not r.acks and r.state=="SETUP"
+    assert "CONFIG_WAVE" in r.hw.info()["rejection"]
+    assert r.hw.stop=="試験未開始"
+    assert json.loads((r.hw.folder/"result.json").read_text(encoding="utf8"))["status"]=="REJECTED"
+    with pytest.raises(Conflict):
+        act("hw_start")

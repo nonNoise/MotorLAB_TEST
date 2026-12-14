@@ -27,6 +27,38 @@ def decode(packet, expected):
     return tuple(values)
 
 
+CONFIG_REASONS = {
+    "CONFIG": "旧Cエンジンが設定を拒否しました。詳細は未取得です。Cを更新・再起動してください。",
+    "CONFIG_WAVE": "波形転送用ソケットの形式が不正です。",
+    "CONFIG_CONFIRM": "開始確認がありません。",
+    "CONFIG_ARGS": "試験種別・引数・サンプル数が不正です。",
+    "CONFIG_HOLD": "保持専用設定が不正です。移動指令は許可されません。",
+    "CONFIG_IDENTITY": "機種または識別値がCの機種モデルと一致しません。",
+    "CONFIG_NO_PROFILE": "C側の機器設定が未指定です。",
+    "CONFIG_PROFILE_READ": "C側の設定ファイルを開けないか、JSONが不正です。",
+    "CONFIG_ENABLE": "C側の励磁許可がありません。",
+    "CONFIG_RESOLUTION": "C側の指令分解能が設定範囲外です。",
+    "CONFIG_MOVE": "移動量が未設定・不正またはC側と不一致です。",
+    "CONFIG_TRAVEL": "移動上限が未設定・不正またはC側と不一致です。",
+    "CONFIG_VELOCITY": "速度上限が未設定・不正またはC側と不一致です。",
+    "CONFIG_FOLLOWING": "偏差上限が未設定・不正またはC側と不一致です。",
+    "CONFIG_RANGE": "移動量と上限の組み合わせが不正です。",
+    "CONFIG_SIGNAL": "拡張試験の許可・信号条件・絶対位置・加速度の設定を確認してください。",
+}
+
+
+class StartRejected(Conflict):
+    """Matched negative START acknowledgement, before the C worker was forked."""
+    def __init__(self,code,command,kind):
+        self.code=code
+        hint=""
+        if kind==1:
+            hint=" 工程02の設定を開き、実機値と上限を確認して「今回の試験に反映」を押してください。"
+        elif kind==2:
+            hint=" CとPythonの移動用設定を照合してください。保持専用設定は使用できません。"
+        super().__init__(f"試験未開始 [{code} / {command}] {CONFIG_REASONS[code]}{hint}")
+
+
 class Engine:
     def __init__(self, session, run, args, backend="igh", hold_profile=None, signal_plan=None):
         self.session = session.removeprefix("SESSION-")
@@ -57,6 +89,8 @@ class Engine:
         except (OSError,ValueError,KeyError,TypeError,Conflict) as exc:
             self.control.close()
             self.wave.close()
+            if isinstance(exc,StartRejected):
+                raise
             raise Conflict(f"Cエンジン接続・開始失敗。自動再試行しません。{exc}") from exc
         finally:
             sender.close()
@@ -75,7 +109,12 @@ class Engine:
         if not isinstance(reply,dict) or reply.get("version")!=1 or reply.get("request_id")!=rid:
             raise ValueError("IPC response mismatch")
         if reply.get("ok") is not True:
-            raise Conflict(reply.get("code","IPC error"))
+            code=reply.get("code","IPC error")
+            if (reply.get("ok") is False and code in CONFIG_REASONS and
+                    command in ("START_RUN","START_SESSION_HOLD","START_SIGNAL") and
+                    reply.get("data",{}).get("exit_code")==-1):
+                raise StartRejected(code,command,payload["args"][0])
+            raise Conflict(code)
         return reply["data"]
 
     def read(self, rows):

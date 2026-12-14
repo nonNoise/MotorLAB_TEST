@@ -364,6 +364,8 @@ function renderHardware(s){
     <div id="hw-select" class="backend-controls"></div>
     <div class="diagnosis ${blocked?'failed':'passed'}" role="status">
       <strong>${esc(next)}</strong>
+      ${h.rejection?`<p role="alert">${esc(h.rejection)}</p>`:''}
+      ${h.hold_candidate?'<p>以前の保持設定は入力候補です。工程02で実機値と上限を確認して「今回の試験に反映」を押してください。</p>':''}
       <div>機器設定　<code>${h.session_hold?'今回の工程02に反映済み':esc(s.discovery?.profile||'未指定')}</code></div>
       ${h.kind===2&&h.session_hold?'<p>今回の設定は現在位置保持専用です。相対移動は許可されていません。</p>':''}
       <div>Pythonの接続先　<code>${esc(h.socket_path)}</code></div>

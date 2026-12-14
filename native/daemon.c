@@ -108,53 +108,58 @@ static int parse_signal(json_t *payload,struct excitation *s,int a[6]) {
     a[5]=(int)total;
     return ok;
 }
-static int approved(json_t *args,int a[6],int session_hold,json_t *profile) {
+static const char *config_error(json_t *args,int a[6],int session_hold,json_t *profile) {
     size_t n=json_array_size(args);
-    if (n!=5 && n!=6) return 0;
+    if (n!=5 && n!=6) return "CONFIG_ARGS";
     a[5]=4000;
     for (size_t i=0;i<n;i++) {
         json_t *v=json_array_get(args,i);
-        if (!json_is_integer(v) || json_integer_value(v)>INT_MAX || json_integer_value(v)< -INT_MAX) return 0;
+        if (!json_is_integer(v) || json_integer_value(v)>INT_MAX || json_integer_value(v)< -INT_MAX) return "CONFIG_ARGS";
         a[i]=(int)json_integer_value(v);
     }
-    if ((n==6)!=(a[0]==1) || !valid_samples(a[0],a[5])) return 0;
+    if ((n==6)!=(a[0]==1) || !valid_samples(a[0],a[5])) return "CONFIG_ARGS";
     if (session_hold) {
-        if (a[0]!=1 || a[1]!=0 || !json_is_object(profile)) return 0;
+        if (a[0]!=1 || a[1]!=0 || !json_is_object(profile)) return "CONFIG_HOLD";
         const char *model=json_string_value(json_object_get(profile,"model"));
-        json_int_t rev=json_integer_value(json_object_get(profile,"pulses_per_rev"));
-        if (!model || strcmp(model,PROFILE_ID) || rev<COMMAND_MIN || rev>COMMAND_MAX ||
+        if (!model || strcmp(model,PROFILE_ID) ||
             json_integer_value(json_object_get(profile,"vendor_id"))!=VENDOR ||
             json_integer_value(json_object_get(profile,"product_code"))!=PRODUCT ||
-            json_integer_value(json_object_get(profile,"revision"))!=MODEL_REVISION ||
-            !json_is_boolean(json_object_get(profile,"staged_hold_limits")) ||
-            !json_is_null(json_object_get(profile,"move_pulses"))) return 0;
-    } else if (profile) return 0;
-    if (a[0]==0) return !a[1] && a[2]==INT_MAX && a[3]==INT_MAX && a[4]==INT_MAX;
+            json_integer_value(json_object_get(profile,"revision"))!=MODEL_REVISION) return "CONFIG_IDENTITY";
+        if (!json_is_boolean(json_object_get(profile,"staged_hold_limits")) ||
+            !json_is_null(json_object_get(profile,"move_pulses"))) return "CONFIG_HOLD";
+    } else if (profile) return "CONFIG_ARGS";
+    if (a[0]==0) return !a[1] && a[2]==INT_MAX && a[3]==INT_MAX && a[4]==INT_MAX ? NULL : "CONFIG_ARGS";
     const char *path=getenv("MOTORLAB_DEVICE_PROFILE");
-    if ((!session_hold && !path) || (a[0]!=1 && a[0]!=2)) return 0;
+    if (a[0]!=1 && a[0]!=2) return "CONFIG_ARGS";
+    if (!session_hold && (!path || !*path)) return "CONFIG_NO_PROFILE";
     json_t *p=session_hold?json_incref(profile):json_load_file(path,JSON_REJECT_DUPLICATES,NULL);
-    if (!p) return 0;
+    if (!p) return "CONFIG_PROFILE_READ";
     const char *keys[]={"move_pulses","max_travel_pulses","max_velocity_pps","max_following_pulses"};
-    int ok=json_is_true(json_object_get(p,"allow_enable")) &&
-        json_integer_value(json_object_get(p,"pulses_per_rev"))>=COMMAND_MIN &&
-        json_integer_value(json_object_get(p,"pulses_per_rev"))<=COMMAND_MAX;
-    for (int i=1;i<5;i++) {
-        if (i==1 && a[0]==1) { if (a[i]) ok=0; continue; }
-        json_t *v=json_object_get(p,keys[i-1]);
-        if (!json_is_integer(v) || json_integer_value(v)>INT_MAX || json_integer_value(v)<-INT_MAX) {
-            ok=0;
+    const char *codes[]={"CONFIG_MOVE","CONFIG_TRAVEL","CONFIG_VELOCITY","CONFIG_FOLLOWING"};
+    const char *error=NULL;
+    json_int_t resolution=json_integer_value(json_object_get(p,"pulses_per_rev"));
+    if (!json_is_true(json_object_get(p,"allow_enable"))) error="CONFIG_ENABLE";
+    else if (resolution<COMMAND_MIN || resolution>COMMAND_MAX) error="CONFIG_RESOLUTION";
+    for (int i=1;!error && i<5;i++) {
+        if (i==1 && a[0]==1) {
+            if (a[i]) error="CONFIG_MOVE";
             continue;
         }
-        int expected=(int)json_integer_value(v);
-        if (a[0]==1 && json_is_true(json_object_get(p,"staged_hold_limits"))) {
-            if (expected<1) ok=0;
-            expected=hold_limit(expected,a[5]);
+        json_t *v=json_object_get(p,keys[i-1]);
+        if (!json_is_integer(v) || json_integer_value(v)>INT_MAX || json_integer_value(v)<-INT_MAX) {
+            error=codes[i-1];
+            break;
         }
-        if (expected!=a[i]) ok=0;
+        int expected=(int)json_integer_value(v);
+        if (i>1 && expected<=0) {error=codes[i-1];break;}
+        if (a[0]==1 && json_is_true(json_object_get(p,"staged_hold_limits")))
+            expected=hold_limit(expected,a[5]);
+        if (expected!=a[i]) error=codes[i-1];
     }
     json_decref(p);
-    return ok && a[2]>0 && a[3]>0 && a[4]>0 && abs(a[1])<a[2] &&
-        2LL*abs(a[1])<=a[3] && (a[0]!=2 || a[1]);
+    if (error) return error;
+    if (abs(a[1])>=a[2] || 2LL*abs(a[1])>a[3] || (a[0]==2 && !a[1])) return "CONFIG_RANGE";
+    return NULL;
 }
 
 static void serve(int fd,int listener) {
@@ -193,10 +198,14 @@ static void serve(int fd,int listener) {
             int a[6],pipes[2],type=0;
             socklen_t len=sizeof type;
             if (wave<0 || getsockopt(wave,SOL_SOCKET,SO_TYPE,&type,&len) ||
-                type!=SOCK_SEQPACKET || !json_is_true(json_object_get(payload,"confirmed")) ||
-                !approved(json_object_get(payload,"args"),a,session_hold,json_object_get(payload,"hold_profile")) ||
-                (extended && !parse_signal(payload,&plan,a))) code="CONFIG";
+                type!=SOCK_SEQPACKET) code="CONFIG_WAVE";
+            else if (!json_is_true(json_object_get(payload,"confirmed"))) code="CONFIG_CONFIRM";
             else {
+                const char *error=config_error(json_object_get(payload,"args"),a,session_hold,json_object_get(payload,"hold_profile"));
+                if (error) code=error;
+                else if (extended && !parse_signal(payload,&plan,a)) code="CONFIG_SIGNAL";
+            }
+            if (!strcmp(code,"OK")) {
                 diagnostic("[%s] run=%s kind=%d %s",cmd,run,a[0],
                     a[0]==0?"PDO通信（励磁指令なし）":a[0]==1?"現在位置保持":"相対位置移動");
                 if (extended) diagnostic("[SIGNAL] shape=%d count=%d pre=%d duration=%d post=%d",
@@ -236,7 +245,7 @@ static void serve(int fd,int listener) {
         } else if (strcmp(cmd,"GET_STATE")) code="SEQUENCE";
         if (wave>=0) close(wave);
         if (strcmp(code,"OK")) diagnostic("[IPC] %s 拒否 code=%s%s",cmd,code,
-            !strcmp(code,"CONFIG")?" / 設定ファイル・許可・引数・波形FDを確認":"");
+            !strncmp(code,"CONFIG",6)?" / 開始前に拒否・試験ワーカー未起動":"");
         int failed=reply(fd,id,code,status);
         json_decref(req);
         if (failed || strcmp(code,"OK") || status>=0) break;

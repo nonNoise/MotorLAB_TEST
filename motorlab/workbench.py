@@ -95,6 +95,7 @@ class WorkbenchRunner(DemoRunner):
                         if k!=hw.kind:
                             hw.hold_index=0
                         hw.series=None
+                        hw.rejection=None
                         hw.kind = k
                         hw.run_id = None
                         hw.rows = []

@@ -1,6 +1,6 @@
 """Client of the standalone MotorLab C engine. Session settings never modify the on-disk profile."""
 import csv
-from .ipc import Engine, endpoint
+from .ipc import Engine, endpoint, StartRejected
 import threading
 import time
 import uuid
@@ -88,11 +88,16 @@ class Hardware:
         self.exit_code = None
         self.save_error = ""
         self.base_profile = self.profile.copy()
+        # Old browser-generated hold-only files are suggestions, never a fresh approval.
+        self.hold_candidate = self.profile.get("move_pulses") is None and self.profile.get("allow_enable") is True
+        if self.hold_candidate:
+            self.profile["allow_enable"]=False
+        self.rejection=None
         self.session_hold = False
         self.rest_reference = None
 
     def hold_setup(self):
-        return dict(scanned=self.scanned,command_bounds=[COMMAND_MIN,COMMAND_MAX],profile={k:self.profile.get(k) for k in ("pulses_per_rev",*LIMIT_KEYS)},
+        return dict(hold_candidate=self.hold_candidate,scanned=self.scanned,command_bounds=[COMMAND_MIN,COMMAND_MAX],profile={k:self.profile.get(k) for k in ("pulses_per_rev",*LIMIT_KEYS)},
                     staged=self.profile.get("staged_hold_limits") is True,
                     enabled=self.profile.get("allow_enable") is True,session_hold=self.session_hold)
 
@@ -124,6 +129,8 @@ class Hardware:
             raise Conflict("PA_003の実機設定を確認してください。")
         self.profile = profile
         self.session_hold = True
+        self.hold_candidate=False
+        self.rejection=None
         self.hold_index = 0
         self.passed = min(self.passed,0)
         self.message = "今回の工程02に設定を反映しました。励磁は開始していません。"
@@ -186,7 +193,7 @@ class Hardware:
             if self.save_error:
                 problem += f" ／ 保存失敗 {self.save_error}"
             problem += "。現場で停止を確認し、原因を解消してから工程00へ戻ってください。"
-        return dict(kind=self.kind, names=NAMES, experiments=choices(self.model), series=self.series,
+        return dict(kind=self.kind, names=NAMES, rejection=self.rejection,hold_candidate=self.hold_candidate, experiments=choices(self.model), series=self.series,
                     experiment_problem=self.experiment_problem(),
                     envelope={k:self.profile.get(k) for k in ("min_position_pulses","max_position_pulses","max_acceleration_pps2")},
                      scanned=self.scanned, analysis=self.analysis, command_bounds=[COMMAND_MIN,COMMAND_MAX],model_ref=self.ref, rest_reference=self.rest_reference if self.kind==1 else None, effective_limits=limits,
@@ -211,6 +218,7 @@ class Hardware:
             raise Conflict("機器状態または設定が変わりました。工程00で再確認してください。")
         self.analysis = None
         self.exit_code = None
+        self.rejection=None
         self.run_id = "IGH-"+uuid.uuid4().hex
         self.summary = None
         self.folder = r.root/self.run_id
@@ -231,13 +239,19 @@ class Hardware:
                 options["signal_plan"]=self.signal
             self.process = Engine(r.session_id,self.run_id,args,**options)
         except Conflict as exc:
-            self.blocked = True
-            self.stop = "停止未確認"
-            self.message = str(exc)
-            self.meta.update(status="ABORTED",stop=self.stop,message=self.message,count=0)
+            rejected=isinstance(exc,StartRejected)
+            self.blocked=not rejected
+            self.stop="試験未開始" if rejected else "停止未確認"
+            self.message=str(exc)
+            if rejected:
+                self.rejection=self.message
+                self.meta["rejection_code"]=exc.code
+            self.meta.update(status="REJECTED" if rejected else "ABORTED",
+                             stop=self.stop,message=self.message,count=0)
             try:
                 write_json(self.folder/"result.json",self.meta)
             except OSError as save_exc:
+                self.blocked=True
                 self.save_error = str(save_exc)
             raise
         self.cancelled = False

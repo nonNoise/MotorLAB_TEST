@@ -1,5 +1,6 @@
 #include "../native/supervisor.h"
 #include <assert.h>
+#include "../native/stop_trace.h"
 
 int main(void) {
     struct safety_input ok={.active=1,.watchdog=1,.valid=1,.mode=8,.required_mode=8,
@@ -36,5 +37,11 @@ int main(void) {
     assert(supervise_output(1,0,0,-10,10,3,100,-7,6)==14);
     assert(supervise_output(2,0,0,-10,10,3,100,1,6)==14);
     assert(supervise_output(3,2,0,-10,10,3,100,1,6)==16);
+    struct stop_trace t={0};
+    for (int i=0;i<300;i++)
+        record_stop(&t,7000000LL+i*1000000LL,i!=4,2,i<2?625:0,0x1237,i?2:15);
+    assert(t.count==TRACE_CAPACITY && t.points[0].elapsed_ns==0);
+    assert(t.points[1].speed==625 && t.points[2].speed==0 && !t.points[4].valid);
+    assert(t.points[200].elapsed_ns==200000000);
     return 0;
 }

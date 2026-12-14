@@ -34,3 +34,16 @@ def test_report_pre_trip_window(tmp_path):
               samples=1461,position=2,base=0,command=3,speed=625))
     result=saved(tmp_path/"result.json",data)
     assert "625 > 12" in result and "100.0 ms" in result and "絶対最大 0" in result
+
+
+def test_stop_trace():
+    rows=[[0,1,2,625,0x1237,15],[1000000,1,2,625,0x1237,2],[2000500,1,2,0,0x231,2]]
+    issue=dict(reason=14,valid=1,output_check=False,speed=625,position=2,stop_trace=rows)
+    text=explain(issue,LIMITS)
+    assert "連続超過 2 周期" in text and "2.001 ms後" in text
+    assert "初発位置から最大 0 pulse" in text
+    rows[1][1]=0
+    assert "少なくとも1 周期" in explain(issue,LIMITS)
+    rows[1][1]=1
+    rows.pop()
+    assert "継続時間は未確定" in explain(issue,LIMITS)

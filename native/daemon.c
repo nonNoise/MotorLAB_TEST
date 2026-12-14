@@ -25,6 +25,7 @@
 #include "startup.h"
 #endif
 
+struct stop_trace *stop_trace;
 static volatile sig_atomic_t quitting;
 static void quit(int sig) { (void)sig; quitting=1; }
 static long long millis(void) {
@@ -50,6 +51,16 @@ static int reply(int fd,const char *id,const char *code,int status) {
             json_object_set_new(detail,"base",json_integer(s->base));
             json_object_set_new(detail,"command",json_integer(s->command));
             json_object_set_new(detail,"output_check",json_boolean(s->output_check));
+            // Serialize only after waitpid. Keep the regular wave stream unchanged.
+            if (stop_trace->count) {
+                json_t *rows=json_array();
+                for (unsigned i=0;i<stop_trace->count && i<TRACE_CAPACITY;i++) {
+                    const struct stop_point *p=&stop_trace->points[i];
+                    json_array_append_new(rows,json_pack("[I,i,i,i,i,i]",(json_int_t)p->elapsed_ns,
+                        p->valid,p->position,p->speed,p->status,p->previous_cw));
+                }
+                json_object_set_new(detail,"stop_trace",rows);
+            }
             if (s->output_check) {
                 json_object_set_new(detail,"proposed",json_integer(s->proposed));
                 json_object_set_new(detail,"acceleration",isfinite(s->acceleration)?json_real(s->acceleration):json_null());
@@ -215,6 +226,7 @@ static const char *config_error(json_t *args,int a[6],int session_hold,json_t *p
 static void serve(int fd,int listener) {
     diagnostic("[IPC] 接続あり / HELLO待ち");
     *first_issue=(struct snapshot){0};
+    *stop_trace=(struct stop_trace){0};
     int heartbeat=-1, status=-1, hello=0;
     pid_t pid=0;
     char session[65]={0},run[65]={0};
@@ -353,6 +365,8 @@ int main(void) {
         st.st_uid!=getuid() || (st.st_mode&0777)!=0700) {
         fprintf(stderr,"Invalid private runtime directory: %s\n",dir);return 1;
     }
+    stop_trace=mmap(NULL,sizeof *stop_trace,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0);
+    if (stop_trace==MAP_FAILED) {perror("stop trace");return 1;}
     first_issue=mmap(NULL,sizeof *first_issue,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0);
     if (first_issue==MAP_FAILED) {perror("diagnostic snapshot");return 1;}
     if (start_logger()) {perror("logger");return 1;}

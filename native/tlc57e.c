@@ -171,6 +171,8 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
             last_reason=reason;
             report_at=now+1000*PERIOD;
         }
+        if (first_issue->reason==14 && !first_issue->output_check)
+            record_stop(stop_trace,now,good && !late,actual,speed,status,previous_cw);
         if (reason) state=STOP;
         int control=0;
         switch(state) {

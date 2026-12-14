@@ -5,6 +5,36 @@ import os
 from pathlib import Path
 
 
+TRACE_FIELDS=("elapsed_ns","valid","position_pulse","velocity_pps","statusword","previous_controlword")
+
+
+def stop_summary(issue,limit):
+    rows=issue.get("stop_trace")
+    if not rows or not isinstance(rows,list) or not isinstance(limit,int):
+        return ""
+    if any(not isinstance(row,list) or len(row)!=len(TRACE_FIELDS) or
+           any(type(n)!=int for n in row) for row in rows):
+        return "停止波形の形式不正"
+    if rows[0][0]!=0 or not rows[0][1] or rows[0][3]!=issue.get("speed"):
+        return "初発周期の波形が無効・継続判定不可"
+    if abs(rows[0][3])<=limit:
+        return ""
+    n=0
+    end=None
+    for i,(elapsed,valid,pos,speed,sw,cw) in enumerate(rows):
+        if not valid or (i and not 0<elapsed-rows[i-1][0]<2_000_000):
+            break
+        if abs(speed)<=limit:
+            end=f"{elapsed/1e6:.3f} ms後に範囲内を観測"
+            break
+        n+=1
+    prefix="" if end else "少なくとも"
+    speeds=[abs(row[3]) for row in rows if row[1]]
+    delta=[abs(row[2]-rows[0][2]) for row in rows if row[1]]
+    return (f"初発を含む連続超過 {prefix}{n} 周期、{end or '継続時間は未確定'}"
+            f" ／ 停止処理中の記録範囲で速度絶対最大 {max(speeds)} pulse/s、初発位置から最大 {max(delta)} pulse")
+
+
 def explain(issue, limits):
     if not limits or issue.get("reason")!=14:
         return ""
@@ -39,6 +69,9 @@ def explain(issue, limits):
     title="・".join(failures) if failures else "保存情報だけでは項目を特定できません"
     if "output_check" not in issue:
         title="旧記録からの参考判定（モード・出力判定は未記録） "+title
+    summary=stop_summary(issue,issue.get("velocity_limit",limits.get("max_velocity_pps")))
+    if summary:
+        checks.append(summary)
     return " ／ ".join([title,*checks])
 
 

@@ -226,7 +226,7 @@ def saved(run_id: str, filename: str):
         file=runner.root/run_id/filename
         if file.is_file():
             return FileResponse(file,filename=run_id+".json")
-    if not re.fullmatch(r"(?:DEMO|IGH)-[0-9a-f]{32}", run_id) or filename not in ("samples.csv", "result.json", "manifest.json", "merged_model.json", "identified_model.json"):
+    if not re.fullmatch(r"(?:DEMO|IGH)-[0-9a-f]{32}", run_id) or filename not in ("samples.csv", "stop_trace.csv", "result.json", "manifest.json", "merged_model.json", "identified_model.json"):
         raise HTTPException(404)
     file = runner.root / run_id / filename
     if not file.is_file():

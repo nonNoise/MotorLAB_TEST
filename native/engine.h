@@ -33,6 +33,8 @@ struct snapshot {
     double acceleration,ceiling;
     long long late_us;
 };
+#include "stop_trace.h"
+extern struct stop_trace *stop_trace;
 extern struct snapshot *first_issue;
 int start_logger(void);
 void diagnostic(const char *fmt,...) __attribute__((format(printf,1,2)));

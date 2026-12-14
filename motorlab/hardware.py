@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from .commissioning import probe_igh, load_profile, IDENTITY, MODEL, PROFILE_ID, COMMAND_MIN, COMMAND_MAX
 from .models import fingerprint, supported_tests
 from .identification import archive
-from .diagnose import explain
+from .diagnose import explain, TRACE_FIELDS
 from .characterize import choices,require_scan,build,suggested_conditions
 from .runner import Conflict, write_json
 
@@ -274,7 +274,7 @@ class Hardware:
             if self.save_error:
                 problem += f" ／ 保存失敗 {self.save_error}"
             problem += "。現場で停止を確認し、原因を解消してから工程00へ戻ってください。"
-        return dict(kind=self.kind, exit_code=self.exit_code, names=NAMES, suggestions=self.suggestions if self.session_motion and self.passed>=2 else {}, session_motion=self.session_motion,
+        return dict(kind=self.kind, stop_trace=bool(self.run_id and self.exit_code is not None and getattr(self,"meta",{}).get("first_issue",{}).get("stop_trace")), exit_code=self.exit_code, names=NAMES, suggestions=self.suggestions if self.session_motion and self.passed>=2 else {}, session_motion=self.session_motion,
                     motion_candidate=self.motion_candidate() if self.kind==2 else None,
                     extended_allowed=self.profile.get("allow_characterization") is True, rejection=self.rejection,hold_candidate=self.hold_candidate, experiments=choices(self.model), series=self.series,
                     experiment_problem=self.experiment_problem(),
@@ -439,6 +439,13 @@ class Hardware:
                 writer=csv.writer(f)
                 writer.writerow(FIELDS)
                 writer.writerows(self.rows)
+            trace=self.meta.get("first_issue",{}).get("stop_trace")
+            if trace:
+                self.meta["first_issue"]["stop_trace_fields"]=TRACE_FIELDS
+                with (self.folder/"stop_trace.csv").open("w",newline="") as f:
+                    writer=csv.writer(f)
+                    writer.writerow(TRACE_FIELDS)
+                    writer.writerows(trace)
             archive(r.root,self.folder,self.model,self.ref,self.meta,self.rows,self.kind,self.series)
             self.analysis=self.meta["analysis"]
             write_json(self.folder/"result.json",self.meta)

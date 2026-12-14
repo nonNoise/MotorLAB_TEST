@@ -270,8 +270,11 @@ def test_separate_feedback_approval(rig):
     h.process.code=14
     h.process.first_issue=dict(reason=14,statusword=0x1237,error_code=0,
         samples=1461,valid=1,speed=625,position=2,base=0,command=3,
-        velocity_limit=83,output_check=False)
+        velocity_limit=83,output_check=False,
+        stop_trace=[[0,1,2,625,0x1237,15],[1000000,1,2,0,0x1237,2]])
     b.tick()
+    assert "連続超過 1 周期" in h.message
+    assert h.info()["stop_trace"] and (h.folder/"stop_trace.csv").is_file()
     assert "3.75 rpm" in h.message and "625 > 83" in h.message
     assert b.r.state=="ABORTED"
     b.act("setup_reset")

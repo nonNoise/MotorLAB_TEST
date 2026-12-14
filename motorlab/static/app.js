@@ -413,7 +413,7 @@ function renderHardware(s){
         <p>${esc(a.label)} ${h.series?((h.series.index+1)+' / '+h.series.plans.length):''} · 保存済み ${a.history.length} 点</p>
         ${a.active?'<button class="button danger" id="auto-stop">■ 停止して自動計測を終了</button>':
         '<p id="auto-final">モデル検証　'+esc(({VALIDATED:'合格',REJECTED:'不合格'})[a.identification]||'未検証')+'　<a href="/api/runs/'+a.id+'/summary.json">結果一覧 JSON ↓</a></p>'}
-        ${!a.active&&!a.completed&&h.run_id&&h.exit_code!=null&&!h.save_error?`<p>中断時の記録　<a href="/api/runs/${h.run_id}/result.json">診断 JSON</a> · <a href="/api/runs/${h.run_id}/samples.csv">波形 CSV</a></p>`:''}
+        ${!a.active&&!a.completed&&h.run_id&&h.exit_code!=null&&!h.save_error?`<p>中断時の記録　<a href="/api/runs/${h.run_id}/result.json">診断 JSON</a> · <a href="/api/runs/${h.run_id}/samples.csv">波形 CSV</a>${h.stop_trace?` · <a href="/api/runs/${h.run_id}/stop_trace.csv">停止波形 CSV</a>`:''}</p>`:''}
         <p id="hw-data"></p><div id="hw-plot"></div>
         ${a.step===10&&rpm?`<p>速度指令 ${rpm} rpm ／ 同一速度で ${h.series.index%2+1} 走目</p>`:''}
         <p><strong>確認済み最高安定回転数　${a.best_speed?a.best_speed.measured_rpm.toFixed(5)+' rpm':'未確定'}</strong>
@@ -526,7 +526,7 @@ function renderHardware(s){
     }
     if(h.run_id&&!h.save_error&&!running&&['RESULT','ABORTED'].includes(s.hardware_state)){
       const url='/api/runs/'+h.run_id+'/';
-      $('hw-links').innerHTML=`<a href="${url}samples.csv">実測CSV ↓</a>　<a href="${url}result.json">結果JSON ↓</a>　<a href="${url}identified_model.json">個体同定JSON ↓</a>　<a href="${url}merged_model.json">統合モデル ↓</a><br>${esc(h.analysis||"")}`;
+      $('hw-links').innerHTML=`<a href="${url}samples.csv">実測CSV ↓</a>${h.stop_trace?`　<a href="${url}stop_trace.csv">停止波形 CSV ↓</a>`:''}　<a href="${url}result.json">結果JSON ↓</a>　<a href="${url}identified_model.json">個体同定JSON ↓</a>　<a href="${url}merged_model.json">統合モデル ↓</a><br>${esc(h.analysis||"")}`;
       const plot=$('hw-plot');
       fetch(url+'samples.csv').then(r=>{if(!r.ok)throw Error();return r.text()}).then(csv=>{
         if(!plot.isConnected)return;

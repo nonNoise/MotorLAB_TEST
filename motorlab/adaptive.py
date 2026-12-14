@@ -1,11 +1,9 @@
-"""Bounded search using only observations from this asset and fixture."""
+"""Bounded search using only observations from the current batch."""
 from copy import deepcopy
-import json
 import math
 import time
 
 from .characterize import build, choices, validate_plan
-from .models import asset_folder
 from .runner import Conflict
 
 SEARCH={"step":"rotation_detected","start":"rotation_detected","stable":"stable"}
@@ -25,28 +23,8 @@ def speed_rates(start,limit):
     return rates
 
 
-def previous(root,ref,plan):
-    if ref["asset"].startswith("anonymous-"):
-        return {}
-    folder=asset_folder(root,ref)/"automatic"
-    if not folder.is_dir():
-        return {}
-    for path in sorted(folder.glob("*.json"),key=lambda x:x.stat().st_mtime,reverse=True)[:20]:
-        try:
-            data=json.loads(path.read_text(encoding="utf8"))
-            old=data["approval"]["plan"]
-            if (data["model_ref"]["template_sha256"]==ref["template_sha256"] and
-                    old["fixture"]==plan["fixture"] and old["resolution"]==plan["resolution"] and
-                    data["completed"] and data["minimum"]):
-                return dict(batch=data["id"],minimum=data["minimum"])
-        except (OSError,ValueError,KeyError,TypeError):
-            continue
-    return {}
-
-
 class Adaptive:
-    def __init__(self,prior):
-        self.prior=prior
+    def __init__(self):
         self.minimum={}
         self.extra=0
         self.deadline=time.monotonic()+MAX_SECONDS
@@ -66,12 +44,6 @@ class Adaptive:
                 floor=max(h.rest_reference["span"]+1,h.motion_candidate()["values"]["move_pulses"])
                 if key=="step":
                     points=[p for p in points if p>=floor]
-                seed=self.prior.get("minimum",{}).get(key)
-                if type(seed)==int and points[0]<=seed<=points[-1]:
-                    # Approach the prior point from below, within the fresh envelope.
-                    mid=(points[0]+seed)//2
-                    points=sorted(set(points+[mid,seed]))
-                    self.reason="同一個体・同一治具の確認済み点を探索に追加"
                 if key=="stable":
                     # At least ten feedback counts per 10% speed window.
                     points=[p for p in points if p>=self.minimum.get("start",floor)]

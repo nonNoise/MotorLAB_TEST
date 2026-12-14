@@ -90,10 +90,10 @@ class Hardware:
         self.exit_code = None
         self.save_error = ""
         self.base_profile = self.profile.copy()
-        # Old browser-generated hold-only files are suggestions, never a fresh approval.
+        # Keep explicit file restrictions for checks only. Never seed a new hold from disk.
         self.hold_candidate = self.profile.get("move_pulses") is None and self.profile.get("allow_enable") is True
         if self.hold_candidate:
-            self.profile["allow_enable"]=False
+            self.profile=dict(model=PROFILE_ID,**IDENTITY,allow_enable=False)
         self.rejection=None
         self.session_hold = False
         self.session_motion = False

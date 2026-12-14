@@ -49,6 +49,9 @@ def read_details(tool,device,model,deadline,only=None):
         comm["pdo_raw"]=field(text,None,"scanned")
         comm["pdo_mapping"]=field(parse_pdos(text),"SM id, PDO index, entries [index, subindex, bit]","scanned")
     objects=deepcopy(model["communication"]["sdo_objects"]) if model else {}
+    for entry in objects.values():
+        for key in ("raw_number","raw_source","raw_format"):
+            entry.pop(key,None)
     if device.get("flag")=="+" and device.get("state") in ("PREOP","SAFEOP","OP") and device.get("coe") is not False:
         cia402=model and model["communication"]["driver"]=="igh_cia402_csp_v1"
         if not cia402 and device.get("coe"):
@@ -67,7 +70,6 @@ def read_details(tool,device,model,deadline,only=None):
             errors.append("対応するSDO定義がないため設定値を取得できません。")
         for address,entry in objects.items():
             entry.update(value=None,source="unknown",raw=None)
-            entry.pop("raw_number",None)
             if only is not None and address not in only:
                 continue
             if not re.fullmatch("[a-fA-F0-9]{4}:[a-fA-F0-9]{2}",address):
@@ -127,7 +129,8 @@ def inventory(root,report,label="",*,verify=None):
         tag=label if len(report["devices"])==1 else ""
         # The second read verifies the immutable scan. Avoid a phantom new
         # anonymous device when the exact settings and model still match.
-        if verify and len(report["devices"])==1 and model and details:
+        capabilities={k:device.get(k) for k in ("dc","dc_bits","coe","sdo_info")}
+        if verify and len(report["devices"])==1 and model and details and verify.get("bus_capabilities")==capabilities:
             from .models import fingerprint
             if (verify["template_sha256"]==fingerprint(model) and
                     verify["details"]==details.get("communication")):
@@ -145,7 +148,7 @@ def inventory(root,report,label="",*,verify=None):
             ref["settings"]["position_pulse"]=position["value"]
         if mode_mask is not None:
             ref["settings"]["mode_mask"]=mode_mask
-        ref.update(label=tag,detailed=bool(details),position=dev["position"],name=device.get("name") or "Unknown",
+        ref.update(label=tag,bus_capabilities=capabilities,detailed=bool(details),position=dev["position"],name=device.get("name") or "Unknown",
                    read_errors=device.get("read_errors",[]),details=details.get("communication",{}))
         refs.append(ref)
     return refs

@@ -146,7 +146,8 @@ class WorkbenchRunner(DemoRunner):
                                         detail["sdo_objects"]=dict(detail.get("sdo_objects",{}))
                                         detail["sdo_objects"].pop("6064:00",None)
                                         return detail
-                                    if (old["template_sha256"]==fresh["template_sha256"] and
+                                    if (old.get("bus_capabilities")==fresh.get("bus_capabilities") and
+                                            old["template_sha256"]==fresh["template_sha256"] and
                                             fresh["settings"].get("position_pulse")==self.turn_result["end"]["position"]["value"] and
                                             without_position(old)==without_position(fresh)):
                                         changed=False

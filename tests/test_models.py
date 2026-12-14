@@ -142,3 +142,23 @@ def test_unregistered_cia402_uses_only_standard_candidates(monkeypatch):
     monkeypatch.setattr("motorlab.inventory.subprocess.run",run)
     read_details("tool",DEVICE|dict(coe=True),None,time.monotonic()+5)
     assert "0x607D" in calls and "0x2302" not in calls
+
+
+def test_scan_does_not_inherit_old_measurements(tmp_path,monkeypatch):
+    model=active_model()
+    model["resolution"]["command_per_rev"]=field(5000,"pulse/rev","scanned")
+    model["tested_limits"]["max_velocity"]=field(987,"rpm","measured")
+    model["identified_model"]["gain"]=field(2,"1","identified")
+    model["communication"]["sdo_objects"]["2302:00"].update(raw_number=5000,raw="old")
+    monkeypatch.setattr("motorlab.models.lookup",lambda *args:model)
+    ref=record_scan(tmp_path,DEVICE|dict(serial="123"))
+    path=asset_folder(tmp_path,ref)/"scans"/(ref["scan"]+".json")
+    m=json.loads(path.read_text(encoding="utf8"))["model"]
+    assert m["resolution"]["command_per_rev"]["value"] is None
+    assert m["tested_limits"]["max_velocity"]["value"] is None
+    assert m["identified_model"]["gain"]["value"] is None
+    assert "raw_number" not in m["communication"]["sdo_objects"]["2302:00"]
+    assert m["communication"]["dc_supported"]["value"] is None
+    assert m["data_provenance"]["observed_serial"]["value"]==123
+    assert m["data_provenance"]["source_flag"]=="+"
+    assert model["resolution"]["command_per_rev"]["value"]==5000

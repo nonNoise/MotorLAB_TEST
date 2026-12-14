@@ -337,7 +337,7 @@ function renderCommissioning(s){
     $('isolation-row').hidden=!plan.fixture;
     $('auto-start').disabled=$('setup-confirm').disabled||!$('physical-ok').checked||!!s.auto_offer?.fixture&&!$('isolation-ok').checked||!!s.auto_offer?.feedback_peak_pps&&!$('feedback-ok').checked;
     $('auto-range').textContent=m?
-      `01 通信 → 02 保持 → 03 微小移動 → 04〜18 対応試験・同定。繰り返し励磁し、正逆に動きます。スキャン位置 ${m.center} pulse から ±${m.budget} pulse（約 ±${(360*m.budget/m.pulses_per_rev).toFixed(3)}°）内。1回の移動上限 ${m.max_travel_pulses} pulse、指令速度上限 ${m.max_velocity_pps} pulse/s、指令加速度 ${m.max_acceleration_pps2} pulse/s²、偏差 ${m.max_following_pulses} pulse。分解能から計算した試験案です。設備の許容範囲を確認できない場合は開始しないでください。ブラウザを開いたまま監視してください。`:
+      `今回のスキャンと計測値のみ使用。01 通信 → 02 保持 → 03 微小移動 → 04〜18 対応試験・同定。繰り返し励磁し、正逆に動きます。スキャン位置 ${m.center} pulse から ±${m.budget} pulse（約 ±${(360*m.budget/m.pulses_per_rev).toFixed(3)}°）内。1回の移動上限 ${m.max_travel_pulses} pulse、指令速度上限 ${m.max_velocity_pps} pulse/s、指令加速度 ${m.max_acceleration_pps2} pulse/s²、偏差 ${m.max_following_pulses} pulse。分解能から計算した試験案です。設備の許容範囲を確認できない場合は開始しないでください。ブラウザを開いたまま監視してください。`:
       '01 通信確認のみ。励磁指令なし。02以降を省略します。'+plan.reason;
     if(m)$('auto-range').textContent+=` 工程10は最大 ${plan.speed_ceiling_rpm.toFixed(5)} rpm まで、各段階2走。安定判定は速度差10%以内、独立検証は R² 0.90 以上。追加は最大5点、次の計測開始は20分以内。`;
     if(m)$('auto-range').textContent+=` 606Ch瞬時監視は保持中 ${m.max_velocity_pps} pulse/s、移動時 ${plan.feedback_peak_pps??m.max_velocity_pps} pulse/s（${((plan.feedback_peak_pps??m.max_velocity_pps)*60/m.pulses_per_rev).toFixed(5)} rpm）。`;
@@ -455,7 +455,7 @@ function renderHardware(s){
     <div class="diagnosis ${blocked?'failed':'passed'}" role="status">
       <strong>${esc(next)}</strong>
       ${h.rejection?`<p role="alert">${esc(h.rejection)}</p>`:''}
-      ${h.hold_candidate?'<p>以前の保持設定は入力候補です。工程02で実機値と上限を確認して「今回の試験に反映」を押してください。</p>':''}
+      ${h.hold_candidate?'<p>保持ファイルの数値は転記しません。今回の実機値と設備の上限を確認してください。</p>':''}
       <div>機器設定　<code>${h.session_motion?'今回の移動条件を反映済み':h.session_hold?'今回の工程02に反映済み':esc(s.discovery?.profile||'未指定')}</code></div>
       ${h.kind===2&&h.session_hold?'<p>移動条件の確認と承認が必要です。</p>':''}
       <div>Pythonの接続先　<code>${esc(h.socket_path)}</code></div>

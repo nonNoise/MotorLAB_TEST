@@ -163,15 +163,33 @@ def record_scan(root, device, *, bus="ethercat", label="", details=None):
     asset=(f"serial-{serial:08x}" if serial else "unit-"+label if label else "anonymous-"+scan)
     device=dict(device,asset_label=label)
     current=deepcopy(model)
+    # A template defines the driver and schema, not the current device's readings.
+    for section in ("resolution","configured_limits","drive_parameters","safety_limits",
+                    "tested_limits","identified_model","physical_parameters"):
+        for name,item in current[section].items():
+            if name=="command_bounds" and section=="resolution":
+                continue
+            if section=="physical_parameters" and item.get("source")=="datasheet":
+                continue
+            current[section][name]=field(unit=item.get("unit"))
+    comm=current["communication"]
+    for attr in ("pdo_mapping","pdo_raw"):
+        if comm.get(attr,{}).get("source")=="scanned":
+            comm[attr]=field(unit=comm[attr].get("unit"))
+    for entry in comm["sdo_objects"].values():
+        entry.update(value=None,source="unknown",raw=None)
+        for attr in ("raw_number","raw_format","raw_source"):
+            entry.pop(attr,None)
     current["identity"]["serial"]=field(serial,"id","scanned")
     if device.get("name"):
         current["identity"]["name"]=field(device["name"],None,"scanned")
     for k,unit in (("dc",None),("dc_bits","bit"),("coe",None),("sdo_info",None)):
-        if device.get(k) is not None:
-            current["communication"]["dc_supported" if k=="dc" else k]=field(device[k],unit,"scanned")
+        comm["dc_supported" if k=="dc" else k]=field(device.get(k),unit,"scanned")
     for section,entries in (details or {}).items():
         current[section].update(entries)
-    current["data_provenance"].update(asset=asset,scan_id=scan,scan=device.get("checked_at"),
+    current["data_provenance"].pop("scan_file",None)
+    current["data_provenance"].update(source_state=device.get("state"),source_flag=device.get("flag"),
+                                      observed_serial=current["identity"]["serial"],asset=asset,scan_id=scan,scan=device.get("checked_at"),
                                       template_sha256=fingerprint(model))
     diff=differences(model,current)
     ref=dict(key=key,asset=asset,scan=scan,known=known,tests=supported_tests(current) if known and fingerprint(model)==fingerprint(active_model()) else [],

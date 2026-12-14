@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from .characterize import choices
 from .hardware import COMMAND_MIN, COMMAND_MAX, LIMIT_KEYS
 from .runner import Conflict, write_json
-from .adaptive import Adaptive, previous, SPEED_STAGES, speed_rates
+from .adaptive import Adaptive, SPEED_STAGES, speed_rates
 from .fixtures import check_limits, registry
 from .models import asset_folder
 
@@ -126,7 +126,7 @@ class Batch:
         self.label="01 通信確認"
         self.due=0
         self.status="NOT_VALIDATED"
-        self.adaptive=Adaptive(previous(r.root,r.hw.ref,plan) if plan["motion"] else {})
+        self.adaptive=Adaptive()
         self.completed=False
         self.last_run=None
         self.conditions=None
@@ -155,7 +155,7 @@ class Batch:
     def save(self,r):
         folder=r.root/self.id
         folder.mkdir(exist_ok=True)
-        data=dict(self.view(),approval=self.approval,model_ref=r.hw.ref,prior=self.adaptive.prior)
+        data=dict(self.view(),approval=self.approval,model_ref=r.hw.ref,measurement_scope="current_batch")
         write_json(folder/"summary.json",data)
         if not self.active:
             archive=asset_folder(r.root,r.hw.ref)/"automatic"

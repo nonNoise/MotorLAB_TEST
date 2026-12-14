@@ -330,6 +330,7 @@ def test_saved_hold_requires_fresh_browser_confirmation(bench,tmp_path,monkeypat
     act("setup_reset")
     preview=act("discover")["hold_setup"]
     assert preview["hold_candidate"] and not preview["enabled"]
+    assert not preview["staged"] and all(v is None for v in preview["profile"].values())
     act("setup_confirm")
     act("hw_confirm")
     act("hw_start")

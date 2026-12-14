@@ -13,7 +13,7 @@ def rig(monkeypatch,tmp_path):
     monkeypatch.delenv("MOTORLAB_DEVICE_PROFILE",raising=False)
     sdo={"0x6064":0,"0x6502":165,"0x230C":4000,"0x2301":2,"0x2302":10000}
     device=dict(master=0,position=0,name="TLC57-E",vendor_id="0xa79",product_code="0x3000",
-                revision="1",serial="1",flag="+",state="PREOP")
+                revision="1",serial="1",flag="+",state="PREOP",dc=True)
     def read(args,**kw):
         assert args[1] in ("pdos","upload")
         if args[-2] not in sdo:
@@ -73,7 +73,7 @@ def rig(monkeypatch,tmp_path):
     return SimpleNamespace(r=r,act=act,start=start,tick=tick,calls=calls,sdo=sdo,device=device)
 
 
-def test_auto_all_and_reuse(rig):
+def test_auto_all_and_fresh_batch(rig,monkeypatch):
     b=rig
     r=b.r
     with pytest.raises(Conflict):
@@ -105,10 +105,20 @@ def test_auto_all_and_reuse(rig):
     assert len({x["label"] for x in result["history"]})==18
     for item in result["history"]:
         assert (r.root/item["run"]/"samples.csv").is_file()
+    assert "prior" not in result and result["measurement_scope"]=="current_batch"
     b.act("setup_reset")
     b.act("discover")
+    from pathlib import Path
+    original=Path.read_text
+    def reject_history(path,*args,**kw):
+        assert path.parent.name!="automatic", "past result read by new batch"
+        return original(path,*args,**kw)
+    monkeypatch.setattr(Path,"read_text",reject_history)
     b.start()
-    assert r.automatic.adaptive.prior["batch"]==result["id"]
+    assert r.hw.ref["scan"]!=result["model_ref"]["scan"]
+    assert r.automatic.view()["minimum"]=={}
+    assert r.automatic.view()["measured_peaks"]=={}
+    assert r.automatic.view()["best_speed"] is None
     b.act("auto_stop")
     b.tick()
     assert r.state=="ABORTED"
@@ -183,7 +193,7 @@ def test_fixture_limits(rig):
 
 def test_response_loss_and_budget():
     from motorlab.adaptive import Adaptive, MAX_EXTRA
-    a=Adaptive({})
+    a=Adaptive()
     hit=dict(point=2,rotation_detected=True,timing_valid=True,peak_error_pulse=0,threshold_pulse=2)
     s=dict(recipe="step",index=0,results=[hit],plans=[dict(signal={})])
     h=SimpleNamespace(series=s,profile=dict(max_following_pulses=2))

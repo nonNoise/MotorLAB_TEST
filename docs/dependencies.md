@@ -5,6 +5,7 @@ Python依存は `requirements.lock` に推移依存を含めて固定。Windows 
 | パッケージ | 版 | 用途 | 配布メタデータのライセンス |
 | --- | --- | --- | --- |
 | FastAPI | 0.168.0 | ローカルAPI | MIT |
+| wsproto | 1.2.0 | WebSocket通信 | MIT |
 | Uvicorn | 0.56.0 | ASGIサーバー | BSD-3-Clause |
 | NumPy | 2.5.5 | 合成波形・基本解析 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 |
 | Plotly Python | 7.2.0 | 同梱Plotly.jsのローカル配信 | MIT |

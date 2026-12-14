@@ -15,6 +15,7 @@
   <main>
     <div class="page-heading"><div><div class="eyebrow">MOTOR CHARACTERIZATION</div><h1>試験ワークベンチ</h1><p>調整を確認し、一つずつ測定。応答を見ながら、次の試験へ。</p></div><div class="device-id"><span>DUT / 模擬個体</span><strong>TLC57-E · DEMO-001</strong><small>単軸 / CSP・CSV相当の模擬応答</small></div></div>
     <div class="demo-notice"><span>DEMO</span> 画面・操作確認用の合成データです。実機の性能値・運転条件ではありません。</div>
+    <p class="tiny" id="stream-status">WebSocket 接続中…</p>
     <div id="error" class="error" role="alert" hidden></div>
     <section class="panel commissioning-panel">
       <div class="panel-title"><h2>00 · EtherCATセットアップ・機器確認</h2><span id="setup-status"></span></div>
@@ -39,7 +40,7 @@
     <div class="content-grid">
       <section class="left-column">
         <section class="panel test-panel"><div class="test-heading"><div><span class="test-code" id="test-code"></span><span class="muted" id="test-progress"></span><h2 id="test-name"></h2></div><span id="phase-badge" class="status-badge"></span></div><p id="test-purpose"></p><div class="spec-strip"><div>制御モード<strong id="mode-label"></strong></div><div>仮想サンプル周期<strong>1.000 <small>ms</small></strong></div><div>計測時間<strong id="duration-label"></strong></div><div>治具構成<strong id="fixture-label"></strong></div></div></section>
-        <section class="panel chart-panel"><div class="panel-title"><div><h3>応答波形 <span id="chart-kind">計測待機</span></h3><p id="chart-subtitle">計測開始後に指令とフィードバックを表示します</p></div><div class="chart-key"><span class="key-cmd"></span> 指令 <span class="key-fb"></span> フィードバック</div></div><div id="chart"></div><div class="chart-footer"><span id="run-id">RUN —</span><span id="sample-count">0 samples</span><span id="chart-source">表示用200 Hz / 原波形1 kHz（仮想）</span></div></section>
+        <section class="panel chart-panel"><div class="panel-title"><div><h3>応答波形 <span id="chart-kind">計測待機</span></h3><p id="chart-subtitle">計測開始後に指令とフィードバックを表示します</p></div><div class="chart-key"><span class="key-cmd"></span> 指令 <span class="key-fb"></span> フィードバック <span style="color:#8058b4">● 偏差（右軸）</span></div></div><div id="chart"></div><div class="chart-footer"><span id="run-id">RUN —</span><span id="sample-count">0 samples</span><span id="chart-source">全点表示 / 原波形1 kHz（仮想）</span></div></section>
         <section class="metrics" id="metrics"></section>
         <section class="panel history-panel"><div class="panel-title"><h3>このセッションの計測履歴</h3><span class="muted">CSV / JSON 自動保存</span></div><div id="history"></div></section>
       </section>

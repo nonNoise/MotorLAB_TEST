@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 let operatorToken='';
 const client = globalThis.crypto?.randomUUID?.() || 'browser-'+Array.from(crypto.getRandomValues(new Uint32Array(4)), n=>n.toString(16)).join('-');
-let state, busy = false, online = false, chartRun, lastSeq = -1, finalChart = false, renderKey = '', formRevision = '', chartReady = false, shownReport = '', pagePath = '';
+let state, busy = false, online = false, chartRun, finalChart = false, renderKey = '', formRevision = '', chartReady = false, shownReport = '', pagePath = '';
 const fixtureNames = {none:'無負荷 / アームなし',symmetric:'左右対称おもり',single:'右側おもり'};
 const stateNames = {COMMISSIONING:'00：機器確認待ち',HARDWARE_PENDING:'実機エンジン待ち',SETUP:'調整・確認待ち',READY:'開始できます',RUNNING:'模擬計測中',SAVING:'保存・解析中',RESULT:'計測完了',ABORTED:'中断',SAVE_FAILED:'保存失敗',COMPLETE:'全工程完了'};
 const phaseIndex = {SETUP:0,READY:1,RUNNING:2,SAVING:3,RESULT:4,ABORTED:4,SAVE_FAILED:3,COMPLETE:5};
@@ -17,14 +17,14 @@ async function api(path, data) {
 }
 function error(message){$('error').textContent=message;$('error').hidden=false;}
 async function action(name, extra={}) {
-  if(busy || !online || !state) return;
+  if(busy || (!online&&name!=='stop') || !state) return;
   if(name.startsWith('hw_')&&!['localhost','127.0.0.1'].includes(location.hostname)&&!operatorToken){
     operatorToken=prompt('CM4で設定した実機操作キーを入力してください。')||'';
     if(!operatorToken)return;
   }
   busy=true;document.querySelectorAll('#actions button, #save-config').forEach(b=>b.disabled=true);
   try{state=await api('/api/actions/'+name,{revision:state.revision,...extra});$('error').hidden=true;renderKey='';render();}
-  catch(e){operatorToken='';error(e.message);}finally{busy=false;renderKey='';render();}
+  catch(e){operatorToken='';error(e.message);}finally{busy=false;refresh=true;renderKey='';render();}
 }
 function button(label,name,cls='primary',extra={}){
   const b=document.createElement('button');b.className='button '+cls;b.textContent=label;b.disabled=busy||!online||!state.can_control;b.addEventListener('click',()=>action(name,extra));$('actions').appendChild(b);
@@ -113,27 +113,112 @@ function renderActions(){
   if(!s.can_control){const note=document.createElement('p');note.className='wait-note';note.textContent='別の画面が操作中です。この画面は閲覧専用です。';$('actions').appendChild(note);}
 }
 function layout(){return {paper_bgcolor:'transparent',plot_bgcolor:'#fff',margin:{l:60,r:20,t:18,b:43},font:{family:'Segoe UI, Meiryo, sans-serif',size:10,color:'#839387'},showlegend:false,xaxis:{title:{text:'経過時間 [s]',font:{size:10}},gridcolor:'#edf1eb',zeroline:false,range:[0,state?.config.duration_s||4]},yaxis:{title:{text:state?.test.unit||'rad',font:{size:10}},gridcolor:'#edf1eb',zerolinecolor:'#e1e7df'},hovermode:'x unified',uirevision:state?.run_id||state?.revision};}
-function traces(rows){return [{x:rows.map(r=>r[1]),y:rows.map(r=>r[2]),name:'指令',mode:'lines',line:{color:'#d99a43',width:1.5,dash:'dash'}},{x:rows.map(r=>r[1]),y:rows.map(r=>r[3]),name:'フィードバック',mode:'lines',line:{color:'#167565',width:2}}];}
-async function updateChart(){
-  if(state.backend==='igh')return;
-  const run=state.run_id;
-  if(!chartReady||chartRun!==run){chartRun=run;lastSeq=-1;finalChart=false;await Plotly.react('chart',traces([]),layout(),chartConfig);chartReady=true;}
-  if(!run){await Plotly.relayout('chart',{'xaxis.range':[0,state.config.duration_s],'yaxis.title.text':state.test.unit});return;}
-  if(state.result&&!finalChart){
-    const response=await fetch(`/api/runs/${run}/samples.csv`);if(!response.ok)throw new Error('確定波形を読み込めませんでした。');
-    const rows=(await response.text()).trim().split(/\r?\n/).slice(1).filter(Boolean).map(line=>line.split(',').map(Number));
-    await Plotly.react('chart',traces(rows),layout(),chartConfig);finalChart=true;return;
-  }
-  if(!finalChart){const batch=await api(`/api/series?run_id=${run}&after=${lastSeq}`);if(batch.run_id!==chartRun)return;const rows=batch.rows;if(rows.length){await Plotly.extendTraces('chart',{x:[rows.map(r=>r[1]),rows.map(r=>r[1])],y:[rows.map(r=>r[2]),rows.map(r=>r[3])]},[0,1],3000);lastSeq=rows.at(-1)[0];}}
-}
 $('config-form').addEventListener('submit',e=>{e.preventDefault();action('configure',{config:{target:Number($('target').value),duration_s:Number($('duration').value),mass_g:Number($('mass').value),radius_mm:Number($('radius').value)}});});
-async function poll(){
-  try{if(!busy){state=await api('/api/state');online=true;render();await updateChart();}}
-  catch(e){online=false;renderKey='';render();error('通信を確認してください。操作は無効になっています。 '+e.message);}
-  finally{setTimeout(poll,100);}
+function traces(rows){
+  return ['指令','フィードバック','偏差'].map((name,i)=>({
+    x:rows.map(r=>r[1]),y:rows.map(r=>r[i+2]),name,mode:'lines',
+    yaxis:i===2?'y2':'y',line:{color:['#d99a43','#167565','#8058b4'][i],width:1.6,dash:i===0?'dash':'solid'}
+  }));
 }
-poll();
+function plotLayout(hw){
+  const l=layout();
+  l.margin.r=65;
+  l.yaxis2={title:{text:'偏差'},overlaying:'y',side:'right',showgrid:false,zeroline:false};
+  if(hw){
+    l.yaxis.title.text='位置 [pulse]';l.xaxis.range=[0,4];l.showlegend=true;
+    l.legend={orientation:'h',y:1.16};l.margin.t=55;
+  }
+  return l;
+}
 
+let liveRun=null, buffer=[], plotted=0, plotNode, drawing=false, redraw=false;
+let refresh=true, socket, reconnects=0, gaps=0, lastFrame=0;
+function requestDraw(){
+  redraw=true;
+  if(drawing)return;
+  drawing=true;
+  requestAnimationFrame(async()=>{
+    try{
+      while(redraw){
+        redraw=false;
+        const hw=state.hardware, run=liveRun, rows=buffer;
+        if(hw&&state.hardware_state!=='RUNNING')continue;
+        const node=$(hw?'hw-plot':'chart');
+        if(!node||!state.setup_complete||state.state==='COMPLETE')continue;
+        if(!hw&&state.result&&!finalChart){
+          const response=await fetch('/api/runs/'+run+'/samples.csv');
+          if(!response.ok)throw Error('保存波形の取得に失敗しました。');
+          const csv=(await response.text()).trim().split(/\r?\n/).slice(1).filter(Boolean).map(line=>line.split(',').map(Number));
+          if(run!==liveRun||state.run_id!==run)continue;
+          await Plotly.react(node,traces(csv),plotLayout(false),chartConfig);
+          chartRun=run;plotNode=node;finalChart=true;chartReady=true;continue;
+        }
+        if(chartRun!==run||plotNode!==node||(!run&&node.layout?.uirevision!==state.revision)){
+          chartRun=run;plotNode=node;plotted=0;finalChart=false;
+          await Plotly.react(node,traces([]),plotLayout(hw),chartConfig);
+          if(!hw)chartReady=true;
+        }
+        if(finalChart||rows!==buffer||plotted>=rows.length)continue;
+        const batch=rows.slice(plotted);
+        const data=traces(batch);
+        await Plotly.extendTraces(node,{x:data.map(t=>t.x),y:data.map(t=>t.y)},[0,1,2]);
+        plotted+=batch.length;
+      }
+    }catch(e){error(e.message);plotNode=null;}
+    finally{drawing=false;}
+  });
+}
+function connectLive(){
+  const ws=socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/api/live');
+  lastFrame=performance.now();
+  function ack(){
+    if(ws.readyState!==WebSocket.OPEN)return;
+    ws.send(JSON.stringify({client,run:liveRun,after:buffer.length-1,refresh:refresh||busy}));
+    refresh=false;
+  }
+  ws.onopen=()=>{refresh=true;ack();};
+  ws.onmessage=event=>{
+    if(socket!==ws)return;
+    lastFrame=performance.now();
+    const f=JSON.parse(event.data);
+    if(busy){refresh=true;ack();return;}
+    if(f.state){state=f.state;online=true;}
+    if(!state||!online||f.run!==(state.hardware?.run_id??state.run_id)){
+      refresh=true;ack();return;
+    }
+    if(liveRun!==f.run){
+      liveRun=f.run;buffer=[];finalChart=false;gaps=0;
+    }
+    if(f.start!==buffer.length){
+      gaps+=Math.abs(f.start-buffer.length);
+      if(f.start===0){buffer=[];plotNode=null;}
+      else{refresh=true;ack();return;}
+    }
+    for(const row of f.rows){
+      if(row[0]!==buffer.length){gaps++;ws.close();return;}
+      buffer.push(row);
+    }
+    ack();
+    if(f.state)render();
+    if(f.running&&state.hardware){
+      state.hardware.count=f.total;state.hardware.last=f.last;renderHardware(state);
+    }else if(f.running){
+      $('sample-count').textContent=f.total.toLocaleString()+' samples';
+      if($('elapsed'))$('elapsed').textContent=(f.total/1000).toFixed(1);
+      if($('progress-bar'))$('progress-bar').style.width=100*f.total/(1000*state.config.duration_s)+'%';
+    }
+    $('stream-status').textContent='WebSocket · 往復 '+(f.rtt_ms??'—')+' ms · 未受信 '+(f.total-buffer.length)+' 点 · 欠番 '+gaps+' · 再接続 '+reconnects;
+    if(f.state||f.rows.length)requestDraw();
+  };
+  ws.onclose=()=>{
+    if(socket!==ws)return;
+    online=false;renderKey='';render();
+    $('stream-status').textContent='通信切断 · 再接続中';
+    reconnects++;setTimeout(connectLive,250);
+  };
+}
+setInterval(()=>{if(socket&&performance.now()-lastFrame>1400&&socket.readyState===WebSocket.OPEN)socket.close();},300);
+connectLive();
 function renderCommissioning(s){
   if($('backend').dataset.current!==s.backend){$('backend').value=s.backend;$('backend').dataset.current=s.backend;}
   const locked=busy||!online||!s.can_control||['RUNNING','SAVING','SAVE_FAILED'].includes(s.state);
@@ -162,6 +247,7 @@ function renderCommissioning(s){
   document.querySelector('.device-id').innerHTML=s.backend==='igh'?'<span>DUT / 接続確認対象</span><strong>TLC57E</strong><small>CM4 / 単軸 CSP</small>':'<span>DUT / 模擬個体</span><strong>TLC57E · DEMO-001</strong><small>CSP・CSV相当の模擬応答</small>';
   document.querySelector('.sidebar-bottom').textContent=s.backend==='igh'?'IgH EtherCAT / 実機試験':'Python デモエンジン / 合成データ';
 }
+$('backend').addEventListener('change',()=>{if(state)renderCommissioning(state);});
 $('apply-backend').addEventListener('click',()=>action('backend',{backend:$('backend').value}));
 $('discover').addEventListener('click',()=>action('discover'));
 $('setup-confirm').addEventListener('click',()=>action('setup_confirm'));
@@ -179,7 +265,7 @@ function renderPage(s){
     document.querySelector('.page-heading p').textContent=s.hardware?'無負荷で通信・保持・位置応答を確認します。':setup?'実行モードを選択し、試験を準備します。':complete?'各試験の結果を確認し、レポートを保存できます。':s.test.purpose;
     $('page-breadcrumb').textContent=title;
     window.scrollTo(0,0);
-    if(chartReady)requestAnimationFrame(()=>Plotly.Plots.resize('chart'));
+    if(chartReady&&!setup&&!complete&&!s.hardware)requestAnimationFrame(()=>Plotly.Plots.resize('chart'));
   }
   document.querySelector('.commissioning-panel').hidden=!setup;
   document.querySelector('.content-grid').hidden=setup||complete||s.backend==='igh';
@@ -213,7 +299,7 @@ function renderHardware(s){
     <p id="hw-links"></p><div id="hw-plot"></div>`;
     function add(parent,label,name,disabled,extra={},cls='primary'){
       const b=document.createElement('button');b.textContent=label;b.className='button '+cls;
-      b.disabled=disabled||busy||!online||!s.can_control;
+      b.disabled=disabled||busy||(!online&&name!=='stop')||!s.can_control;
       b.onclick=()=>action(name,extra);$(parent).append(b);
     }
     h.names.forEach((name,i)=>add('hw-select',name,'hw_select',running||i>h.passed+1||i===h.kind,{step:i},'secondary'));
@@ -228,7 +314,7 @@ function renderHardware(s){
       fetch(url+'samples.csv').then(r=>{if(!r.ok)throw Error();return r.text()}).then(csv=>{
         if(!plot.isConnected)return;
         const rows=csv.trim().split(/\r?\n/).slice(1).map(line=>line.split(',').map(Number));
-        if(rows.length)Plotly.newPlot(plot,[2,3].map(i=>({x:rows.map(r=>r[1]/1e9),y:rows.map(r=>r[i]),name:i===2?'目標位置':'実位置',mode:'lines'})),{xaxis:{title:{text:'時間 [s]'}},yaxis:{title:{text:'位置 [pulse]'}}},chartConfig);
+        if(rows.length)Plotly.newPlot(plot,traces(rows.map(r=>[r[0],r[1]/1e9,r[2],r[3],r[2]-r[3]])),plotLayout(true),chartConfig);
       }).catch(()=>{plot.textContent='保存波形を取得できません。'});
     }
   }

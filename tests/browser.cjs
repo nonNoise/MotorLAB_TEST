@@ -55,6 +55,11 @@ let browser;
     await page.waitForFunction(()=>document.getElementById('chart').data?.[0]?.x.length>30);
     const count=await page.evaluate(()=>document.getElementById('chart').data[0].x.length);
     await page.waitForFunction(n=>document.getElementById('chart').data[0].x.length>n,count);
+    if(test===0){
+      await page.evaluate(()=>socket.close());
+      await page.waitForFunction(()=>reconnects>0&&online&&buffer.length>400);
+      assert(await page.evaluate(()=>buffer.every((row,i)=>row[0]===i)&&document.getElementById('chart').data.length===3));
+    }
     if(test===1)await page.screenshot({path:path.join(out,'02-live.png'),fullPage:true});
     const next=page.getByRole('button',{name:test===5?'全工程の結果を確認 →':'次の試験の準備へ →'});
     await next.waitFor({timeout:15000});

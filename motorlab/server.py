@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import plotly
-from fastapi import FastAPI, Request, HTTPException
+from fastapi import FastAPI, Request, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -26,7 +26,7 @@ async def lifespan(app):
     async def ticks():
         while True:
             await asyncio.to_thread(runner.tick)
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.02)
     task = asyncio.create_task(ticks())
     yield
     task.cancel()
@@ -97,6 +97,66 @@ def act(action: str, data: Action, request: Request):
         raise HTTPException(409, str(exc)) from exc
     except OSError as exc:
         raise HTTPException(507, "保存先を準備できません: " + str(exc)) from exc
+
+
+def live_frame(client, run, after, previous):
+    # Only called after an inbound browser message. Sending data never renews a lease.
+    with runner.lock:
+        hw = getattr(runner, "hw", None)
+        current = hw.run_id if hw else runner.run_id
+        rows = hw.rows if hw else runner.samples
+        start = after + 1 if current and current == run else 0
+        total = len(rows)
+        if start > total:
+            start = 0
+        batch = rows[start:min(total, start + 512)]
+        if hw:
+            batch = [[x[0], x[1]/1e9, x[2], x[3], x[2]-x[3]] for x in batch]
+        s = runner.snapshot(client)
+        key = (s["revision"], runner.state, current, len(runner.acks), s["can_control"],
+               hw.message if hw else None, s.get("igh", {}).get("available"))
+        frame = dict(run=current, start=start, total=total, rows=batch,
+                     running=runner.state=="RUNNING", last=rows[total-1] if hw and total else None)
+        if key != previous:
+            frame["state"] = s
+        return frame, key
+
+
+@app.websocket("/api/live")
+async def live(ws: WebSocket):
+    scheme = "https" if ws.url.scheme=="wss" else "http"
+    if ws.headers.get("origin") != f"{scheme}://{ws.headers.get('host')}":
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    key = client = None
+    loop = asyncio.get_running_loop()
+    sent = None
+    delay = 0
+    try:
+        while True:
+            ack = await asyncio.wait_for(ws.receive_json(), timeout=2)
+            if not isinstance(ack, dict) or not isinstance(ack.get("client"), str):
+                raise ValueError
+            if not re.fullmatch(r"[a-zA-Z0-9-]{8,80}", ack["client"]) or client not in (None, ack["client"]):
+                raise ValueError
+            client = ack["client"]
+            after = ack.get("after", -1)
+            if type(after) is not int or after < -1:
+                raise ValueError
+            received = loop.time()
+            if sent is not None:
+                await asyncio.sleep(max(0, sent+delay-received))
+            frame, key = await asyncio.to_thread(live_frame, client, ack.get("run"), after,
+                                                 None if ack.get("refresh") else key)
+            frame["rtt_ms"] = round((received-sent)*1000,1) if sent is not None else None
+            sent = loop.time()
+            await asyncio.wait_for(ws.send_json(frame), timeout=1)
+            delay = (0.04 if frame["running"] or frame["start"]+len(frame["rows"])<frame["total"] else 0.2)
+    except (WebSocketDisconnect, OSError, asyncio.TimeoutError):
+        return
+    except ValueError:
+        await ws.close(code=1008)
 
 
 @app.get("/api/series")

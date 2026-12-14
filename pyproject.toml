@@ -7,7 +7,7 @@ name = "motorlab-spec-demo"
 version = "0.1.0"
 description = "Local browser demo for guided motor characterization, no physical I/O"
 requires-python = ">=3.11"
-dependencies = ["fastapi==0.168.0", "uvicorn==0.56.0", "numpy==2.5.5", "plotly==7.2.0", "reportlab==5.1.3"]
+dependencies = ["wsproto==1.2.0", "fastapi==0.168.0", "uvicorn==0.56.0", "numpy==2.5.5", "plotly==7.2.0", "reportlab==5.1.3"]
 
 [project.optional-dependencies]
 test = ["pytest==9.2.0", "httpx==0.29.0", "pypdf==7.3.1", "fonttools==4.69.1"]

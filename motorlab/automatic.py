@@ -56,7 +56,7 @@ def offer(hw, report, fixture=None, feedback_rpm=''):
     # Stable speed needs three windows of ten counts each at 10% tolerance.
     travel=36*q+1
     # Reserve cumulative displacement for each non-returning trajectory.
-    budget=travel+a+4*travel+7*q*4
+    budget=travel+a+4*travel+7*q*4+2*q  # 02B command plus tracking margin
     for c in choices(hw.model):
         if c["key"]=="speed" and c["supported"]:
             # Reserve both runs at each stage before presenting the approval.
@@ -101,6 +101,7 @@ def offer(hw, report, fixture=None, feedback_rpm=''):
         if any(peak>cap for cap in caps):
             return dict(plan,motion=None,reason="指定した実測速度上限が治具・実機・既存設定の上限を超えます。")
         plan["feedback_peak_pps"]=peak
+    plan["probe_pulses"]=q
     plan["resolution"]=res
     plan["speed_ceiling_rpm"]=speed_rates(a,limits["max_velocity_pps"])[-1]*60/rev
     if fixture:
@@ -127,6 +128,8 @@ class Batch:
         self.due=0
         self.status="NOT_VALIDATED"
         self.adaptive=Adaptive()
+        self.probing=False
+        self.coarse=None
         self.completed=False
         self.last_run=None
         self.conditions=None
@@ -141,7 +144,9 @@ class Batch:
     def view(self):
         nxt=("02 保持" if self.step==1 else "03 微小移動") if self.step<3 else (
             self.queue[0]["name"] if self.queue else "結果保存")
-        return dict(id=self.id,active=self.active,message=self.message,label=self.label,
+        if self.step==2 and not self.probing:
+            nxt="02B 粗チェック"
+        return dict(id=self.id,active=self.active,message=self.message,label=self.label,coarse=self.coarse,
                     coverage=self.coverage.copy(),termination=self.termination,
                     step=self.step,completed=self.completed,conditions=self.conditions,
                     next=nxt if self.plan["motion"] else "結果保存",last_run=self.last_run,
@@ -237,6 +242,18 @@ class Batch:
             self.adaptive.reason="静止・保持ノイズと指令・エンコーダ分解能に基づく微小移動"
             h.passed=1
             h.kind=2
+            h.apply_motion(dict(p,move_pulses=self.plan["probe_pulses"],approved=True,allow_characterization=True,
+                                min_position_pulses=p["center"]-p["budget"],
+                                max_position_pulses=p["center"]+p["budget"]),device)
+            if "feedback_peak_pps" in self.plan:
+                h.profile["feedback_peak_pps"]=self.plan["feedback_peak_pps"]
+            self.probing=True
+            self.label="02B 粗チェック"
+        elif self.probing:
+            if not self.coarse or not self.coarse["passed"] or self.coarse["run_id"]!=h.run_id:
+                raise Conflict("粗チェック未完了")
+            self.probing=False
+            self.adaptive.reason="粗チェックで正方向の応答を確認。承認済みの03指令へ"
             h.apply_motion(dict(p,approved=True,allow_characterization=True,
                                 min_position_pulses=p["center"]-p["budget"],
                                 max_position_pulses=p["center"]+p["budget"]),device)
@@ -298,6 +315,8 @@ class Batch:
                 h.tick(r)
                 if h.process:
                     return
+                if self.probing:
+                    self.coarse=h.meta.get("coarse")
                 if r.state!="RESULT" or h.blocked or self.cancelled or h.cancelled:
                     return self.finish(r,f"{self.label} 中断 ／ {h.message} ／ {h.stop} {h.save_error}",True)
                 self.coverage[self.label]="measured"
@@ -313,6 +332,8 @@ class Batch:
                     raise Conflict("速度上限到達。追加運転を禁止しました。")
                 if self.plan["motion"] and h.kind and h.summary["error"]>=self.plan["motion"]["max_following_pulses"]:
                     raise Conflict("偏差上限到達。追加運転を禁止しました。")
+                if self.probing and (not self.coarse or not self.coarse["passed"]):
+                    raise Conflict(self.coarse["reason"] if self.coarse else "粗チェック結果なし")
                 self.adaptive.observe(h)
                 self.save(r)
                 self.due=time.monotonic()+.4

@@ -43,7 +43,8 @@ def rig(monkeypatch,tmp_path):
                         x=round(s["rate"]*max(t-s["rise"]/2,0)/1000)
                     elif t:
                         x=s["amplitude"]
-                rows.append((i,i*1000000,x,x,0,39 if self.kind else 0x231,8,0,3,5))
+                v=s["amplitude"] if s and s["shape"]==1 and 0<t<=1000 else 0
+                rows.append((i,i*1000000,x,x,v,39 if self.kind else 0x231,8,0,3,5))
 
         def poll(self):
             return self.code
@@ -90,7 +91,10 @@ def test_auto_all_and_fresh_batch(rig,monkeypatch):
         b.tick()
     result=json.loads((r.root/r.automatic.id/"summary.json").read_text(encoding="utf8"))
     assert result["completed"],result["message"]
-    assert b.calls[:3]==[0,1,2]
+    assert b.calls[:4]==[0,1,2,2]
+    assert result["coarse"]["passed"]
+    assert result["coarse"]["integral_pulse"]==3
+    assert [row["conditions"]["amplitude"] for row in result["history"][2:4]]==[3,6]
     assert result["minimum"]["step"]==3
     assert result["minimum"]["start"]==3
     assert result["minimum"]["stable"]==3
@@ -102,7 +106,7 @@ def test_auto_all_and_fresh_batch(rig,monkeypatch):
     assert result["speed_end"]=="計画した速度範囲を完了"
     assert 0<result["extra"]<=5
     assert result["required"]["discrete_model"] is None
-    assert len({x["label"] for x in result["history"]})==18
+    assert len({x["label"] for x in result["history"]})==19
     for item in result["history"]:
         assert (r.root/item["run"]/"samples.csv").is_file()
     assert "prior" not in result and result["measurement_scope"]=="current_batch"
@@ -285,8 +289,39 @@ def test_separate_feedback_approval(rig):
     b.tick()
     assert "連続超過 1 周期" in h.message
     assert h.info()["stop_trace"] and (h.folder/"stop_trace.csv").is_file()
+    assert b.r.automatic.coarse["peak_pps"]==625
+    assert not b.r.automatic.coarse["passed"]
     assert "3.75 rpm" in h.message and "625 > 83" in h.message
     assert b.r.state=="ABORTED"
     b.act("setup_reset")
     b.act("discover")
     assert "feedback_peak_pps" not in b.r.auto_offer
+
+
+@pytest.mark.parametrize("bad",["motion","speed","direction","rest","timing"])
+def test_coarse_failure_blocks_full_move(rig,bad):
+    rig.start()
+    for _ in range(4):
+        rig.tick()
+    h=rig.r.hw
+    assert rig.r.automatic.probing and h.profile["move_pulses"]==3
+    h.reader.join()
+    for i,row in enumerate(h.rows):
+        row=list(row)
+        if bad=="motion":
+            row[3]=0
+        if bad=="speed":
+            row[4]=0
+        if bad=="direction":
+            row[3]=-row[3]
+        if bad=="rest" and i==3995:
+            row[4]=1
+        if bad=="timing" and i==1234:
+            row[1]+=300000
+        h.rows[i]=tuple(row)
+    rig.tick()
+    rig.tick()
+    assert rig.r.state=="ABORTED" and not rig.r.automatic.active
+    assert not rig.r.automatic.coarse["passed"] and rig.calls==[0,1,2]
+    result=json.loads((h.folder/"result.json").read_text(encoding="utf8"))
+    assert result["coarse"]==rig.r.automatic.coarse

@@ -89,7 +89,9 @@ def archive(root,folder,template,ref,meta,rows,kind,series=None):
         if kind:
             model["tested_limits"]["peak_rpm"]=field(convert(speed,rev,"velocity"),"rpm","calculated")
         reason="位置指令の変化がないため動特性は未同定"
-        if not series and kind==2 and len(rows)>100:
+        if meta.get("probe"):
+            reason=meta["coarse"]["reason"]
+        elif not series and kind==2 and len(rows)>100:
             try:
                 reason=fit_position(rows,result)
             except np.linalg.LinAlgError:

@@ -28,11 +28,18 @@ def stop_summary(issue,limit):
             end=f"{elapsed/1e6:.3f} ms後に範囲内を観測"
             break
         n+=1
+    comparison=""
+    if end:
+        # A left-endpoint sum covers the sampled over-limit interval only.
+        # It includes the stop response and cannot identify a drive filter.
+        area=sum(rows[j][3]*(rows[j+1][0]-rows[j][0]) for j in range(n))/1e9
+        delta_during=rows[n][2]-rows[0][2]
+        comparison=f" ／ 超過区間の606Ch積分（概算） {area:.3f} pulse、同区間の位置差 {delta_during} pulse"
     prefix="" if end else "少なくとも"
     speeds=[abs(row[3]) for row in rows if row[1]]
     delta=[abs(row[2]-rows[0][2]) for row in rows if row[1]]
     return (f"初発を含む連続超過 {prefix}{n} 周期、{end or '継続時間は未確定'}"
-            f" ／ 停止処理中の記録範囲で速度絶対最大 {max(speeds)} pulse/s、初発位置から最大 {max(delta)} pulse")
+            f"{comparison} ／ 停止処理中の記録範囲で速度絶対最大 {max(speeds)} pulse/s、初発位置から最大 {max(delta)} pulse")
 
 
 def explain(issue, limits):

@@ -337,7 +337,7 @@ function renderCommissioning(s){
     $('isolation-row').hidden=!plan.fixture;
     $('auto-start').disabled=$('setup-confirm').disabled||!$('physical-ok').checked||!!s.auto_offer?.fixture&&!$('isolation-ok').checked||!!s.auto_offer?.feedback_peak_pps&&!$('feedback-ok').checked;
     $('auto-range').textContent=m?
-      `今回のスキャンと計測値のみ使用。01 通信 → 02 保持 → 03 微小移動 → 04〜18 対応試験・同定。繰り返し励磁し、正逆に動きます。スキャン位置 ${m.center} pulse から ±${m.budget} pulse（約 ±${(360*m.budget/m.pulses_per_rev).toFixed(3)}°）内。1回の移動上限 ${m.max_travel_pulses} pulse、指令速度上限 ${m.max_velocity_pps} pulse/s、指令加速度 ${m.max_acceleration_pps2} pulse/s²、偏差 ${m.max_following_pulses} pulse。分解能から計算した試験案です。設備の許容範囲を確認できない場合は開始しないでください。ブラウザを開いたまま監視してください。`:
+      `今回のスキャンと計測値のみ使用。01 通信 → 02 保持 → 02B 粗チェック（+${plan.probe_pulses} pulse） → 03 微小移動（+${m.move_pulses} pulse） → 04〜18 対応試験・同定。繰り返し励磁し、正逆に動きます。スキャン位置 ${m.center} pulse から ±${m.budget} pulse（約 ±${(360*m.budget/m.pulses_per_rev).toFixed(3)}°）内。1回の移動上限 ${m.max_travel_pulses} pulse、指令速度上限 ${m.max_velocity_pps} pulse/s、指令加速度 ${m.max_acceleration_pps2} pulse/s²、偏差 ${m.max_following_pulses} pulse。分解能から計算した試験案です。設備の許容範囲を確認できない場合は開始しないでください。ブラウザを開いたまま監視してください。`:
       '01 通信確認のみ。励磁指令なし。02以降を省略します。'+plan.reason;
     if(m)$('auto-range').textContent+=` 工程10は最大 ${plan.speed_ceiling_rpm.toFixed(5)} rpm まで、各段階2走。安定判定は速度差10%以内、独立検証は R² 0.90 以上。追加は最大5点、次の計測開始は20分以内。`;
     if(m)$('auto-range').textContent+=` 606Ch瞬時監視は保持中 ${m.max_velocity_pps} pulse/s、移動時 ${plan.feedback_peak_pps??m.max_velocity_pps} pulse/s（${((plan.feedback_peak_pps??m.max_velocity_pps)*60/m.pulses_per_rev).toFixed(5)} rpm）。`;
@@ -414,6 +414,7 @@ function renderHardware(s){
         ${a.active?'<button class="button danger" id="auto-stop">■ 停止して自動計測を終了</button>':
         '<p id="auto-final">モデル検証　'+esc(({VALIDATED:'合格',REJECTED:'不合格'})[a.identification]||'未検証')+'　<a href="/api/runs/'+a.id+'/summary.json">結果一覧 JSON ↓</a></p>'}
         ${!a.active&&!a.completed&&h.run_id&&h.exit_code!=null&&!h.save_error?`<p>中断時の記録　<a href="/api/runs/${h.run_id}/result.json">診断 JSON</a> · <a href="/api/runs/${h.run_id}/samples.csv">波形 CSV</a>${h.stop_trace?` · <a href="/api/runs/${h.run_id}/stop_trace.csv">停止波形 CSV</a>`:''}</p>`:''}
+        ${a.coarse?`<p><strong>02B 粗チェック　${esc(a.coarse.reason)}</strong><br>指令 ${a.coarse.target_pulse} pulse ／ 位置差 ${a.coarse.delta_pulse??'未確定'} pulse ／ 速度積分 ${a.coarse.integral_pulse?.toFixed(3)??'未確定'} pulse ／ 速度ピーク ${a.coarse.peak_pps??'未取得'} pulse/s</p>`:''}
         <p id="hw-data"></p><div id="hw-plot"></div>
         ${a.step===10&&rpm?`<p>速度指令 ${rpm} rpm ／ 同一速度で ${h.series.index%2+1} 走目</p>`:''}
         <p><strong>確認済み最高安定回転数　${a.best_speed?a.best_speed.measured_rpm.toFixed(5)+' rpm':'未確定'}</strong>

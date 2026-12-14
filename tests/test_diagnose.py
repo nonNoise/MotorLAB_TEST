@@ -42,6 +42,7 @@ def test_stop_trace():
     text=explain(issue,LIMITS)
     assert "連続超過 2 周期" in text and "2.001 ms後" in text
     assert "初発位置から最大 0 pulse" in text
+    assert "1.250 pulse、同区間の位置差 0 pulse" in text
     rows[1][1]=0
     assert "少なくとも1 周期" in explain(issue,LIMITS)
     rows[1][1]=1

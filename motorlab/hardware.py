@@ -10,6 +10,7 @@ from .commissioning import probe_igh, load_profile, IDENTITY, MODEL, PROFILE_ID,
 from .models import fingerprint, supported_tests
 from .identification import archive
 from .diagnose import explain, TRACE_FIELDS
+from .coarse import assess
 from .characterize import choices,require_scan,build,suggested_conditions
 from .runner import Conflict, write_json
 
@@ -325,6 +326,8 @@ class Hardware:
                          simulated=False,backend="igh",run_id=self.run_id,profile=self.profile,
                          device=check["devices"][0],test=NAMES[self.kind],target_count=self.target_count,status="INCOMPLETE",
                          started_at=datetime.now(timezone.utc).isoformat(),confirmations=r.events.copy())
+        if getattr(getattr(r,"automatic",None),"probing",False):
+            self.meta.update(test="02B 粗チェック",probe=True)
         if self.turn_result:
             self.meta["hand_turn"]=self.turn_result
         if self.session_motion:
@@ -425,6 +428,13 @@ class Hardware:
                 if sw&8:
                     detail+=" ／ 6041 bit3 Fault。ドライブ本体のアラーム表示・履歴を確認してください。"
             self.message=detail+f" ／ exit={code}"+(" "+self.message if reason!=code else "")
+        if self.meta.get("probe"):
+            self.meta["coarse"]=dict(assess(self.rows,self.meta["signal"],
+                self.scanned["resolution"]["encoder_per_rev"]["value"],
+                self.meta["motion_candidate"]["noise"],issue,ok),run_id=self.run_id)
+            if ok and (self.meta["coarse"]["peak_pps"]>=self.meta["effective_limits"]["max_velocity_pps"] or
+                       any(abs(row[2]-row[3])>=self.meta["effective_limits"]["max_following_pulses"] for row in self.rows)):
+                self.meta["coarse"].update(passed=False,reason="速度または偏差が監視上限に到達")
         self.meta.update(status="MEASURED" if ok else "ABORTED",exit_code=code,
                          stop=self.stop,message=self.message,count=len(self.rows))
         if self.rows:
@@ -466,7 +476,7 @@ class Hardware:
             self.passed=0
         else:
             self.passed=self.kind if ok else min(self.passed,self.kind-1)
-        if ok and self.session_motion and not self.series and not self.experiment_problem():
+        if ok and self.session_motion and not self.meta.get("probe") and not self.series and not self.experiment_problem():
             self.suggestions=suggested_conditions(self)
         r.state="RESULT" if ok else "ABORTED"
         r.revision=uuid.uuid4().hex

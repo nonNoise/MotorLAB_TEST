@@ -23,7 +23,7 @@ def parse_pdos(raw):
     return result if result and all(x["entries"] and x["sm"] is not None for x in result) else None
 
 
-def read_details(tool,device,model,deadline):
+def read_details(tool,device,model,deadline,only=None):
     errors=[]
     def read(cmd,*extra):
         remaining=deadline-time.monotonic()
@@ -43,7 +43,7 @@ def read_details(tool,device,model,deadline):
 
     comm={}
     details={"communication":comm}
-    raw=read("pdos")
+    raw=read("pdos") if only is None else None
     if raw:
         text=raw.decode(errors="replace")
         comm["pdo_raw"]=field(text,None,"scanned")
@@ -57,6 +57,8 @@ def read_details(tool,device,model,deadline):
                 comm["device_type_raw"]=field(profile.hex(),"hex of CLI stdout","scanned")
                 match=re.fullmatch(rb"(?:0x[0-9a-fA-F]+\s+)?(\d+)",profile.strip())
                 cia402=bool(match and int(match[1])&0xffff==402)
+        if cia402 and model:
+            objects.setdefault("6064:00",dict(name="現在位置",datatype="int32",**field(unit="pulse")))
         if cia402:
             optional=json.loads((MODELS/"cia402_limits.json").read_text(encoding="utf8"))
             for key,item in optional.items():
@@ -65,6 +67,9 @@ def read_details(tool,device,model,deadline):
             errors.append("対応するSDO定義がないため設定値を取得できません。")
         for address,entry in objects.items():
             entry.update(value=None,source="unknown",raw=None)
+            entry.pop("raw_number",None)
+            if only is not None and address not in only:
+                continue
             if not re.fullmatch("[a-fA-F0-9]{4}:[a-fA-F0-9]{2}",address):
                 continue
             index,sub=address.split(":")
@@ -127,6 +132,9 @@ def inventory(root,report,label=""):
             continue
         ref["settings"]={k:v for k,v in details.items() if k!="communication"}
         mode_mask=details.get("communication",{}).get("sdo_objects",{}).get("6502:00",{}).get("value")
+        position=details.get("communication",{}).get("sdo_objects",{}).get("6064:00",{})
+        if position.get("source")=="scanned" and position.get("unit")=="pulse":
+            ref["settings"]["position_pulse"]=position["value"]
         if mode_mask is not None:
             ref["settings"]["mode_mask"]=mode_mask
         ref.update(label=tag,detailed=bool(details),position=dev["position"],name=device.get("name") or "Unknown",

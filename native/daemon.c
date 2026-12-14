@@ -32,9 +32,9 @@ static long long millis(void) {
     return 1000LL*t.tv_sec+t.tv_nsec/1000000;
 }
 static int reply(int fd,const char *id,const char *code,int status) {
-    json_t *obj=json_pack("{s:i,s:s,s:b,s:s,s:s,s:{s:i,s:s,s:s}}",
+    json_t *obj=json_pack("{s:i,s:s,s:b,s:s,s:s,s:{s:i,s:s,s:s,s:i}}",
         "version",1,"request_id",id,"ok",!strcmp(code,"OK"),"code",code,
-        "message",code,"data","exit_code",status,"backend",BACKEND,"model_hash",MODEL_HASH);
+        "message",code,"data","exit_code",status,"backend",BACKEND,"model_hash",MODEL_HASH,"supervisor",1);
     if (!obj) return -1;
     char *body=json_dumps(obj,JSON_COMPACT);
     json_decref(obj);
@@ -214,6 +214,8 @@ static void serve(int fd,int listener) {
                   !strcmp(cmd,"START_SESSION_MOVE") || !strcmp(cmd,"START_SESSION_SIGNAL")) && !pid && status<0) {
             int session_hold=!strcmp(cmd,"START_SESSION_HOLD");
             struct excitation plan={0};
+            struct hold_guard hold_anchor={0};
+            json_t *anchor=json_object_get(payload,"hold_guard");
             int initial=!strcmp(cmd,"START_SESSION_MOVE");
             int local_motion=initial || !strcmp(cmd,"START_SESSION_SIGNAL");
             json_t *motion=json_object_get(payload,"motion_profile");
@@ -226,6 +228,16 @@ static void serve(int fd,int listener) {
             else {
                 const char *error=config_error(json_object_get(payload,"args"),a,session_hold,json_object_get(payload,"hold_profile"),motion);
                 if (error) code=error;
+                else if (anchor) {
+                    json_t *center=json_object_get(anchor,"center"),*serial=json_object_get(anchor,"serial");
+                    if (!session_hold || extended || !json_is_integer(center) || !json_is_integer(serial) ||
+                        json_integer_value(center)<INT_MIN || json_integer_value(center)>INT_MAX ||
+                        json_integer_value(serial)<0 || json_integer_value(serial)>UINT32_MAX) code="CONFIG_HOLD";
+                    else {
+                        hold_anchor.center=(int32_t)json_integer_value(center);
+                        hold_anchor.serial=(uint32_t)json_integer_value(serial);
+                    }
+                }
                 else if (extended && !parse_signal(payload,&plan,a,motion,initial)) code="CONFIG_SIGNAL";
             }
             if (!strcmp(code,"OK")) {
@@ -244,7 +256,7 @@ static void serve(int fd,int listener) {
                         pid=fork();
                         if (!pid) {
                             close(fd);close(listener);close(pipes[1]);
-                            _exit(run_engine(a,pipes[0],wave,extended?&plan:NULL));
+                            _exit(run_engine(a,pipes[0],wave,extended?&plan:NULL,anchor?&hold_anchor:NULL));
                         }
                         close(pipes[0]);
                         heartbeat=pipes[1];

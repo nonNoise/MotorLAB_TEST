@@ -7,26 +7,51 @@ from .commissioning import probe_demo, probe_igh, igh_availability
 from .runner import DemoRunner, Conflict
 from .inventory import inventory
 from . import handturn
+from .automatic import Batch, offer
+from .fixtures import registry, confirm
 
 
 class WorkbenchRunner(DemoRunner):
     def __init__(self, root):
         self.preview = None
         self.hw = None
+        self.automatic=self.auto_offer=None
         self.turn_start=None
         self.turn_result=None
         self.backend = "demo"
         self.setup_complete = False
         self.discovery = None
         super().__init__(root)
+        self.fixtures={}
 
     def action(self, client, action, payload):
         with self.lock:
+            if self.automatic and self.automatic.active:
+                if client!=self.owner or action not in ("auto_stop","stop"):
+                    raise Conflict("自動計測中は停止のみ操作できます。")
+                self.automatic.cancel(self)
+                return self.snapshot(client)
+            if self.automatic and action not in ("backend","setup_reset"):
+                raise Conflict("自動計測終了後は工程00で再スキャンしてください。")
             self.own(client)
             if payload.get("revision") != self.revision:
                 raise Conflict("画面を更新してから操作してください。")
             if self.turn_start and action not in ("turn_end","turn_cancel"):
                 raise Conflict("手回し測定中です。軸から手を離し、測定を終了してください。")
+            if action=="auto_start":
+                plan=self.auto_offer
+                if not plan or payload.get("auto_token")!=plan["token"] or not self.preview or self.setup_complete:
+                    raise Conflict("再スキャンして計測範囲を確認してください。")
+                confirm(plan,payload)
+                base=self.preview.base_profile
+                self.action(client,"setup_confirm",payload)
+                if not self.hw or self.hw.base_profile!=base or self.hw.ref["scan"]!=plan["scan"]:
+                    raise Conflict("設定または接続変更。工程00から再確認してください。")
+                self.automatic=Batch(self,plan)
+                self.automatic.start(self)
+                return self.snapshot(client)
+            if action in ("turn_start","turn_end","turn_cancel","apply_hold","backend","setup_reset","discover","setup_confirm"):
+                self.auto_offer=None
             if action in ("turn_start","turn_end","turn_cancel"):
                 refs=(self.discovery or {}).get("inventory",[])
                 if (self.backend!="igh" or self.setup_complete or not self.preview or len(refs)!=1 or
@@ -70,9 +95,12 @@ class WorkbenchRunner(DemoRunner):
                     raise Conflict("デモまたはIgHを選択してください。")
                 if backend == "igh" and not igh_availability()["available"]:
                     raise Conflict("この環境ではIgHを利用できません。デモを選択してください。")
+                fixtures=registry(self.root) if backend=="igh" else {}
                 self.preview = None
                 self.hw = None
                 self.turn_result=None
+                self.automatic=None
+                self.fixtures=fixtures
                 self.backend = backend
                 self.setup_complete = False
                 self.discovery = None
@@ -107,6 +135,12 @@ class WorkbenchRunner(DemoRunner):
                 self.preview = Hardware() if self.backend=="igh" and self.discovery["ok"] else None
                 if self.preview and self.discovery.get("inventory"):
                     self.preview.scanned=self.discovery["inventory"][0]["settings"]
+                if action=="discover" and self.preview:
+                    self.fixtures=registry(self.root)
+                    fid=payload.get("fixture_id","")
+                    if fid and fid not in self.fixtures:
+                        raise Conflict("治具を再選択してください。")
+                    self.auto_offer=offer(self.preview,self.discovery,self.fixtures.get(fid))
                 if action=="setup_confirm" and previous and previous.session_hold and self.preview:
                     if (identity(prior)!=identity(self.discovery) or
                             previous.base_profile!=self.preview.base_profile):
@@ -228,6 +262,7 @@ class WorkbenchRunner(DemoRunner):
     def snapshot(self, client):
         with self.lock:
             result = super().snapshot(client)
+            result.update(fixtures=list(self.fixtures.values()),auto_offer=self.auto_offer,automatic=self.automatic.view() if self.automatic else None)
             result.update(backend=self.backend, setup_complete=self.setup_complete,
                           turn_start=self.turn_start,turn_result=self.turn_result,
                           discovery=self.discovery, motion_available=self.backend == "demo",
@@ -244,12 +279,16 @@ class WorkbenchRunner(DemoRunner):
 
     def tick(self):
         with self.lock:
-            if self.hw:
+            if self.automatic and self.automatic.active:
+                self.automatic.tick(self)
+            elif self.hw:
                 self.hw.tick(self)
             else:
                 super().tick()
 
     def shutdown(self):
+        if self.automatic and self.automatic.active:
+            self.automatic.cancel(self)
         if self.hw and self.hw.process:
             self.hw.request_stop()
             while self.hw.process:

@@ -189,12 +189,23 @@ def analyze(series,rows):
                 peak_error_pulse=float(np.max(np.abs(u-y))),tracking_rmse_pulse=float(np.sqrt(np.mean((u-y)**2))))
     if series["shape"]=="Ramp":
         left,right=begin+s["rise"],end-s["rise"]
-        pos=np.arange(left,right+1,w)
+        window=plan.get("speed_window",w)
+        pos=np.arange(left,right+1,window)
         speeds=np.diff(y[pos])/np.diff(t[pos])
         tol=s["rate"]*cfg["tolerance"]/100
         stable=None
-        if timing and len(speeds)>=3 and tol*w*series["dt"]>=scale and s["rate"]*w*series["dt"]>=threshold:
+        if timing and len(speeds)>=3 and tol*window*series["dt"]>=scale and s["rate"]*window*series["dt"]>=threshold:
             stable=bool(moved and np.all(np.abs(speeds-s["rate"])<=tol)) if moved is not None else None
+        # Velocity step with the programmed acceleration-limited edge.
+        velocity=a[begin:right,4]
+        rise_time=overshoot=None
+        if timing and moved and np.ptp(velocity)>0:
+            lo=sustained(velocity>=.1*s["rate"],w)
+            hi=sustained(velocity>=.9*s["rate"],w)
+            if lo is not None and hi is not None and hi>lo:
+                rise_time=float(t[begin+hi]-t[begin+lo])
+                overshoot=float(max(0,np.max(velocity)-s["rate"]))
+        result.update(velocity_rise_10_90_s=rise_time,velocity_overshoot_pps=overshoot)
         # Fit the reported velocity during each programmed slope, not its setpoint.
         for name,start in (("measured_accel_pps2",begin),("measured_decel_pps2",right)):
             part=slice(start,start+s["rise"]+1)

@@ -16,7 +16,7 @@ async function api(path, data) {
 }
 function error(message){$('error').textContent=message;$('error').hidden=false;}
 async function action(name, extra={}) {
-  if(busy || (!online&&name!=='stop') || !state) return;
+  if(busy || (!online&&!['stop','auto_stop'].includes(name)) || !state) return;
   busy=true;renderCommissioning(state);document.querySelectorAll('#actions button, #save-config').forEach(b=>b.disabled=true);
   try{state=await api('/api/actions/'+name,{revision:state.revision,...extra});$('error').hidden=true;renderKey='';render();}
   catch(e){error(e.message);$('error').scrollIntoView({block:'center'});}finally{busy=false;refresh=true;renderKey='';render();}
@@ -250,6 +250,17 @@ function diagnostics(d){
 
 function renderCommissioning(s){
   if($('backend').dataset.current!==s.backend){$('backend').value=s.backend;$('backend').dataset.current=s.backend;}
+  const fixtures=$('fixture-id');
+  const fixtureKey=JSON.stringify(s.fixtures);
+  if(fixtures.dataset.key!==fixtureKey){
+    fixtures.dataset.key=fixtureKey;
+    fixtures.innerHTML='<option value="">無負荷・アームなし</option>'+s.fixtures.map(f=>`<option value="${esc(f.id)}">${esc(f.name)}</option>`).join('');
+  }
+  if($('expert').dataset.mode!==s.backend){
+    $('expert').dataset.mode=s.backend;
+    $('expert').open=s.backend==='demo';
+    $('expert').querySelector('summary').hidden=s.backend==='demo';
+  }
   const locked=!!s.turn_start||busy||!online||!s.can_control||['RUNNING','SAVING','SAVE_FAILED'].includes(s.state);
   $('apply-backend').disabled=locked;$('backend').disabled=locked;
   $('discover').disabled=$('backend').value!==s.backend||locked||s.setup_complete;
@@ -257,12 +268,17 @@ function renderCommissioning(s){
   $('setup-confirm').disabled=$('backend').value!==s.backend||locked||s.setup_complete||(s.backend==='igh'&&!s.discovery?.ok);
   $('scan-options').hidden=s.backend==='demo'||s.setup_complete;
   $('asset-id').disabled=$('discover').disabled;
+  fixtures.disabled=$('discover').disabled;
+  const f=s.fixtures.find(item=>item.id===fixtures.value);
+  $('fixture-guide').textContent=f?`交換時は停止・電源隔離を確認。アーム ${f.arm} ／ ハブ ${f.hub} ／ ${f.mass_g} g・半径 ${f.radius_mm} mm ／ ${f.mounting} ／ 許容 ${f.max_load_g} g・${f.max_velocity_pps} pulse/s`:'アーム・おもりなし。交換時は停止と電源隔離を確認してください。';
   const scanned=s.discovery?.inventory?.[0];
   if(scanned && s.discovery.devices.length===1 && s.backend==='igh'){
     const disabledBeforeEdit=$('setup-confirm').disabled;
     const checkScan=()=>{
-      const dirty=$('asset-id').value!==scanned.label;
+      const dirty=$('asset-id').value!==scanned.label||!!s.auto_offer&&fixtures.value!==(s.auto_offer.fixture?.id||'');
+      if(dirty)$('physical-ok').checked=$('isolation-ok').checked=false;
       $('setup-confirm').disabled=disabledBeforeEdit||dirty;
+      $('auto-start').disabled=$('setup-confirm').disabled||!$('physical-ok').checked||!!s.auto_offer?.fixture&&!$('isolation-ok').checked;
       $('discover').textContent=dirty?'変更を反映して再スキャン':busy?'処理中…':'停止を確認してスキャン';
     };
     $('asset-id').oninput=checkScan;
@@ -308,6 +324,23 @@ function renderCommissioning(s){
   if(s.turn_start)$('setup-status').textContent='手回し測定中';
   else if(d?.ok&&s.backend==='igh')$('setup-status').textContent='スキャン完了';
   handTurn(s,pending);
+  const plan=s.auto_offer;
+  $('auto-plan').hidden=!plan||pending||s.setup_complete||!!s.turn_start;
+  if(plan){
+    const m=plan.motion;
+    if($('auto-plan').dataset.token!==plan.token){
+      $('auto-plan').dataset.token=plan.token;
+      $('physical-ok').checked=$('isolation-ok').checked=false;
+    }
+    $('isolation-row').hidden=!plan.fixture;
+    $('auto-start').disabled=$('setup-confirm').disabled||!$('physical-ok').checked||!!s.auto_offer?.fixture&&!$('isolation-ok').checked;
+    $('auto-range').textContent=m?
+      `01 通信 → 02 保持 → 03 微小移動 → 04〜18 対応試験・同定。繰り返し励磁し、正逆に動きます。スキャン位置 ${m.center} pulse から ±${m.budget} pulse（約 ±${(360*m.budget/m.pulses_per_rev).toFixed(3)}°）内。1回の移動上限 ${m.max_travel_pulses} pulse、速度 ${m.max_velocity_pps} pulse/s、指令加速度 ${m.max_acceleration_pps2} pulse/s²、偏差 ${m.max_following_pulses} pulse。分解能から計算した試験案です。設備の許容範囲を確認できない場合は開始しないでください。ブラウザを開いたまま監視してください。`:
+      '01 通信確認のみ。励磁指令なし。02以降を省略します。'+plan.reason;
+    if(m)$('auto-range').textContent+=' 安定判定は速度差10%以内、独立検証は R² 0.90 以上。追加は最大5点、次の計測開始は20分以内。';
+    $('auto-start').textContent=m?'表示範囲を設備と照合し承認・OK → AUTO 計測開始':'固定・停止手段を確認して OK → 通信のみ計測';
+    $('auto-start').onclick=()=>action('auto_start',{auto_token:plan.token,fixture_confirmed:$('physical-ok').checked,isolation_confirmed:$('isolation-ok').checked,limits_confirmed:!!m});
+  }
   setupProfile(s,pending||!!s.turn_start);
   if(pending)$('backend-availability').textContent='選択したモードはまだ適用されていません。上の「モードを適用」を押してください。';
   document.querySelector('.content-grid').hidden=!s.setup_complete||s.backend==='igh';
@@ -319,20 +352,25 @@ function renderCommissioning(s){
 }
 $('backend').addEventListener('change',()=>{if(state)renderCommissioning(state);});
 $('apply-backend').addEventListener('click',()=>action('backend',{backend:$('backend').value}));
-$('discover').addEventListener('click',()=>$('asset-id').reportValidity()&&action('discover',{asset_id:$('asset-id').value.trim()}));
+$('fixture-id').onchange=()=>{
+  $('physical-ok').checked=$('isolation-ok').checked=false;
+  renderCommissioning(state);
+};
+for(const id of ['physical-ok','isolation-ok'])$(id).onchange=()=>renderCommissioning(state);
+$('discover').addEventListener('click',()=>$('asset-id').reportValidity()&&action('discover',{fixture_id:$('fixture-id').value,asset_id:$('asset-id').value.trim()}));
 $('setup-confirm').addEventListener('click',()=>action('setup_confirm'));
 $('setup-reset').addEventListener('click',()=>action('setup_reset'));
 
 function renderPage(s){
   const setup=!s.setup_complete, complete=s.state==='COMPLETE';
   const path=s.hardware?'/hardware':setup?'/setup':complete?'/summary':'/tests/'+s.test.id;
-  const title=s.hardware?(s.hardware.series?experimentTitle(s.hardware):'0'+(s.hardware.kind+1)+' · 実機 · '+s.hardware.names[s.hardware.kind]):setup?'00 · セットアップ・機器確認':complete?'全工程の結果一覧':String(s.test_index+1).padStart(2,'0')+' · '+s.test.name;
+  const title=s.automatic?(s.automatic.active?'自動計測 · '+s.automatic.label:'自動計測 · 結果一覧'):s.hardware?(s.hardware.series?experimentTitle(s.hardware):'0'+(s.hardware.kind+1)+' · 実機 · '+s.hardware.names[s.hardware.kind]):setup?'00 · セットアップ・機器確認':complete?'全工程の結果一覧':String(s.test_index+1).padStart(2,'0')+' · '+s.test.name;
   if(location.pathname!==path)history.replaceState(null,'',path);
   if(pagePath!==path||document.title!==title+' | MotorLab'){
     pagePath=path;
     document.title=title+' | MotorLab';
     document.querySelector('.page-heading h1').textContent=title;
-    document.querySelector('.page-heading p').textContent=s.hardware?'無負荷で通信・保持・位置応答を確認します。':setup?'実行モードを選択し、試験を準備します。':complete?'各試験の結果を確認し、レポートを保存できます。':s.test.purpose;
+    document.querySelector('.page-heading p').textContent=s.automatic?'承認した範囲で計測します。停止後の自動再始動はありません。':s.hardware?'無負荷で通信・保持・位置応答を確認します。':setup?'実行モードを選択し、試験を準備します。':complete?'各試験の結果を確認し、レポートを保存できます。':s.test.purpose;
     $('page-breadcrumb').textContent=title;
     window.scrollTo(0,0);
     if(chartReady&&!setup&&!complete&&!s.hardware)requestAnimationFrame(()=>Plotly.Plots.resize('chart'));
@@ -343,7 +381,7 @@ function renderPage(s){
   $('summary-actions').hidden=!complete;
   $('summary-restart').disabled=busy||!online||!s.can_control;
   $('page-navigation').hidden=setup||complete;
-  $('return-setup').disabled=s.hardware_state==='RUNNING'||busy||!online||!s.can_control||['RUNNING','SAVING','SAVE_FAILED'].includes(s.state);
+  $('return-setup').disabled=s.automatic?.active||s.hardware_state==='RUNNING'||busy||!online||!s.can_control||['RUNNING','SAVING','SAVE_FAILED'].includes(s.state);
   $('hardware-pending').hidden=s.state!=='HARDWARE_PENDING';
   renderHardware(s);
 }
@@ -356,6 +394,40 @@ function renderHardware(s){
   if(!h){hardwareKey='';panel.replaceChildren();return;}
   const running=s.hardware_state==='RUNNING';
   const key=[s.revision,s.hardware_state,s.can_control,busy,online,h.message,h.problem,h.socket_path,s.discovery?.profile,h.blocked].join('|');
+  if(s.automatic){
+    const a=s.automatic;
+    if(key!==hardwareKey){
+      hardwareKey=key;
+      const c=a.conditions||{};
+      const params=c.duration?`振幅 ${c.amplitude} pulse ／ 速度指令 ${c.rate} pulse/s ／ 信号 ${c.duration} ms ／ ${c.f0_mhz} → ${c.f1_mhz} mHz`:`${c.samples} samples`;
+      const next=h.series&&h.series.index+1<h.series.plans.length?'同じ試験の次の点':a.next;
+      panel.innerHTML=`<h2>${esc(a.message)}</h2>
+        <progress value="${a.completed?a.step:a.step-1}" max="18"></progress> 工程 ${a.step} / 18 · ${esc(a.fixture?.name||'無負荷')}
+        ${a.active?'<p>'+esc(params)+'　'+esc(a.decision)+'<br>次の予定　'+esc(next)+'</p>':''}
+        <p>周期監視　${running?'Cエンジンへ要求中':esc(h.stop)} ／ 電流・温度・トルクは監視対象外</p>
+        <p>${esc(a.label)} ${h.series?((h.series.index+1)+' / '+h.series.plans.length):''} · 保存済み ${a.history.length} 点</p>
+        ${a.active?'<button class="button danger" id="auto-stop">■ 停止して自動計測を終了</button>':
+        '<p id="auto-final">モデル検証　'+esc(({VALIDATED:'合格',REJECTED:'不合格'})[a.identification]||'未検証')+'　<a href="/api/runs/'+a.id+'/summary.json">結果一覧 JSON ↓</a></p>'}
+        <p id="hw-data"></p><div id="hw-plot"></div>
+        <p>実測ピーク　区間平均速度 ${a.measured_peaks.mean_pps?.toFixed(2)??'未取得'} pulse/s ／ 加速 ${a.measured_peaks.measured_accel_pps2?.toFixed(2)??'未取得'} ／ 減速 ${a.measured_peaks.measured_decel_pps2?.toFixed(2)??'未取得'} pulse/s²</p>
+        <p>再現した最小値　移動 ${a.minimum.step??'未確定'} pulse ／ 起動 ${a.minimum.start??'未確定'} pulse/s ／ 安定 ${a.minimum.stable??'未確定'} pulse/s</p>
+        ${!a.active&&a.identification==='VALIDATED'?'<p>ゲイン '+esc(a.required.gain)+' ／ 時定数 '+esc(a.required.time_constant)+' s ／ むだ時間 '+esc(a.required.delay)+' s</p>':''}
+        ${!a.active&&a.missing.length?'<p>未検証のモデル項目　'+esc(a.missing.join('、'))+'</p>':''}
+        ${!a.active&&a.completed&&s.fixtures.length?'<p>治具を交換する場合は停止と電源隔離を現場で確認し、交換完了後に00で治具を選び再スキャンしてください。</p>':''}
+        ${a.skipped.map(x=>'<p>省略　'+esc(x)+'</p>').join('')}
+        ${a.history.map((item,i)=>{
+          const url='/api/runs/'+item.run+'/';
+          return `<p>${i+1}. <strong>${esc(item.label)}</strong>　位置変動 ${item.summary.span} pulse ／ 最大偏差 ${item.summary.error} pulse　${esc(item.analysis)}
+            <a href="${url}samples.csv">CSV</a> · <a href="${url}result.json">JSON</a> · <a href="${url}identified_model.json">モデル</a></p>`;
+        }).join('')}`;
+      if(a.active){
+        $('auto-stop').disabled=!s.can_control;
+        $('auto-stop').onclick=()=>action('auto_stop');
+      }
+    }
+    $('hw-data').textContent=running?`${h.count} / ${h.target_count} samples　${h.last?'位置 '+h.last[3]+' pulse':'通信確立待ち'}`:h.stop;
+    return;
+  }
   if(key!==hardwareKey){
     const blocked=!online?'WebSocket切断中。自動再接続を待っています。':
       !s.can_control?'閲覧専用です。操作中の別タブを閉じると、試験停止中は約5秒で操作可能になります。':h.problem;
@@ -413,7 +485,7 @@ function renderHardware(s){
     };
     function add(parent,label,name,disabled,extra={},cls='primary'){
       const b=document.createElement('button');b.textContent=label;b.className='button '+cls;
-      b.disabled=disabled||busy||(!online&&name!=='stop')||!s.can_control;
+      b.disabled=disabled||busy||(!online&&!['stop','auto_stop'].includes(name))||!s.can_control;
       b.onclick=()=>action(name,extra);$(parent).append(b);
     }
     h.names.forEach((name,i)=>{

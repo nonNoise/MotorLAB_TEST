@@ -82,7 +82,11 @@ def test_linux_daemon(tmp_path,monkeypatch):
                 hold(config,bad)
         with pytest.raises(Conflict,match="CONFIG"):
             hold([2,1,10,100,2],profile)
-        engine=hold(config,profile)
+        with pytest.raises(Conflict,match="CONFIG_HOLD"):
+            Engine(session,uuid.uuid4().hex,config,backend="mock",automatic=True,
+                   hold_profile=profile|dict(hold_guard=dict(center=None,serial=0)))
+        engine=Engine(session,uuid.uuid4().hex,config,backend="mock",automatic=True,
+                      hold_profile=profile|dict(hold_guard=dict(center=7,serial=0)))
         rows=[]
         reader=threading.Thread(target=engine.read,args=(rows,),daemon=True)
         reader.start()

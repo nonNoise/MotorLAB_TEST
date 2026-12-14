@@ -18,6 +18,7 @@
 
 
 #include "startup.h"
+#include "supervisor.h"
 #include "drive_state.h"
 static volatile sig_atomic_t interrupted;
 static void cancel(int sig) { (void)sig; interrupted=1; }
@@ -35,13 +36,21 @@ static int offset(ec_slave_config_t *sc,ec_domain_t *d,unsigned idx) {
     if (n<0) {diagnostic("[ERROR] PDO index=0x%04x rc=%d",idx,n);exit(65);}
     return n;
 }
-int run_engine(const int args[6],int monitor,int wave,const struct excitation *signal_plan) {
+int run_engine(const int args[6],int monitor,int wave,const struct excitation *signal_plan,const struct hold_guard *guard) {
     int kind=args[0],delta=args[1],travel=args[2],velocity=args[3],following=args[4];
     static int32_t points[MAX_POINTS];
+    static double accelerations[MAX_POINTS];
     int32_t low=0,high=0;
+    int lower=signal_plan?signal_plan->lower:INT_MIN;
+    int upper=signal_plan?signal_plan->upper:INT_MAX;
     if (signal_plan) {
         if (kind!=2 || !compile_signal(signal_plan,args[5],travel,velocity,following,points)) return 64;
+        double prev=0,velocity_prev=0;
         for (int i=0;i<args[5];i++) {
+            double x=signal_value(signal_plan,i),v=(x-prev)*1000;
+            accelerations[i]=(v-velocity_prev)*1000;
+            prev=x;
+            velocity_prev=v;
             if (points[i]<low) low=points[i];
             if (points[i]>high) high=points[i];
         }
@@ -65,6 +74,7 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
     diagnostic("[SLAVE] vendor=0x%x product=0x%x revision=%u error=%u",
                si.vendor_id,si.product_code,si.revision_number,(unsigned)si.error_flag);
     if (!matches(si.vendor_id,si.product_code,si.revision_number) || si.error_flag) return 66;
+    if (guard && (kind!=1 || si.serial_number!=guard->serial)) return 66;
     if (signal_plan && si.serial_number!=signal_plan->serial) return 66;
     diagnostic("[CONFIG] PDO / DC 1ms / SDO 0x6060");
     ec_domain_t *d=ecrt_master_create_domain(m);
@@ -115,11 +125,9 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
             heartbeat=now;
             if (memchr(buf,'!',len)) interrupted=1;
         }
-        if (len==0 || (len<0 && errno!=EAGAIN) || interrupted || now-heartbeat>500*PERIOD) reason=10;
-        if (rc || now-next>=PERIOD) {
-            if (state!=WAIT) reason=11;
-            next=now;
-        }
+        int watchdog=(len>0 || (len<0 && errno==EAGAIN)) && !interrupted && now-heartbeat<=500*PERIOD;
+        int late=rc || now-next>=PERIOD;
+        if (late) next=now;
         ec_domain_state_t ds={0};
         ec_slave_config_state_t ss={0};
         ec_master_state_t ms={0};
@@ -127,19 +135,19 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
             !ecrt_domain_process(d) && !ecrt_domain_state(d,&ds) &&
             !ecrt_slave_config_state(sc,&ss) && !ecrt_master_state(m,&ms) &&
             ms.link_up && ms.slaves_responding==1 && ss.online && ss.operational &&
-            ds.wc_state==EC_WC_COMPLETE;
+            ds.wc_state==EC_WC_COMPLETE && ds.working_counter>0;
         int status=EC_READ_U16(p+sw),bits=status&0x6f;
         int32_t actual=EC_READ_S32(p+pos),speed=EC_READ_S32(p+vel);
         int fault=EC_READ_U16(p+err),display=EC_READ_S8(p+mode);
         int disabled=switch_on_disabled(status);
         int idle=idle_sample(kind,status,good,display,fault,speed);
-        if (!good && state!=WAIT) reason=12;
-        if (good && ((status&8) || fault)) reason=13;
-        if (signal_plan && state!=WAIT && state!=STOP &&
-            (actual<signal_plan->lower || actual>signal_plan->upper)) reason=16;
-        if (state!=WAIT && state!=STOP && (display!=DRIVE_MODE ||
-            llabs((int64_t)actual-base)>travel || llabs((int64_t)speed)>velocity ||
-            llabs(cmd-actual)>following)) reason=14;
+        int trip=supervise_cycle((struct safety_input){
+            .active=state!=WAIT && state!=STOP,.watchdog=watchdog,.late=late,.valid=good,
+            .status=status,.fault=fault,.mode=display,.required_mode=DRIVE_MODE,.actual=actual,
+            .speed=speed,.travel=travel,.velocity=velocity,.following=following,
+            .lower=lower,.upper=upper,.base=base,.command=cmd});
+        if (!reason) reason=trip;
+        if (!reason && state==STOP && (late || !good)) reason=late?11:12;
         if (kind==1 && !armed && (state==READY || state==SWITCH || state==ENABLE)
                 && good && (actual!=base || speed)) reason=19;
         if (state!=STOP && now-begin>(15000LL+(signal_plan && state==RECORD?args[5]:0))*PERIOD) reason=15;
@@ -164,7 +172,8 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
             if (kind==1) stable=hold_rest(&start_rest,idle,status,actual,previous_cw);
             else stable=idle ? stable+1 : 0;
             if (stable>=100) {
-                if (signal_plan && (base+low-following<signal_plan->lower ||
+                if (guard && base!=guard->center) reason=16;
+                else if (signal_plan && (base+low-following<signal_plan->lower ||
                                     base+high+following>signal_plan->upper)) reason=16;
                 else if (base+delta>INT_MAX || base+delta<INT_MIN) reason=16;
                 else state=kind ? READY : RECORD;
@@ -194,7 +203,12 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
             if (!n) first=now;
             // One second smoothstep, bounded slope <= 1.5 * displacement/s.
             double u=n<1000?0:n>=2000?1:(n-1000)/1000.0;
-            cmd=base+(signal_plan?points[n]:(int64_t)(delta*u*u*(3-2*u)));
+            int64_t target_cmd=base+(signal_plan?points[n]:(int64_t)(delta*u*u*(3-2*u)));
+            reason=supervise_output(target_cmd,cmd,base,lower,upper,travel,velocity,
+                    signal_plan?accelerations[n]:delta*(6.0-12.0*u),
+                    signal_plan?signal_plan->accel:6.0*abs(delta));
+            if (reason) break;
+            cmd=target_cmd;
             int64_t row[]={n,now-first,cmd,actual,speed,status,display,fault,ds.working_counter,now-next};
             if (!emit_sample(wave,row)) reason=18;
             if (++n==args[5]) {

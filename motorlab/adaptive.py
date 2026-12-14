@@ -1,0 +1,173 @@
+"""Bounded search using only observations from this asset and fixture."""
+from copy import deepcopy
+import json
+import math
+import time
+
+from .characterize import build, choices, validate_plan
+from .models import asset_folder
+from .runner import Conflict
+
+SEARCH={"step":"rotation_detected","start":"rotation_detected","stable":"stable"}
+MAX_EXTRA=5
+MAX_SECONDS=1200
+
+
+def previous(root,ref,plan):
+    if ref["asset"].startswith("anonymous-"):
+        return {}
+    folder=asset_folder(root,ref)/"automatic"
+    if not folder.is_dir():
+        return {}
+    for path in sorted(folder.glob("*.json"),key=lambda x:x.stat().st_mtime,reverse=True)[:20]:
+        try:
+            data=json.loads(path.read_text(encoding="utf8"))
+            old=data["approval"]["plan"]
+            if (data["model_ref"]["template_sha256"]==ref["template_sha256"] and
+                    old["fixture"]==plan["fixture"] and old["resolution"]==plan["resolution"] and
+                    data["completed"] and data["minimum"]):
+                return dict(batch=data["id"],minimum=data["minimum"])
+        except (OSError,ValueError,KeyError,TypeError):
+            continue
+    return {}
+
+
+class Adaptive:
+    def __init__(self,prior):
+        self.prior=prior
+        self.minimum={}
+        self.extra=0
+        self.deadline=time.monotonic()+MAX_SECONDS
+        self.reason="今回のスキャンに基づく静止確認"
+        self.observed={}
+        self.extended_identification=False
+
+    def conditions(self,h,c):
+        key=c["key"]
+        cfg=dict(h.suggestions[key],key=key,approved=True,tolerance=10,score=90)
+        self.reason="03の確認済み移動量と承認範囲内で信号生成"
+        if c["sweep"]:
+            points=[int(x) for x in cfg.pop(c["sweep"]).split(",")]
+            if key in SEARCH:
+                floor=max(h.rest_reference["span"]+1,h.motion_candidate()["values"]["move_pulses"])
+                if key=="step":
+                    points=[p for p in points if p>=floor]
+                seed=self.prior.get("minimum",{}).get(key)
+                if type(seed)==int and points[0]<=seed<=points[-1]:
+                    # Approach the prior point from below, within the fresh envelope.
+                    mid=(points[0]+seed)//2
+                    points=sorted(set(points+[mid,seed]))
+                    self.reason="同一個体・同一治具の確認済み点を探索に追加"
+                if key=="stable":
+                    # At least ten feedback counts per 10% speed window.
+                    points=[p for p in points if p>=self.minimum.get("start",floor)]
+                    if len(points)<2:
+                        points=sorted(set([floor,h.profile["move_pulses"]]))
+                    self.reason="起動探索と分解能から定速観測時間を決定"
+            if key=="speed" and "stable" in self.minimum:
+                points=sorted(set(points+[self.minimum["stable"]]))
+                self.reason="今回の安定速度を速度掃引点に追加"
+            cfg["points"]=points
+        if key in ("latency","reverse","repeat") and "step" in self.minimum:
+            cfg["amplitude"]=self.minimum["step"]
+            self.reason="今回再現した最小移動量で応答を測定"
+        if key in ("slow","stop","accel"):
+            cfg["rate"]=self.minimum.get("stable",self.minimum.get("start",cfg["rate"]))
+            self.reason="今回の安定速度・起動速度を優先し、未確定なら03由来の範囲を使用"
+        if key=="accel" and self.observed.get("mean_pps"):
+            cfg["rate"]=min(cfg["rate"],max(1,math.ceil(self.observed["mean_pps"])))
+            self.reason="今回の実測速度と起動探索値で加減速試験を制限"
+        return cfg
+
+    def longer_chirp(self,h):
+        s=h.series
+        m=s["results"][-1]
+        if (self.extended_identification or self.extra+2>MAX_EXTRA or
+                time.monotonic()>=self.deadline or not m["timing_valid"] or
+                m["rotation_detected"] is not True):
+            return False
+        # Only after normal stop and adequate response. Never raise amplitude.
+        cfg=dict(s["config"],duration=2*s["config"]["duration"])
+        try:
+            extended=build(h,cfg,h.signal["serial"])
+        except Conflict:
+            return False
+        self.extended_identification=True
+        self.extra+=2
+        self.reason="応答あり・モデル未確定。振幅を維持して観測時間を延長"
+        h.series=extended
+        h.run_id=None
+        h.rows=[]
+        return True
+
+    def tune(self,h):
+        s=h.series
+        if s["recipe"]=="stable":
+            # Each rate gets its own duration. Revalidate the entire signal.
+            for p in s["plans"]:
+                rate=p["point"]
+                span=math.ceil(10000*h.profile["pulses_per_rev"]/(rate*s["encoder"]))
+                span=max(span,s["config"]["window"])
+                cfg=dict(s["config"],duration=2*p["signal"]["rise"]+3*span)
+                # Validate this point directly without assuming its neighbours fit.
+                recipe=next(c for c in choices(h.model) if c["key"]=="stable")
+                cfg.update(rate=rate,points=[])
+                tuned=validate_plan(h,dict(recipe,sweep=None),cfg,p["signal"]["serial"])
+                p.update(tuned["plans"][0],point=rate,speed_window=span)
+        if s["recipe"]=="accel":
+            s["plans"].reverse()  # long rise first, then higher acceleration
+
+    def observe(self,h):
+        s=h.series
+        if not s:
+            return
+        key=s["recipe"]
+        m=s["results"][-1]
+        if not m["timing_valid"]:
+            raise Conflict("周期精度不足。追加励磁を禁止しました。")
+        error=m["peak_error_pulse"]
+        if error>=h.profile["max_following_pulses"]:
+            raise Conflict("追従偏差が監視上限に到達しました。")
+        if len(s["results"])>1:
+            prev=s["results"][-2]
+            if ((prev["rotation_detected"] is True and m["rotation_detected"] is False and
+                    (m["point"] is None or m["point"]>=prev["point"])) or
+                    error>prev["peak_error_pulse"]+m["threshold_pulse"]):
+                raise Conflict("応答低下を検出。探索を終了しました。")
+        if m["rotation_detected"] is True:
+            for metric in ("mean_pps","measured_accel_pps2","measured_decel_pps2"):
+                if m.get(metric) is not None:
+                    self.observed[metric]=max(self.observed.get(metric,0),abs(m[metric]))
+        if key not in SEARCH:
+            return
+        flag=SEARCH[key]
+        value=m["point"]
+        if any(r["point"]==value and r[flag] is True for r in s["results"][:-1]) and m[flag] is not True:
+            raise Conflict("同一条件で動作を再現できないため探索を終了しました。")
+        if m[flag] is not True:
+            self.reason="正常終了。検出未確定のため次の粗探索点へ"
+            return
+        prior=[r for r in s["results"][:-1] if r["point"]==value]
+        if prior:
+            if all(r[flag] is True for r in prior):
+                self.minimum[key]=value
+            self.reason="再現確認終了。後続の粗探索を省略"
+            del s["plans"][s["index"]+1:]
+            return
+        if self.extra>=MAX_EXTRA or time.monotonic()>=self.deadline:
+            self.reason="追加計測の予算到達"
+            return
+        trial=deepcopy(s["plans"][s["index"]])
+        lower=[r["point"] for r in s["results"] if r[flag] is False and r["point"]<value]
+        if lower and value-max(lower)>1 and key!="stable" and not s.get("refined") and self.extra+2<=MAX_EXTRA:
+            mid=(value+max(lower))//2
+            cfg=dict(s["config"],points=[mid,value])
+            trial=build(h,cfg,trial["signal"]["serial"])["plans"][0]
+            s["refined"]=True
+            self.reason="未検出点と検出点の中間を詳細探索"
+            s["plans"].insert(s["index"]+1,deepcopy(s["plans"][s["index"]]))
+            self.extra+=1
+        else:
+            self.reason="検出点の再現性を確認"
+        s["plans"].insert(s["index"]+1,trial)
+        self.extra+=1

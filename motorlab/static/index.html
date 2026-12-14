@@ -30,17 +30,26 @@
       <li>CM4でMotorLabを起動し、「停止を確認してスキャン」を押します。一致確認後、「01の通信確認へ」で01に進みます。</li>
       </ol><p>詳細：プロジェクトの docs/cm4-setup.md。この工程では励磁しません。実機試験には専用エンジンが必要です。</p></details>
       <div id="scan-options" hidden>
+        <label>使用する治具 <select id="fixture-id"><option value="">無負荷・アームなし</option></select></label>
+        <p id="fixture-guide"></p>
         <label>個体ID（任意） <input id="asset-id" maxlength="48" pattern="[A-Za-z0-9_-]{0,48}" placeholder="例 motor-01"></label>
         <p>軸を停止してからスキャンしてください。毎回、PDOと対応するSDOを読み直します。機器への書き込みは行いません。</p>
         <p>シリアル番号が0の場合は毎回同じ個体IDを入力してください。空欄なら毎回別の個体として保存します。複数台の同時検出時は個体IDを使わず、読み取りのみ行います。再スキャンで今回の保持設定は解除されます。</p>
       </div>
       <div class="backend-controls"><button id="discover" class="button secondary">停止を確認してスキャン</button></div>
+      <section id="auto-plan" class="hold-baseline" hidden>
+        <h2>おまかせ計測</h2><p id="auto-range"></p>
+        <p><label><input type="checkbox" id="physical-ok"> 負荷・取付・固定と独立した非常停止を現物で確認しました</label></p>
+        <p id="isolation-row"><label><input type="checkbox" id="isolation-ok"> 停止・電源隔離のうえ治具を取り付け、作業完了と退避を確認しました</label></p>
+        <button id="auto-start" class="button primary"></button>
+      </section>
       <section id="hand-turn" hidden></section>
       <div id="discovery-result" role="status"></div>
+    <details id="expert"><summary>Expert Mode · 個別試験と手動設定</summary>
     <details id="profile-options" hidden><summary>詳細設定 · 工程02で励磁する場合のみ</summary>
       <div id="setup-profile" hidden></div></details>
       <div class="backend-controls"><button id="setup-confirm" disabled class="button primary">任意 · 01の通信確認へ</button><button id="setup-reset" class="button quiet">00から確認し直す</button></div>
-    </section>
+    </details></section>
     <div id="page-navigation" class="backend-controls" hidden><button id="return-setup" class="button quiet">モード変更・00からやり直す</button></div>
     <section id="hardware-pending" class="panel commissioning-panel" hidden></section>
     <nav class="steps" aria-label="計測工程" id="phase-list"></nav>

@@ -1,0 +1,200 @@
+"""No hardware access. Simulate a quantized axis, including stop and bad frames."""
+import json
+import time
+from types import SimpleNamespace
+import pytest
+from motorlab import hardware,workbench,inventory
+from motorlab.runner import Conflict
+from motorlab.fixtures import registry, check_limits
+
+
+@pytest.fixture
+def rig(monkeypatch,tmp_path):
+    monkeypatch.delenv("MOTORLAB_DEVICE_PROFILE",raising=False)
+    sdo={"0x6064":0,"0x6502":165,"0x230C":4000,"0x2301":2,"0x2302":10000}
+    device=dict(master=0,position=0,name="TLC57-E",vendor_id="0xa79",product_code="0x3000",
+                revision="1",serial="1",flag="+",state="PREOP")
+    def read(args,**kw):
+        assert args[1] in ("pdos","upload")
+        if args[-2] not in sdo:
+            return SimpleNamespace(returncode=1,stderr=b"missing")
+        return SimpleNamespace(returncode=0,stdout=str(sdo[args[-2]]).encode())
+    def probe():
+        return dict(ok=True,executable="fake",exit_code=0,devices=[device.copy()])
+    calls=[]
+    class Engine:
+        def __init__(self,session,run,args,automatic=False,signal_plan=None,**kw):
+            assert automatic
+            calls.append(args[0])
+            self.kind=args[0]
+            self.signal=signal_plan
+            self.code=0
+            self.invalid=False
+            self.total=sum(self.signal[k] for k in ("pre","duration","post")) if self.signal else (
+                args[5] if self.kind else 4000)
+
+        def read(self,rows):
+            s=self.signal
+            for i in range(self.total):
+                x=0
+                if s:
+                    t=max(0,min(i-s["pre"],s["duration"]))
+                    if s["shape"]==2:
+                        x=round(s["rate"]*max(t-s["rise"]/2,0)/1000)
+                    elif t:
+                        x=s["amplitude"]
+                rows.append((i,i*1000000,x,x,0,39 if self.kind else 0x231,8,0,3,5))
+
+        def poll(self):
+            return self.code
+
+        def stop(self):
+            self.code=10
+
+    monkeypatch.setattr(hardware,"Engine",Engine)
+    monkeypatch.setattr(hardware,"probe_igh",probe)
+    monkeypatch.setattr(workbench,"probe_igh",probe)
+    monkeypatch.setattr(workbench,"igh_availability",lambda:dict(available=True))
+    monkeypatch.setattr(inventory,"subprocess",SimpleNamespace(run=read,TimeoutExpired=TimeoutError))
+    monkeypatch.setattr("pathlib.Path.is_socket",lambda self:True)
+    r=workbench.WorkbenchRunner(tmp_path)
+    def act(name,**kw):
+        return r.action("operator-001",name,dict(revision=r.revision,**kw))
+    act("backend",backend="igh")
+    act("discover")
+    def start():
+        return act("auto_start",auto_token=r.auto_offer["token"],fixture_confirmed=True,limits_confirmed=True)
+    def tick():
+        if r.hw.process:
+            r.hw.reader.join()
+        r.last_seen=time.monotonic()
+        r.automatic.due=0
+        r.tick()
+    return SimpleNamespace(r=r,act=act,start=start,tick=tick,calls=calls,sdo=sdo,device=device)
+
+
+def test_auto_all_and_reuse(rig):
+    b=rig
+    r=b.r
+    with pytest.raises(Conflict):
+        b.act("auto_start",auto_token=r.auto_offer["token"])
+    with pytest.raises(Conflict):
+        b.act("auto_start",auto_token="old",fixture_confirmed=True,limits_confirmed=True)
+    assert not b.calls
+    b.start()
+    with pytest.raises(Conflict):
+        b.act("setup_reset")
+    for _ in range(80):
+        if not r.automatic.active:
+            break
+        b.tick()
+    result=json.loads((r.root/r.automatic.id/"summary.json").read_text(encoding="utf8"))
+    assert result["completed"],result["message"]
+    assert b.calls[:3]==[0,1,2]
+    assert result["minimum"]["step"]==3
+    assert result["minimum"]["start"]==3
+    assert result["minimum"]["stable"]==3
+    assert 0<result["extra"]<=5
+    assert result["required"]["discrete_model"] is None
+    assert len({x["label"] for x in result["history"]})==18
+    for item in result["history"]:
+        assert (r.root/item["run"]/"samples.csv").is_file()
+    b.act("setup_reset")
+    b.act("discover")
+    b.start()
+    assert r.automatic.adaptive.prior["batch"]==result["id"]
+    b.act("auto_stop")
+    b.tick()
+    assert r.state=="ABORTED"
+
+
+@pytest.mark.parametrize("fault",["stop","disconnect","missing","exit","device","sdo","gap","expired","limit"])
+def test_no_restart(rig,fault):
+    b=rig
+    b.start()
+    r=b.r
+    r.hw.reader.join()
+    if fault=="missing":
+        r.hw.rows.pop()
+    if fault=="exit":
+        r.hw.process.code=70
+    if fault=="stop":
+        r.action("operator-001","auto_stop",dict(revision="stale"))
+    if fault=="disconnect":
+        r.last_seen-=2
+    r.tick()
+    if fault=="device":
+        b.device["serial"]="2"
+    if fault=="sdo":
+        b.sdo["0x2302"]=9999
+    if fault=="gap":
+        r.last_seen-=2
+    if fault=="expired":
+        r.automatic.adaptive.deadline=0
+    r.automatic.due=0
+    r.tick()
+    if fault=="limit":
+        r.hw.reader.join()
+        row=list(r.hw.rows[-1])
+        row[3]=r.automatic.plan["motion"]["max_following_pulses"]
+        r.hw.rows[-1]=row
+        b.tick()
+    for _ in range(4):
+        r.tick()
+    assert not r.automatic.active and r.state=="ABORTED"
+    assert b.calls==([0,1] if fault=="limit" else [0])
+    with pytest.raises(Conflict):
+        b.act("hw_start")
+
+
+def test_no_resolution(rig):
+    del rig.sdo["0x230C"]
+    rig.act("discover")
+    assert not rig.r.auto_offer["motion"]
+    rig.start()
+    rig.tick()
+    rig.tick()
+    assert rig.calls==[0] and rig.r.automatic.skipped
+
+
+def test_fixture_limits(rig):
+    r=rig.r
+    p=r.auto_offer["motion"]
+    f=dict(id="arm",arm="a",hub="b",name="test",model_key=r.preview.model["key"],
+           mass_g=1,radius_mm=1,max_load_g=2,mounting="mock",min_position_pulses=-p["budget"],
+           max_position_pulses=p["budget"],**p)
+    (r.root/"fixtures.json").write_text(json.dumps([f]))
+    check_limits(registry(r.root)["arm"],p,f["model_key"])
+    rig.act("discover",fixture_id="arm")
+    with pytest.raises(Conflict):
+        rig.start()
+    f["max_velocity_pps"]-=1
+    (r.root/"fixtures.json").write_text(json.dumps([f]))
+    rig.act("discover",fixture_id="arm")
+    assert not r.auto_offer["motion"]
+
+def test_response_loss_and_budget():
+    from motorlab.adaptive import Adaptive, MAX_EXTRA
+    a=Adaptive({})
+    hit=dict(point=2,rotation_detected=True,timing_valid=True,peak_error_pulse=0,threshold_pulse=2)
+    s=dict(recipe="step",index=0,results=[hit],plans=[dict(signal={})])
+    h=SimpleNamespace(series=s,profile=dict(max_following_pulses=2))
+    a.extra=MAX_EXTRA
+    a.observe(h)
+    assert len(s["plans"])==1
+    s["results"].append(dict(hit,rotation_detected=False))
+    with pytest.raises(Conflict,match="応答低下"):
+        a.observe(h)
+
+
+def test_reject_changed_profile_and_stale_confirmations(rig):
+    b=rig
+    old=b.r.auto_offer
+    b.act("discover")
+    with pytest.raises(Conflict):
+        b.act("auto_start",auto_token=old["token"],fixture_confirmed=True,limits_confirmed=True)
+    b.start()
+    b.tick()
+    b.r.hw.base_profile["allow_enable"]=True
+    b.tick()
+    assert b.calls==[0] and b.r.state=="ABORTED"

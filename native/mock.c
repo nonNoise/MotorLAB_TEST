@@ -3,7 +3,8 @@
 #include <poll.h>
 #include <unistd.h>
 
-int run_engine(const int args[6],int monitor,int wave,const struct excitation *signal_plan) {
+int run_engine(const int args[6],int monitor,int wave,const struct excitation *signal_plan,const struct hold_guard *guard) {
+    if (guard && guard->center!=7) return 16;
     static int32_t signal_data[MAX_POINTS];
     if (signal_plan && !compile_signal(signal_plan,args[5],args[2],args[3],args[4],signal_data)) return 64;
     struct pollfd p={.fd=monitor,.events=POLLIN};

@@ -1,0 +1,294 @@
+"""One approval per scan. Failed runs are never restarted."""
+import json
+import time
+import uuid
+from datetime import datetime, timezone
+from .characterize import choices
+from .hardware import COMMAND_MIN, COMMAND_MAX, LIMIT_KEYS
+from .runner import Conflict, write_json
+from .adaptive import Adaptive, previous
+from .fixtures import check_limits, registry
+from .models import asset_folder
+
+
+def offer(hw, report, fixture=None):
+    refs=report.get("inventory",[])
+    if len(refs)!=1 or not refs[0]["known"] or "communication" not in refs[0]["tests"]:
+        return None
+    ref=refs[0]
+    plan=dict(token=uuid.uuid4().hex,scan=ref["scan"],motion=None,fixture=fixture)
+    scan=hw.scanned
+    res=scan.get("resolution",{})
+    rev=res.get("command_per_rev",{}).get("value")
+    enc=res.get("encoder_per_rev",{}).get("value")
+    center=scan.get("position_pulse")
+    loop=scan.get("drive_parameters",{}).get("loop_mode",{}).get("value")
+    mode=hw.model["communication"]["setup"]["mode"]["value"]
+    missing=[]
+    if not rev or not COMMAND_MIN<=rev<=COMMAND_MAX:
+        missing.append("指令分解能")
+    if not enc or enc<1:
+        missing.append("エンコーダ分解能")
+    if loop!=2:
+        missing.append("閉ループ確認")
+    if not scan.get("mode_mask",0)&(1<<(mode-1)):
+        missing.append("CSP対応")
+    if center is None:
+        missing.append("現在位置 6064")
+    try:
+        if not 0<=int(str(report["devices"][0].get("serial")),0)<=0xffffffff:
+            raise ValueError
+    except ValueError:
+        missing.append("シリアル")
+    if not {"hold","relative_move"}.issubset(ref["tests"]):
+        missing.append("保持・移動対応")
+    if missing:
+        return dict(plan,reason="未確認項目　"+"、".join(missing))
+    if hw.base_profile.get("move_pulses") is not None or (
+            "move_pulses" in hw.base_profile and not hw.hold_candidate):
+        return dict(plan,reason="外部プロファイルを優先。移動は個別試験を使用してください。")
+    # Two observable increments. Bound a 4 s ramp with 0.5 s rise and
+    # reserve one feedback increment for tracking. These are proposed test
+    # conditions, never a measured capability or inferred fixture rating.
+    q=(rev+enc-1)//enc
+    a=2*q
+    # Stable speed needs three windows of ten counts each at 10% tolerance.
+    travel=36*q+1
+    # Reserve cumulative displacement for each non-returning trajectory.
+    budget=travel+a+4*travel+7*q*4
+    for c in choices(hw.model):
+        if c["shape"]=="Ramp":
+            budget+=7*q*(2 if c["sweep"] else 1)
+        if c["shape"]=="Step":
+            budget+=a*(3 if c["sweep"] else 1)
+    if abs(center)+budget>2147483647 or budget>=rev:
+        return dict(plan,reason="分解能または現在位置が微小試験の範囲外です。")
+    limits=dict(zip(LIMIT_KEYS,(travel,2*a,q)))
+    if hw.hold_candidate and (hw.base_profile.get("pulses_per_rev")!=rev or any(
+            type(hw.base_profile.get(k))!=int or hw.base_profile[k]<v for k,v in limits.items())):
+        return dict(plan,reason="既存の保持設定と今回の分解能・監視範囲が一致しません。")
+    plan["motion"]=dict(pulses_per_rev=rev,center=center,budget=budget,
+                        move_pulses=a,max_acceleration_pps2=6*a,**limits)
+    for key,unit,value in (("max_velocity","pulse/s",2*a),("max_acceleration","pulse/s²",6*a),
+                           ("max_deceleration","pulse/s²",6*a),("following_error","pulse",q),
+                           ("min_position","pulse",center-budget),("max_position","pulse",center+budget)):
+        entry=scan.get("configured_limits",{}).get(key,{})
+        if entry.get("unit")==unit and entry.get("source")=="scanned" and entry.get("value") is not None:
+            if (value<entry["value"] if key=="min_position" else value>entry["value"]):
+                return dict(plan,motion=None,reason="実機設定範囲外 "+key)
+    plan["resolution"]=res
+    if fixture:
+        try:
+            check_limits(fixture,plan["motion"],ref["key"])
+        except Conflict as exc:
+            return dict(plan,motion=None,reason=str(exc))
+    return plan
+
+
+class Batch:
+    def __init__(self,r,plan):
+        self.id="AUTO-"+uuid.uuid4().hex
+        self.plan=plan
+        self.active=True
+        self.cancelled=False
+        self.history=[]
+        self.skipped=[]
+        self.coverage={}
+        self.termination=None
+        self.message="自動計測中"
+        self.queue=choices(r.hw.model)
+        self.label="01 通信確認"
+        self.due=0
+        self.status="NOT_VALIDATED"
+        self.adaptive=Adaptive(previous(r.root,r.hw.ref,plan) if plan["motion"] else {})
+        self.completed=False
+        self.last_run=None
+        self.conditions=None
+        self.required={k:None for k in ("gain","time_constant","delay","transfer_function","discrete_model","validation")}
+        self.step=1
+        self.approval=dict(step="現物・固定・独立停止・表示範囲の確認",
+                           fixture_confirmed=True,isolation_confirmed=True if plan["fixture"] else None,
+                           limits_confirmed=True if plan["motion"] else None,
+                           at=datetime.now(timezone.utc).isoformat(),batch=self.id,plan=plan)
+        r.events=[self.approval]
+
+    def view(self):
+        nxt=("02 保持" if self.step==1 else "03 微小移動") if self.step<3 else (
+            self.queue[0]["name"] if self.queue else "結果保存")
+        return dict(id=self.id,active=self.active,message=self.message,label=self.label,
+                    coverage=self.coverage.copy(),termination=self.termination,
+                    step=self.step,completed=self.completed,conditions=self.conditions,
+                    next=nxt if self.plan["motion"] else "結果保存",last_run=self.last_run,
+                    decision=self.adaptive.reason,minimum=self.adaptive.minimum.copy(),
+                    measured_peaks=self.adaptive.observed.copy(),extra=self.adaptive.extra,
+                    required=self.required,missing=[k for k,v in self.required.items() if v is None],
+                    fixture=self.plan["fixture"],
+                    history=self.history.copy(),skipped=self.skipped.copy(),identification=self.status)
+
+    def save(self,r):
+        folder=r.root/self.id
+        folder.mkdir(exist_ok=True)
+        data=dict(self.view(),approval=self.approval,model_ref=r.hw.ref,prior=self.adaptive.prior)
+        write_json(folder/"summary.json",data)
+        if not self.active:
+            archive=asset_folder(r.root,r.hw.ref)/"automatic"
+            archive.mkdir(exist_ok=True)
+            write_json(archive/(self.id+".json"),data)
+
+    def finish(self,r,message,failed=False):
+        if failed:
+            self.coverage[self.label]="interrupted"
+        self.termination="interrupted" if failed else "communication_only" if not self.plan["motion"] else (
+            "validated" if self.status=="VALIDATED" and all(x is not None for x in self.required.values())
+            else "model_incomplete")
+        self.completed=not failed
+        self.active=False
+        self.message=message
+        r.state="ABORTED" if failed else "RESULT"
+        r.revision=uuid.uuid4().hex
+        try:
+            self.save(r)
+        except OSError as exc:
+            self.completed=False
+            r.state="ABORTED"
+            self.message+=f" ／ 一覧保存失敗 {exc}"
+
+    def cancel(self,r):
+        self.cancelled=True
+        if r.hw.process:
+            r.hw.request_stop()
+            self.message="停止要求済み"
+            r.revision=uuid.uuid4().hex
+        else:
+            self.finish(r,"停止しました。次の計測は開始しません。",True)
+
+    def start(self,r):
+        try:
+            h=r.hw
+            if time.monotonic()>=self.adaptive.deadline:
+                raise Conflict("探索時間上限に到達")
+            f=self.plan["fixture"]
+            if f and registry(r.root).get(f["id"])!=f:
+                raise Conflict("治具設定変更")
+            self.step=int(self.label[:2])
+            self.coverage[self.label]="running"
+            self.conditions=(h.signal.copy() if h.series else h.move_signal() if h.kind==2 else
+                             dict(samples=h.target_count,limits=h.current_limits() if h.kind else None))
+            r.events=[self.approval,dict(step=self.label,reason=self.adaptive.reason,
+                                        previous=self.last_run,conditions=self.conditions)]
+            self.save(r)
+            h.start(r)
+            self.last_run=h.run_id
+            r.revision=uuid.uuid4().hex
+        except (Conflict,OSError,ValueError) as exc:
+            if r.hw.run_id and r.hw.run_id!=self.last_run:
+                self.last_run=r.hw.run_id
+            self.finish(r,f"{self.label} 開始中止 ／ {exc} ／ {r.hw.stop}",True)
+
+    def advance(self,r):
+        h=r.hw
+        device=r.discovery["devices"][0]
+        p=self.plan["motion"]
+        if h.kind==0:
+            if not p:
+                self.coverage["02〜18"]="restricted"
+                self.skipped.append("02〜18 "+self.plan["reason"])
+                return self.finish(r,"01 通信確認のみ完了")
+            if h.rest_reference["start"]!=p["center"] or h.rest_reference["span"]!=0:
+                raise Conflict("スキャン位置から変化したため励磁を中止しました。")
+            self.adaptive.reason="01でスキャン位置と静止を確認"
+            h.apply_hold(dict(p,fixture_checked=self.approval["fixture_confirmed"],limits_checked=self.approval["limits_confirmed"],
+                              pa002=h.scanned["drive_parameters"]["loop_mode"]["value"]))
+            h.profile["hold_guard"]=dict(center=p["center"],serial=int(str(device["serial"]),0))
+            h.kind=1
+            self.label="02 現在位置保持"
+        elif h.kind==1:
+            if not h.hold_result or h.hold_result["position"]!=p["center"] or h.hold_result["span"]:
+                raise Conflict("保持中に位置が変化したため移動を中止しました。")
+            self.adaptive.reason="静止・保持ノイズと指令・エンコーダ分解能に基づく微小移動"
+            h.passed=1
+            h.kind=2
+            h.apply_motion(dict(p,approved=True,allow_characterization=True,
+                                min_position_pulses=p["center"]-p["budget"],
+                                max_position_pulses=p["center"]+p["budget"]),device)
+            self.label="03 微小移動"
+        else:
+            if not h.series:
+                if h.rows[-1][3]-h.rows[0][3]<p["max_following_pulses"]:
+                    raise Conflict("03で正方向の移動を確認できません。")
+                if h.experiment_problem():
+                    raise Conflict(h.experiment_problem())
+            else:
+                s=h.series
+                if len(s["results"])!=s["index"]+1:
+                    raise Conflict("解析結果がありません。")
+                if s["index"]+1<len(s["plans"]):
+                    if s["recipe"]=="identify" and not s.get("candidate"):
+                        if self.adaptive.longer_chirp(h):
+                            return self.start(r)
+                        self.coverage[self.label]="unidentifiable"
+                        self.skipped.append("18 独立検証用の同定モデル未取得。追加計測の適用条件外または予算到達")
+                    else:
+                        s["index"]+=1
+                        h.run_id=None
+                        h.rows=[]
+                        return self.start(r)
+            while self.queue:
+                c=self.queue.pop(0)
+                name=f'{18-len(self.queue):02} '+c["name"]
+                key=c["key"]
+                if key=="accel":
+                    name+="・減速・速度ステップ応答（加速度制限付き）"
+                if key not in h.suggestions:
+                    self.coverage[name]="restricted" if c["supported"] else "unsupported"
+                    self.skipped.append(name+(" ／ 承認範囲内で条件を生成できません" if c["supported"] else " ／ 非対応"))
+                    continue
+                cfg=self.adaptive.conditions(h,c)
+                try:
+                    h.prepare_experiment(cfg,device)
+                    self.adaptive.tune(h)
+                except Conflict as exc:
+                    self.coverage[name]="restricted"
+                    self.skipped.append(name+" ／ 条件制約 "+str(exc))
+                    h.series=None
+                    continue
+                self.label=name
+                break
+            else:
+                return self.finish(r,"自動計測終了")
+        self.start(r)
+
+    def tick(self,r):
+        h=r.hw
+        try:
+            if h.process:
+                h.tick(r)
+                if h.process:
+                    return
+                if r.state!="RESULT" or h.blocked or self.cancelled or h.cancelled:
+                    return self.finish(r,f"{self.label} 中断 ／ {h.message} ／ {h.stop} {h.save_error}",True)
+                self.coverage[self.label]="measured"
+                self.status=h.meta["identification_status"]
+                self.history.append(dict(label=self.label,run=h.run_id,analysis=h.analysis,
+                                         conditions=self.conditions,reason=self.adaptive.reason,
+                                         summary=h.summary,metrics=h.meta.get("metrics")))
+                if self.status=="VALIDATED":
+                    identified=json.loads((h.folder/"identified_model.json").read_text(encoding="utf8"))
+                    for key in self.required:
+                        self.required[key]=identified["identified_model"][key]["value"]
+                if self.plan["motion"] and h.kind and h.summary["speed"]>=self.plan["motion"]["max_velocity_pps"]:
+                    raise Conflict("速度上限到達。追加運転を禁止しました。")
+                if self.plan["motion"] and h.kind and h.summary["error"]>=self.plan["motion"]["max_following_pulses"]:
+                    raise Conflict("偏差上限到達。追加運転を禁止しました。")
+                self.adaptive.observe(h)
+                self.save(r)
+                self.due=time.monotonic()+.4
+            elif time.monotonic()-r.last_seen>1:
+                self.finish(r,"画面の通信断により中断",True)
+            elif time.monotonic()>=self.due:
+                self.advance(r)
+        except (Conflict,OSError,ValueError,KeyError,TypeError) as exc:
+            if h.process:
+                self.cancel(r)
+            else:
+                self.finish(r,f"自動計測中断 ／ {exc}",True)

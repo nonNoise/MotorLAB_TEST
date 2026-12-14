@@ -83,6 +83,11 @@ class Action(BaseModel):
     config: Config | None = None
     hold: HoldSettings | None = None
     motion: MotionSettings | None = None
+    fixture_id: str = ""
+    fixture_confirmed: bool = Field(default=False,strict=True)
+    isolation_confirmed: bool = Field(default=False,strict=True)
+    limits_confirmed: bool = Field(default=False,strict=True)
+    auto_token: str | None = None
     manual_confirmed: bool = Field(default=False,strict=True)
     experiment: dict | None = None
     asset_id: str = Field(default="",pattern=r"^[A-Za-z0-9_-]{0,48}$")
@@ -215,6 +220,10 @@ def scan_file(scan_id: str):
 
 @app.get("/api/runs/{run_id}/{filename}")
 def saved(run_id: str, filename: str):
+    if filename=="summary.json" and re.fullmatch(r"AUTO-[0-9a-f]{32}",run_id):
+        file=runner.root/run_id/filename
+        if file.is_file():
+            return FileResponse(file,filename=run_id+".json")
     if not re.fullmatch(r"(?:DEMO|IGH)-[0-9a-f]{32}", run_id) or filename not in ("samples.csv", "result.json", "manifest.json", "merged_model.json", "identified_model.json"):
         raise HTTPException(404)
     file = runner.root / run_id / filename

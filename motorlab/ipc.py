@@ -62,7 +62,7 @@ class StartRejected(Conflict):
 
 
 class Engine:
-    def __init__(self, session, run, args, backend="igh", hold_profile=None, signal_plan=None, motion_profile=None, extended=False):
+    def __init__(self, session, run, args, backend="igh", hold_profile=None, signal_plan=None, motion_profile=None, extended=False, automatic=False):
         self.session = session.removeprefix("SESSION-")
         self.run = run.removeprefix("IGH-")
         self.control = socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET)
@@ -77,6 +77,8 @@ class Engine:
             hello = self.request("HELLO")
             if hello.get("model_hash")!=fingerprint(MODEL):
                 raise Conflict("CとPythonのモデルが不一致です。Cを再ビルドしてください。")
+            if automatic and hello.get("supervisor")!=1:
+                raise Conflict("自動計測対応のCエンジンを再ビルドして起動してください。")
             if hello["backend"]!=backend:
                 raise Conflict("Cエンジンの種別が一致しません。")
             payload = {"args":args,"confirmed":True}
@@ -88,6 +90,8 @@ class Engine:
                 else:
                     self.request("START_SIGNAL",payload,sender)
             elif hold_profile is not None:
+                if automatic:
+                    payload["hold_guard"]=hold_profile["hold_guard"]
                 payload["hold_profile"] = hold_profile
                 self.request("START_SESSION_HOLD",payload,sender)
             else:

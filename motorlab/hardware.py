@@ -298,6 +298,18 @@ class Hardware:
             raise Conflict("機種モデルが変わりました。再起動して再確認してください。")
         if not check["ok"] or identity(check) != identity(r.discovery) or settings()!=self.base_profile:
             raise Conflict("機器状態または設定が変わりました。工程00で再確認してください。")
+        if self.kind and getattr(r,"automatic",None):
+            from .inventory import read_details
+            initial=r.discovery["inventory"][0]["details"]["sdo_objects"]
+            required={k for k,v in initial.items() if v.get("target") in (
+                "resolution.command_per_rev","resolution.encoder_per_rev","drive_parameters.loop_mode")
+                or (v.get("target","").startswith("configured_limits.") and v.get("raw_number") is not None)}
+            required.add("6502:00")
+            fresh=read_details(check["executable"],check["devices"][0],self.model,time.monotonic()+.75,required)
+            current=fresh["communication"]["sdo_objects"]
+            if any(current[k].get("raw_number") is None or current[k]["raw_number"]!=initial[k].get("raw_number")
+                   for k in required):
+                raise Conflict("分解能・制御モード・設定上限の再読取に失敗または変更を検出。再スキャンしてください。")
         self.analysis = None
         self.exit_code = None
         self.rejection=None
@@ -326,6 +338,10 @@ class Hardware:
                 options.update(motion_profile=self.profile,signal_plan=self.meta["signal"],extended=bool(self.series))
             elif self.series:
                 options["signal_plan"]=self.signal
+            if getattr(r,"automatic",None):
+                options["automatic"]=True
+            if getattr(r,"automatic",None) and time.monotonic()-r.last_seen>1:
+                raise Conflict("操作画面の応答がないため開始を取り消しました。")
             self.process = Engine(r.session_id,self.run_id,args,**options)
         except Conflict as exc:
             rejected=isinstance(exc,StartRejected)

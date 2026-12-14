@@ -2,7 +2,7 @@ IGH_PREFIX ?= /opt/etherlab
 CC ?= cc
 CFLAGS ?= -O2 -Wall -Wextra -Werror
 
-build/motorlabd: build/model_config.h native/daemon.c native/diagnostics.c native/drive_state.h native/tlc57e.c native/startup.c native/startup.h native/engine.h native/excitation.h
+build/motorlabd: build/model_config.h native/daemon.c native/diagnostics.c native/drive_state.h native/supervisor.h native/tlc57e.c native/startup.c native/startup.h native/engine.h native/excitation.h
 	mkdir -p build
 	$(CC) $(CFLAGS) -Ibuild -I$(IGH_PREFIX)/include native/daemon.c native/diagnostics.c native/tlc57e.c native/startup.c -L$(IGH_PREFIX)/lib -Wl,-rpath,$(IGH_PREFIX)/lib -lethercat -ljansson -lm -o $@
 
@@ -27,7 +27,12 @@ build/test-excitation: tests/test_excitation.c native/excitation.h
 	mkdir -p build
 	$(CC) $(CFLAGS) tests/test_excitation.c -lm -o $@
 
-check: build/mockd build/test-startup build/test-drive build/test-excitation
+build/test-supervisor: tests/test_supervisor.c native/supervisor.h
+	mkdir -p build
+	$(CC) $(CFLAGS) tests/test_supervisor.c -lm -o $@
+
+check: build/test-supervisor build/mockd build/test-startup build/test-drive build/test-excitation
+	./build/test-supervisor
 	./build/test-excitation
 	./build/test-drive
 	./build/test-startup

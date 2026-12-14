@@ -174,6 +174,8 @@ def test_fixture_limits(rig):
     rig.act("discover",fixture_id="arm")
     with pytest.raises(Conflict):
         rig.start()
+    rig.act("discover",fixture_id="arm",feedback_rpm="1")
+    assert not r.auto_offer["motion"]
     f["max_velocity_pps"]-=1
     (r.root/"fixtures.json").write_text(json.dumps([f]))
     rig.act("discover",fixture_id="arm")
@@ -241,3 +243,37 @@ def test_failed_second_run_keeps_previous_speed(rig):
     assert r.state=="ABORTED" and not r.automatic.active
     assert r.automatic.view()["best_speed"]["target_pps"]==3
     assert r.automatic.view()["speed_end"]
+
+
+def test_separate_feedback_approval(rig):
+    b=rig
+    plan=b.r.auto_offer
+    b.act("discover",feedback_rpm="0.5")
+    offered=b.r.auto_offer
+    assert offered["feedback_peak_pps"]==83
+    assert offered["motion"]==plan["motion"]
+    assert offered["speed_ceiling_rpm"]==plan["speed_ceiling_rpm"]
+    with pytest.raises(Conflict,match="実測速度"):
+        b.start()
+    assert not b.calls
+    b.act("auto_start",auto_token=offered["token"],fixture_confirmed=True,
+          limits_confirmed=True,feedback_confirmed=True)
+    b.tick()
+    b.tick()
+    assert b.r.hw.meta["effective_limits"]["max_velocity_pps"]==12
+    b.tick()
+    b.tick()
+    h=b.r.hw
+    assert h.kind==2 and h.meta["effective_limits"]["max_velocity_pps"]==83
+    assert h.meta["effective_limits"]["command_velocity_pps"]==12
+    h.reader.join()
+    h.process.code=14
+    h.process.first_issue=dict(reason=14,statusword=0x1237,error_code=0,
+        samples=1461,valid=1,speed=625,position=2,base=0,command=3,
+        velocity_limit=83,output_check=False)
+    b.tick()
+    assert "3.75 rpm" in h.message and "625 > 83" in h.message
+    assert b.r.state=="ABORTED"
+    b.act("setup_reset")
+    b.act("discover")
+    assert "feedback_peak_pps" not in b.r.auto_offer

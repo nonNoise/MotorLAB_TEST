@@ -173,7 +173,7 @@ class WorkbenchRunner(DemoRunner):
                     fid=payload.get("fixture_id","")
                     if fid and fid not in self.fixtures:
                         raise Conflict("治具を再選択してください。")
-                    self.auto_offer=offer(self.preview,self.discovery,self.fixtures.get(fid))
+                    self.auto_offer=offer(self.preview,self.discovery,self.fixtures.get(fid),payload.get("feedback_rpm",""))
                 if action=="setup_confirm" and previous and previous.session_hold and self.preview:
                     if (identity(prior)!=identity(self.discovery) or
                             previous.base_profile!=self.preview.base_profile):

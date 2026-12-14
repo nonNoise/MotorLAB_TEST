@@ -83,6 +83,8 @@ class Action(BaseModel):
     config: Config | None = None
     hold: HoldSettings | None = None
     motion: MotionSettings | None = None
+    feedback_rpm: str = Field(default="",pattern=r"^(?:[0-9]{1,8}(?:[.][0-9]{1,6})?)?$")
+    feedback_confirmed: bool = Field(default=False,strict=True)
     fixture_id: str = ""
     fixture_confirmed: bool = Field(default=False,strict=True)
     isolation_confirmed: bool = Field(default=False,strict=True)

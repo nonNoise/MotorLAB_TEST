@@ -141,10 +141,14 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
         int fault=EC_READ_U16(p+err),display=EC_READ_S8(p+mode);
         int disabled=switch_on_disabled(status);
         int idle=idle_sample(kind,status,good,display,fault,speed);
+        // Output generation always uses the original command limit. The
+        // separately approved feedback ceiling applies only during motion.
+        int feedback_limit=signal_plan && signal_plan->shape!=HOLD ? feedback_ceiling(velocity,signal_plan->feedback_peak,
+            state==RECORD,n,signal_plan->pre,signal_plan->duration) : velocity;
         int trip=supervise_cycle((struct safety_input){
             .active=state!=WAIT && state!=STOP,.watchdog=watchdog,.late=late,.valid=good,
             .status=status,.fault=fault,.mode=display,.required_mode=DRIVE_MODE,.actual=actual,
-            .speed=speed,.travel=travel,.velocity=velocity,.following=following,
+            .speed=speed,.travel=travel,.velocity=feedback_limit,.following=following,
             .lower=lower,.upper=upper,.base=base,.command=cmd});
         if (!reason) reason=trip;
         if (!reason && state==STOP && (late || !good)) reason=late?11:12;
@@ -158,7 +162,7 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
                 .status=status,.mode=display,.fault=fault,.pos=actual,.speed=speed,
                 .count=n,.total=args[5],.stable=state==STOP?stopped:stable,.good=good,.idle_state=idle_state(kind,status),
                 .reason=reason,.late_us=(now-next)/1000,
-                .required_mode=DRIVE_MODE,.travel=travel,.velocity=velocity,.following=following,
+                .required_mode=DRIVE_MODE,.travel=travel,.velocity=feedback_limit,.following=following,
                 .base=base,.command=cmd
         };
         if (state!=last_phase || reason!=last_reason || now>=report_at) {
@@ -214,6 +218,7 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
             if (reason) {
                 sample.reason=reason;
                 sample.output_check=1;
+                sample.velocity=velocity;
                 sample.proposed=target_cmd;
                 snapshot(sample);
                 break;

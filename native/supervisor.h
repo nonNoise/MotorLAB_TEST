@@ -5,6 +5,12 @@
 
 // Pure RT checks. No allocation, locks, IPC, filesystem or Python calls.
 // A zero result only permits the existing phase machine to continue.
+static inline int feedback_ceiling(int command_limit,int approved,int recording,int n,int pre,int duration) {
+    // Standstill checks retain the original cap. Only a valid motion window
+    // may have an independently confirmed instantaneous feedback ceiling.
+    return recording && approved>0 && n>=pre && n-pre<duration ? approved : command_limit;
+}
+
 struct safety_input {
     int active, watchdog, late, valid, status, fault, mode, required_mode;
     int32_t actual, speed, travel, velocity, following, lower, upper;

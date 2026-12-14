@@ -37,12 +37,14 @@ static int reply(int fd,const char *id,const char *code,int status) {
         "version",1,"request_id",id,"ok",!strcmp(code,"OK"),"code",code,
         "message",code,"data","exit_code",status,"backend",BACKEND,"model_hash",MODEL_HASH,"supervisor",1);
     if (!obj) return -1;
+    json_object_set_new(json_object_get(obj,"data"),"feedback_guard",json_integer(1));
     if (status>=0 && first_issue->reason) {
         const struct snapshot *s=first_issue;
         json_t *detail=json_pack("{s:i,s:i,s:i,s:i,s:i,s:i,s:i}",
             "reason",s->reason,"statusword",(int)s->status,"error_code",s->fault,
             "samples",s->count,"valid",s->good,"position",s->pos,"speed",s->speed);
         if (detail && s->reason==14) {
+            json_object_set_new(detail,"velocity_limit",json_integer(s->velocity));
             json_object_set_new(detail,"mode",json_integer(s->mode));
             json_object_set_new(detail,"required_mode",json_integer(s->required_mode));
             json_object_set_new(detail,"base",json_integer(s->base));
@@ -117,6 +119,15 @@ static int parse_signal(json_t *payload,struct excitation *s,int a[6],json_t *mo
                    json_integer_value(json_object_get(motion,"serial"))!=s->serial)) return 0;
     json_t *p=motion?json_incref(motion):json_load_file(path,JSON_REJECT_DUPLICATES,NULL);
     if (!p) return 0;
+    json_t *peak=json_object_get(p,"feedback_peak_pps");
+    if (peak) {
+        if (!motion || !json_is_true(json_object_get(payload,"feedback_confirmed")) ||
+            !json_is_integer(peak) || json_integer_value(peak)<a[3] || json_integer_value(peak)>INT_MAX) {
+            json_decref(p);
+            return 0;
+        }
+        s->feedback_peak=(int)json_integer_value(peak);
+    }
     int ok=(initial || json_is_true(json_object_get(p,"allow_characterization"))) &&
         json_is_integer(json_object_get(p,"min_position_pulses")) &&
         json_is_integer(json_object_get(p,"max_position_pulses")) &&

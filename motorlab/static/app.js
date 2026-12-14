@@ -267,7 +267,8 @@ function renderCommissioning(s){
   $('setup-confirm').textContent=s.backend==='demo'?'確認完了・OK → 01へ':'任意 · 01の通信確認へ';
   $('setup-confirm').disabled=$('backend').value!==s.backend||locked||s.setup_complete||(s.backend==='igh'&&!s.discovery?.ok);
   $('scan-options').hidden=s.backend==='demo'||s.setup_complete;
-  $('asset-id').disabled=$('discover').disabled;
+  $('feedback-rpm').disabled=$('asset-id').disabled=$('discover').disabled;
+  const feedbackDirty=!!s.auto_offer&&$('feedback-rpm').value!==s.auto_offer.feedback_rpm;
   fixtures.disabled=$('discover').disabled;
   const f=s.fixtures.find(item=>item.id===fixtures.value);
   $('fixture-guide').textContent=f?`交換時は停止・電源隔離を確認。アーム ${f.arm} ／ ハブ ${f.hub} ／ ${f.mass_g} g・半径 ${f.radius_mm} mm ／ ${f.mounting} ／ 許容 ${f.max_load_g} g・${f.max_velocity_pps} pulse/s`:'アーム・おもりなし。交換時は停止と電源隔離を確認してください。';
@@ -275,10 +276,10 @@ function renderCommissioning(s){
   if(scanned && s.discovery.devices.length===1 && s.backend==='igh'){
     const disabledBeforeEdit=$('setup-confirm').disabled;
     const checkScan=()=>{
-      const dirty=$('asset-id').value!==scanned.label||!!s.auto_offer&&fixtures.value!==(s.auto_offer.fixture?.id||'');
-      if(dirty)$('physical-ok').checked=$('isolation-ok').checked=false;
+      const dirty=feedbackDirty||$('asset-id').value!==scanned.label||!!s.auto_offer&&fixtures.value!==(s.auto_offer.fixture?.id||'');
+      if(dirty)$('physical-ok').checked=$('isolation-ok').checked=$('feedback-ok').checked=false;
       $('setup-confirm').disabled=disabledBeforeEdit||dirty;
-      $('auto-start').disabled=$('setup-confirm').disabled||!$('physical-ok').checked||!!s.auto_offer?.fixture&&!$('isolation-ok').checked;
+      $('auto-start').disabled=$('setup-confirm').disabled||!$('physical-ok').checked||!!s.auto_offer?.fixture&&!$('isolation-ok').checked||!!s.auto_offer?.feedback_peak_pps&&!$('feedback-ok').checked;
       $('discover').textContent=dirty?'変更を反映して再スキャン':busy?'処理中…':'停止を確認してスキャン';
     };
     $('asset-id').oninput=checkScan;
@@ -288,7 +289,7 @@ function renderCommissioning(s){
     $('asset-id').oninput=null;
   }
   if(!s.discovery&&s.backend==='igh'&&$('scan-options').dataset.reset!=='yes'){
-    $('asset-id').value='';
+    $('feedback-rpm').value=$('asset-id').value='';
 
     $('scan-options').dataset.reset='yes';
   }
@@ -330,16 +331,18 @@ function renderCommissioning(s){
     const m=plan.motion;
     if($('auto-plan').dataset.token!==plan.token){
       $('auto-plan').dataset.token=plan.token;
-      $('physical-ok').checked=$('isolation-ok').checked=false;
+      $('physical-ok').checked=$('isolation-ok').checked=$('feedback-ok').checked=false;
     }
+    $('feedback-row').hidden=!plan.feedback_peak_pps;
     $('isolation-row').hidden=!plan.fixture;
-    $('auto-start').disabled=$('setup-confirm').disabled||!$('physical-ok').checked||!!s.auto_offer?.fixture&&!$('isolation-ok').checked;
+    $('auto-start').disabled=$('setup-confirm').disabled||!$('physical-ok').checked||!!s.auto_offer?.fixture&&!$('isolation-ok').checked||!!s.auto_offer?.feedback_peak_pps&&!$('feedback-ok').checked;
     $('auto-range').textContent=m?
-      `01 通信 → 02 保持 → 03 微小移動 → 04〜18 対応試験・同定。繰り返し励磁し、正逆に動きます。スキャン位置 ${m.center} pulse から ±${m.budget} pulse（約 ±${(360*m.budget/m.pulses_per_rev).toFixed(3)}°）内。1回の移動上限 ${m.max_travel_pulses} pulse、速度 ${m.max_velocity_pps} pulse/s、指令加速度 ${m.max_acceleration_pps2} pulse/s²、偏差 ${m.max_following_pulses} pulse。分解能から計算した試験案です。設備の許容範囲を確認できない場合は開始しないでください。ブラウザを開いたまま監視してください。`:
+      `01 通信 → 02 保持 → 03 微小移動 → 04〜18 対応試験・同定。繰り返し励磁し、正逆に動きます。スキャン位置 ${m.center} pulse から ±${m.budget} pulse（約 ±${(360*m.budget/m.pulses_per_rev).toFixed(3)}°）内。1回の移動上限 ${m.max_travel_pulses} pulse、指令速度上限 ${m.max_velocity_pps} pulse/s、指令加速度 ${m.max_acceleration_pps2} pulse/s²、偏差 ${m.max_following_pulses} pulse。分解能から計算した試験案です。設備の許容範囲を確認できない場合は開始しないでください。ブラウザを開いたまま監視してください。`:
       '01 通信確認のみ。励磁指令なし。02以降を省略します。'+plan.reason;
     if(m)$('auto-range').textContent+=` 工程10は最大 ${plan.speed_ceiling_rpm.toFixed(5)} rpm まで、各段階2走。安定判定は速度差10%以内、独立検証は R² 0.90 以上。追加は最大5点、次の計測開始は20分以内。`;
+    if(m)$('auto-range').textContent+=` 606Ch瞬時監視は保持中 ${m.max_velocity_pps} pulse/s、移動時 ${plan.feedback_peak_pps??m.max_velocity_pps} pulse/s（${((plan.feedback_peak_pps??m.max_velocity_pps)*60/m.pulses_per_rev).toFixed(5)} rpm）。`;
     $('auto-start').textContent=m?'表示範囲を設備と照合し承認・OK → AUTO 計測開始':'固定・停止手段を確認して OK → 通信のみ計測';
-    $('auto-start').onclick=()=>action('auto_start',{auto_token:plan.token,fixture_confirmed:$('physical-ok').checked,isolation_confirmed:$('isolation-ok').checked,limits_confirmed:!!m});
+    $('auto-start').onclick=()=>action('auto_start',{auto_token:plan.token,feedback_confirmed:$('feedback-ok').checked,fixture_confirmed:$('physical-ok').checked,isolation_confirmed:$('isolation-ok').checked,limits_confirmed:!!m});
   }
   setupProfile(s,pending||!!s.turn_start);
   if(pending)$('backend-availability').textContent='選択したモードはまだ適用されていません。上の「モードを適用」を押してください。';
@@ -353,11 +356,12 @@ function renderCommissioning(s){
 $('backend').addEventListener('change',()=>{if(state)renderCommissioning(state);});
 $('apply-backend').addEventListener('click',()=>action('backend',{backend:$('backend').value}));
 $('fixture-id').onchange=()=>{
-  $('physical-ok').checked=$('isolation-ok').checked=false;
+  $('physical-ok').checked=$('isolation-ok').checked=$('feedback-ok').checked=false;
   renderCommissioning(state);
 };
-for(const id of ['physical-ok','isolation-ok'])$(id).onchange=()=>renderCommissioning(state);
-$('discover').addEventListener('click',()=>$('asset-id').reportValidity()&&action('discover',{fixture_id:$('fixture-id').value,asset_id:$('asset-id').value.trim()}));
+$('feedback-rpm').oninput=()=>renderCommissioning(state);
+for(const id of ['physical-ok','isolation-ok','feedback-ok'])$(id).onchange=()=>renderCommissioning(state);
+$('discover').addEventListener('click',()=>$('feedback-rpm').reportValidity()&&$('asset-id').reportValidity()&&action('discover',{feedback_rpm:$('feedback-rpm').value,fixture_id:$('fixture-id').value,asset_id:$('asset-id').value.trim()}));
 $('setup-confirm').addEventListener('click',()=>action('setup_confirm'));
 $('setup-reset').addEventListener('click',()=>action('setup_reset'));
 

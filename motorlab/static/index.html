@@ -32,6 +32,10 @@
       <div id="scan-options" hidden>
         <label>使用する治具 <select id="fixture-id"><option value="">無負荷・アームなし</option></select></label>
         <p id="fixture-guide"></p>
+        <details><summary>Expert Mode · 実測速度の監視（任意）</summary>
+          <label>設備で確認済みの瞬時速度上限（rpm） <input id="feedback-rpm" type="text" inputmode="decimal" pattern="[0-9]{1,8}([.][0-9]{1,6})?" autocomplete="off" placeholder="未確認なら空欄"></label>
+          <p>工程03以降の移動波形で606Chを毎周期監視します。指令速度は変わりません。異常時の読取値やドライブの公称値から許容値を決めないでください。</p>
+        </details>
         <label>個体ID（任意） <input id="asset-id" maxlength="48" pattern="[A-Za-z0-9_-]{0,48}" placeholder="例 motor-01"></label>
         <p>軸を停止してからスキャンしてください。毎回、PDOと対応するSDOを読み直します。機器への書き込みは行いません。</p>
         <p>シリアル番号が0の場合は毎回同じ個体IDを入力してください。空欄なら毎回別の個体として保存します。複数台の同時検出時は個体IDを使わず、読み取りのみ行います。再スキャンで今回の保持設定は解除されます。</p>
@@ -41,6 +45,7 @@
         <h2>おまかせ計測</h2><p id="auto-range"></p>
         <p><label><input type="checkbox" id="physical-ok"> 負荷・取付・固定と独立した非常停止を現物で確認しました</label></p>
         <p id="isolation-row"><label><input type="checkbox" id="isolation-ok"> 停止・電源隔離のうえ治具を取り付け、作業完了と退避を確認しました</label></p>
+        <p id="feedback-row" hidden><label><input type="checkbox" id="feedback-ok"> 表示した瞬時速度上限を設備の許容範囲と照合し、今回の試験に限って承認します</label></p>
         <button id="auto-start" class="button primary"></button>
       </section>
       <section id="hand-turn" hidden></section>

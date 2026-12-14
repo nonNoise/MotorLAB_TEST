@@ -77,6 +77,9 @@ def archive(root,folder,template,ref,meta,rows,kind,series=None):
                            ("following_error","max_following_pulses","pulse")):
             model["safety_limits"][key]=field(meta["profile"][k],unit,"manual")
             model["safety_limits"]["effective_"+key]=field(meta["effective_limits"][k],unit,"calculated")
+    if kind==2 and "command_velocity_pps" in meta["effective_limits"]:
+        model["safety_limits"]["feedback_peak"]=field(meta["profile"]["feedback_peak_pps"],"pulse/s","manual")
+        model["safety_limits"]["command_velocity"]=field(meta["profile"]["max_velocity_pps"],"pulse/s","calculated")
     if meta["status"]=="MEASURED":
         positions=[r[3] for r in rows]
         speed=max(abs(r[4]) for r in rows)

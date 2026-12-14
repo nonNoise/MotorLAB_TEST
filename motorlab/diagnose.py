@@ -24,13 +24,13 @@ def explain(issue, limits):
         if acc is None or abs(acc)>issue["ceiling"]+1e-3:
             failures.append("指令加速度")
             checks.append(f"指令加速度 {acc if acc is not None else '無効'} ／ 上限 {issue['ceiling']} pulse/s²")
-        check("指令変化",issue["proposed"]-issue["command"],(limits["max_velocity_pps"]+999)//1000,"pulse/周期")
+        check("指令変化",issue["proposed"]-issue["command"],(limits.get("command_velocity_pps",limits["max_velocity_pps"])+999)//1000,"pulse/周期")
     elif issue.get("valid"):
         mode=issue.get("mode")
         if mode is not None and mode!=issue.get("required_mode"):
             failures.append("モード不一致")
             checks.append(f"モード {mode} ／ 指定 {issue.get('required_mode')}")
-        check("速度",issue.get("speed"),limits.get("max_velocity_pps"),"pulse/s")
+        check("速度",issue.get("speed"),issue.get("velocity_limit",limits.get("max_velocity_pps")),"pulse/s")
         pos=issue.get("position")
         if pos is not None and "base" in issue:
             check("移動量",pos-issue["base"],limits.get("max_travel_pulses"),"pulse")
@@ -52,7 +52,21 @@ def saved(path,data):
                 issue.update(base=int(rows[0]["target_pulse"]),command=int(rows[-1]["target_pulse"]))
         except (OSError,KeyError,ValueError,TypeError,csv.Error):
             pass
-    return explain(issue,data.get("effective_limits"))
+    text=explain(issue,data.get("effective_limits"))
+    if not issue.get("valid") or issue.get("output_check") or not issue.get("speed"):
+        return text
+    try:
+        with (path.parent/"samples.csv").open(newline="") as f:
+            tail=list(csv.DictReader(f))[-101:]
+        if len(tail)==101 and int(tail[-1]["seq"])+1==issue["samples"]:
+            dt=(int(tail[-1]["time_ns"])-int(tail[0]["time_ns"]))*1e-9
+            delta=int(tail[-1]["position_pulse"])-int(tail[0]["position_pulse"])
+            peak=max(abs(int(row["velocity_pps"])) for row in tail)
+            if dt>0:
+                text+=f" ／ 初発前{dt*1000:.1f} msの位置差 {delta} pulse、区間平均 {delta/dt:.3g} pulse/s、606Ch絶対最大 {peak} pulse/s（初発周期を除く）"
+    except (OSError,ValueError,KeyError,TypeError,csv.Error):
+        pass
+    return text
 
 
 def main():

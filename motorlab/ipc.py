@@ -80,6 +80,9 @@ class Engine:
                 raise Conflict("CとPythonのモデルが不一致です。Cを再ビルドしてください。")
             if automatic and hello.get("supervisor")!=1:
                 raise Conflict("自動計測対応のCエンジンを再ビルドして起動してください。")
+            if motion_profile and "feedback_peak_pps" in motion_profile:
+                if not automatic or hello.get("feedback_guard")!=1:
+                    raise Conflict("実測速度の独立監視に対応したCエンジンが必要です。再ビルドしてください。")
             if hello["backend"]!=backend:
                 raise Conflict("Cエンジンの種別が一致しません。")
             payload = {"args":args,"confirmed":True}
@@ -87,6 +90,8 @@ class Engine:
                 payload.update(signal=signal_plan,motion_confirmed=True)
                 if motion_profile is not None:
                     payload["motion_profile"]=motion_profile
+                    if automatic and "feedback_peak_pps" in motion_profile:
+                        payload["feedback_confirmed"]=True
                     self.request("START_SESSION_SIGNAL" if extended else "START_SESSION_MOVE",payload,sender)
                 else:
                     self.request("START_SIGNAL",payload,sender)

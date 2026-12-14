@@ -330,6 +330,9 @@ class Hardware:
         if self.session_motion:
             self.meta.update(session_motion=True,motion_candidate=self.motion_candidate(),
                              signal=self.signal if self.series else self.move_signal())
+        if self.session_motion and self.meta["signal"]["shape"]!=0 and "feedback_peak_pps" in self.profile:
+            peak=self.profile["feedback_peak_pps"]
+            self.meta["effective_limits"].update(command_velocity_pps=args[3],max_velocity_pps=peak)
         if self.series:
             self.meta.update(test=self.series["recipe"],series=self.series)
         write_json(self.folder/"result.json",self.meta)
@@ -414,6 +417,11 @@ class Hardware:
                 detail+=" ／ "+explain(issue,self.meta.get("effective_limits"))
             if issue["valid"]:
                 detail+=f" ／ SW=0x{sw:04X}・603F=0x{issue['error_code']:04X}"
+                if reason==14 and not issue.get("output_check") and self.kind and type(issue.get("speed")) is int:
+                    rev=self.profile["pulses_per_rev"]
+                    limit=issue.get("velocity_limit",self.meta["effective_limits"]["max_velocity_pps"])
+                    if abs(issue["speed"])>limit:
+                        detail+=f" ／ 606Ch瞬時値 {issue['speed']*60/rev:.5g} rpm（上限 {limit*60/rev:.5g} rpm）。設備の許容値と速度波形を確認してください。"
                 if sw&8:
                     detail+=" ／ 6041 bit3 Fault。ドライブ本体のアラーム表示・履歴を確認してください。"
             self.message=detail+f" ／ exit={code}"+(" "+self.message if reason!=code else "")

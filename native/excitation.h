@@ -11,6 +11,7 @@ struct excitation {
     int shape,pre,duration,post,rise,amplitude,rate,f0_mhz,f1_mhz,cycles;
     int lower,upper,accel;
     uint32_t serial;
+    int feedback_peak;
 };
 static inline double ramp_distance(double t,double d,double r) {
     if (t<r) return t*t/(2*r);

@@ -1,5 +1,6 @@
 """One approval per scan. Failed runs are never restarted."""
 import json
+from decimal import Decimal
 import time
 import uuid
 from datetime import datetime, timezone
@@ -11,12 +12,12 @@ from .fixtures import check_limits, registry
 from .models import asset_folder
 
 
-def offer(hw, report, fixture=None):
+def offer(hw, report, fixture=None, feedback_rpm=''):
     refs=report.get("inventory",[])
     if len(refs)!=1 or not refs[0]["known"] or "communication" not in refs[0]["tests"]:
         return None
     ref=refs[0]
-    plan=dict(token=uuid.uuid4().hex,scan=ref["scan"],motion=None,fixture=fixture)
+    plan=dict(token=uuid.uuid4().hex,scan=ref["scan"],motion=None,fixture=fixture,feedback_rpm=feedback_rpm)
     scan=hw.scanned
     res=scan.get("resolution",{})
     rev=res.get("command_per_rev",{}).get("value")
@@ -79,6 +80,27 @@ def offer(hw, report, fixture=None):
         if entry.get("unit")==unit and entry.get("source")=="scanned" and entry.get("value") is not None:
             if (value<entry["value"] if key=="min_position" else value>entry["value"]):
                 return dict(plan,motion=None,reason="実機設定範囲外 "+key)
+    if feedback_rpm:
+        # Only an explicitly reviewed machine limit can change input supervision.
+        # Never derive it from a failed run, nominal speed or quantization.
+        rpm=Decimal(feedback_rpm)
+        peak=int(rpm*rev/60)
+        if not 2*a<=peak<=2147483647:
+            return dict(plan,motion=None,reason="設備の実測速度上限が試験条件に合いません。")
+        caps=[]
+        if fixture:
+            caps.append(fixture["max_velocity_pps"])
+        if hw.hold_candidate:
+            caps.append(hw.base_profile["max_velocity_pps"])
+        entry=scan.get("configured_limits",{}).get("max_velocity",{})
+        if entry.get("source")=="scanned" and entry.get("value") is not None:
+            if entry.get("unit")=="pulse/s":
+                caps.append(entry["value"])
+            elif entry.get("unit")=="rpm":
+                caps.append(int(Decimal(str(entry["value"]))*rev/60))
+        if any(peak>cap for cap in caps):
+            return dict(plan,motion=None,reason="指定した実測速度上限が治具・実機・既存設定の上限を超えます。")
+        plan["feedback_peak_pps"]=peak
     plan["resolution"]=res
     plan["speed_ceiling_rpm"]=speed_rates(a,limits["max_velocity_pps"])[-1]*60/rev
     if fixture:
@@ -218,6 +240,8 @@ class Batch:
             h.apply_motion(dict(p,approved=True,allow_characterization=True,
                                 min_position_pulses=p["center"]-p["budget"],
                                 max_position_pulses=p["center"]+p["budget"]),device)
+            if "feedback_peak_pps" in self.plan:
+                h.profile["feedback_peak_pps"]=self.plan["feedback_peak_pps"]
             self.label="03 微小移動"
         else:
             if not h.series:
@@ -285,7 +309,7 @@ class Batch:
                     identified=json.loads((h.folder/"identified_model.json").read_text(encoding="utf8"))
                     for key in self.required:
                         self.required[key]=identified["identified_model"][key]["value"]
-                if self.plan["motion"] and h.kind and h.summary["speed"]>=self.plan["motion"]["max_velocity_pps"]:
+                if self.plan["motion"] and h.kind and h.summary["speed"]>=h.meta["effective_limits"]["max_velocity_pps"]:
                     raise Conflict("速度上限到達。追加運転を禁止しました。")
                 if self.plan["motion"] and h.kind and h.summary["error"]>=self.plan["motion"]["max_following_pulses"]:
                     raise Conflict("偏差上限到達。追加運転を禁止しました。")

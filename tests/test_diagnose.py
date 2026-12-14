@@ -24,3 +24,13 @@ def test_old_record(tmp_path):
               first_issue=dict(reason=14,valid=1,samples=2,position=102,speed=0))
     text=saved(tmp_path/"result.json",data)
     assert "旧記録" in text and "追従偏差 4 > 3" in text
+
+
+def test_report_pre_trip_window(tmp_path):
+    rows=["seq,time_ns,position_pulse,velocity_pps"]
+    rows.extend(f"{i},{i*1000000},0,0" for i in range(1360,1461))
+    (tmp_path/"samples.csv").write_text("\n".join(rows))
+    data=dict(effective_limits=LIMITS,first_issue=dict(reason=14,valid=1,output_check=False,
+              samples=1461,position=2,base=0,command=3,speed=625))
+    result=saved(tmp_path/"result.json",data)
+    assert "625 > 12" in result and "100.0 ms" in result and "絶対最大 0" in result

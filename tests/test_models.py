@@ -175,6 +175,8 @@ def test_native_inventory_without_dictionary(monkeypatch,tmp_path):
               objects={"2302:00":{"hex":"1027"},"230C:00":{"hex":"a00f"},
                        "6064:00":{"hex":"feffffff"},"6080:00":{"abort":0x06020000}})
     def invoke(args,**kw):
+        if args[1:2]==["pdos"]:
+            return SimpleNamespace(returncode=0,stdout=PDO_SAMPLE.encode())
         assert args==[str(scanner)]
         return SimpleNamespace(returncode=0,stdout=json.dumps(data).encode())
     monkeypatch.setattr(inventory.subprocess,"run",invoke)
@@ -190,3 +192,56 @@ def test_native_inventory_without_dictionary(monkeypatch,tmp_path):
     report=dict(devices=[dev],exit_code=0,executable=str(tmp_path/"ethercat"))
     assert inventory.inventory(tmp_path,report)==[]
     assert report["code"]=="SCAN" and "PDO" in report["message"]
+    assert report["pdo_check"]["cli"]==m["communication"]["pdo_mapping"]["value"]
+    assert "CLIはモデルと一致" in report["message"]
+    assert "01へ" not in report["hint"]
+
+
+PDO_SAMPLE="""SM2: PhysAddr 0x1200, DefaultSize   16, ControlRegister 0x64, Enable 1
+ RxPDO 0x1600
+   PDO entry 0x6040:00, 16 bit,
+   PDO entry 0x607a:00, 32 bit,
+   PDO entry 0x60ff:00, 32 bit,
+   PDO entry 0x60b8:00, 16 bit,
+   PDO entry 0x60fe:01, 32 bit,
+SM3: PhysAddr 0x1300, DefaultSize   39, ControlRegister 0x20, Enable 1
+ TxPDO 0x1a00
+   PDO entry 0x603f:00, 16 bit,
+   PDO entry 0x6041:00, 16 bit,
+   PDO entry 0x6064:00, 32 bit,
+   PDO entry 0x60fd:00, 32 bit,
+   PDO entry 0x606c:00, 32 bit,
+   PDO entry 0x60f4:00, 32 bit,
+   PDO entry 0x60b9:00, 16 bit,
+   PDO entry 0x60ba:00, 32 bit,
+   PDO entry 0x60bb:00, 32 bit,
+   PDO entry 0x60bc:00, 32 bit,
+   PDO entry 0x60bd:00, 32 bit,
+   PDO entry 0x6061:00,  8 bit,"""
+
+
+def test_pdo_differences():
+    from copy import deepcopy
+    from motorlab.inventory import parse_pdos
+    from motorlab.pdo_check import matches,diagnose
+    model=active_model()["communication"]["pdo_mapping"]["value"]
+    sample=parse_pdos(PDO_SAMPLE)
+    assert sample==model
+    sample.reverse()
+    sample[0]["direction"]="TxPDO"
+    assert matches(model,sample)
+    actual=deepcopy(model)
+    actual[1]["entries"][4][2]=16
+    check=diagnose(model,actual,actual)
+    assert not matches(model,actual)
+    assert check["differences"]==[dict(item="SM3 PDO1 項目5",expected="0x606C:00 / 32 bit",
+                                      native="0x606C:00 / 16 bit",cli="0x606C:00 / 16 bit")]
+    assert "同じ" in check["diagnosis"]
+    actual[1]["entries"].reverse()
+    assert not matches(model,actual)
+    actual=deepcopy(model)
+    actual[0]["direction"]="TxPdo"
+    assert not matches(model,actual)
+    assert diagnose(model,actual,None)["differences"][0]["cli"]=="未取得"
+    assert not matches(model,model+[model[0]])
+    assert not matches(model,model[:1])

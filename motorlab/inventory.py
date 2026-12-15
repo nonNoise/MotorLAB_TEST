@@ -6,6 +6,7 @@ import subprocess
 import time
 from copy import deepcopy
 
+from . import pdo_check
 from .models import MODELS, KEYS, field, lookup, record_scan, fingerprint, active_model
 
 SCANNER=MODELS.parent/"build"/"motorlab-scan"
@@ -71,8 +72,15 @@ def read_details(tool,device,model,deadline,only=None,*,use_native=True):
     if native:
         comm["reader"]="IgH C"
         comm["pdo_mapping"]=field(native["pdo_mapping"],"SM id, PDO index, entries [index, subindex, bit]","scanned")
-        if native["pdo_mapping"]!=model["communication"]["pdo_mapping"]["value"]:
-            device["read_errors"]=["実機PDOが機種モデルと一致しません。"]
+        expected=model["communication"]["pdo_mapping"]["value"]
+        if not pdo_check.matches(expected,native["pdo_mapping"]):
+            # A diagnostic second source is never permission to operate.
+            output=read("pdos")
+            raw_text=output.decode(errors="replace") if output else ""
+            check=pdo_check.diagnose(expected,native["pdo_mapping"],parse_pdos(raw_text))
+            check.update(cli_raw=raw_text,cli_errors=errors)
+            device["pdo_check"]=check
+            device["read_errors"]=["実機PDOが機種モデルと一致しません。"+check["diagnosis"]]
             return details
     raw=read("pdos") if only is None and not native else None
     if raw:
@@ -172,7 +180,11 @@ def inventory(root,report,label="",*,verify=None):
         if report.get("executable") and report.get("exit_code")==0:
             details=read_details(report["executable"],device,model,deadline,use_native=len(report["devices"])==1)
         if details and "sdo_objects" not in details.get("communication",{}):
-            report.update(ok=False,code="SCAN",message=" ／ ".join(device["read_errors"]))
+            report.update(ok=False,code="SCAN",message=" ／ ".join(device["read_errors"]),
+                          hint="機器確認を中止しました。停止状態で接続とスキャン結果を確認してください。")
+            if device.get("pdo_check"):
+                report.update(pdo_check=device["pdo_check"],
+                              hint="下の差分を確認してください。運転は開始できません。診断JSONに両方のPDOを保存できます。")
             continue
         tag=label if len(report["devices"])==1 else ""
         # The second read verifies the immutable scan. Avoid a phantom new

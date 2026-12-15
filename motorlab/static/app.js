@@ -243,6 +243,10 @@ function diagnostics(d){
   return `<details ${d.ok?'':'open'}><summary>${d.ok?'スキャン詳細・リミット・診断JSON':'機器の確認が必要です'}</summary><div class="diagnosis ${d.ok?'passed':'failed'}">
     <strong>${d.ok?'確認済み':'00で停止'} [${esc(d.code)}] ${esc(d.message)}</strong>
     <p>${esc(d.hint||'')}</p>
+    ${d.pdo_check?`<div class="report-table-wrap"><table class="report-overview-table">
+      <thead><tr><th>相違箇所</th><th>機種モデル</th><th>IgH C</th><th>IgH CLI 再読取</th></tr></thead>
+      <tbody>${d.pdo_check.differences.map(row=>`<tr><td>${esc(row.item)}</td><td>${esc(row.expected)}</td><td>${esc(row.native)}</td><td>${esc(row.cli)}</td></tr>`).join('')}</tbody>
+      </table></div><details><summary>PDO 全項目と再読取ログ</summary><pre>${esc(JSON.stringify(d.pdo_check,null,2))}</pre></details>`:''}
     <div>設定　${esc(d.profile)} ／ 検出 ${d.devices.length} 台</div>
     <div class="report-table-wrap"><table><thead><tr><th>照合</th><th>Vendor ID</th><th>Product Code</th><th>Revision</th><th>AL / Flag</th></tr></thead>
     <tbody><tr><td>期待値</td>${cells(expected)}<td>PREOP 等 / +</td></tr>
@@ -254,7 +258,7 @@ function diagnostics(d){
       ${scanTable(r)}
       <details><summary>機種共通値との差分 ${r.differences.length} 件・取得値・読取エラー ${r.read_errors.length} 件</summary>
       <pre>${esc(JSON.stringify({差分:r.differences,詳細:r.details,読取エラー:r.read_errors},null,2))}</pre></details></section>`).join('')}
-    <details ${d.ok?'':'open'}><summary>診断ログ ／ 終了コード ${esc(d.exit_code??'—')}</summary>
+    <details ${d.ok?'':'open'}><summary>機器一覧の診断ログ ／ slaves 終了コード ${esc(d.exit_code??'—')}</summary>
     <pre>${esc([d.host,d.checked_at,d.executable,d.command,d.raw||'出力なし'].join('\n'))}</pre></details>
     <button class="button secondary" id="diagnostic-download">診断JSONを保存</button></div></details>`;
 }
@@ -339,6 +343,7 @@ function renderCommissioning(s){
   if($('profile-options').hidden)$('profile-options').open=false;
   if(s.turn_start)$('setup-status').textContent='手回し測定中';
   else if(d?.ok&&s.backend==='igh')$('setup-status').textContent='スキャン完了';
+  else if(d&&!d.ok&&!pending&&!busy&&online)$('setup-status').textContent='00で停止 · '+d.code;
   handTurn(s,pending);
   $('turn-panel').hidden=$('hand-turn').hidden;
   if(s.turn_start||s.turn_result)$('turn-panel').open=true;

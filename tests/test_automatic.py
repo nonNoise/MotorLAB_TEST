@@ -716,3 +716,15 @@ def test_speed_only_ladder(rig,trip):
         assert batch.adaptive.best_speed["target_pps"]==plan["sweep"]["top"]
         assert len(batch.adaptive.speed_trials)==2*len(batch.ladder)
         assert "2走確認" in (b.r.root/batch.id/"report.html").read_text(encoding="utf8")
+
+
+def test_probe_first_change_excludes_stop_trace():
+    from motorlab.coarse import first_change
+    rows=[(i,i*1000000,-9858+(i>=1260),-9858) for i in range(1758)]
+    issue=dict(reason=14,valid=1,base=-9858,samples=1758,position=-9856)
+    assert first_change(rows,issue,0)==dict(cycles=498,elapsed_ms=498,estimated=True,delta_pulse=2)
+    assert first_change(rows,dict(issue,valid=0),0) is None
+    assert first_change(rows,None,0) is None
+    rows[-1]=(1757,1757000000,-9855,-9856)
+    assert first_change(rows,issue,0)==dict(cycles=497,elapsed_ms=497,estimated=False,delta_pulse=2)
+    assert first_change(rows[:-2]+rows[-1:],issue,0) is None

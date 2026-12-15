@@ -31,26 +31,20 @@
       <li>CM4でMotorLabを起動し、「停止を確認してスキャン」を押します。結果と試験範囲を確認してからAUTOを開始します。</li>
       </ol><p>詳細：プロジェクトの docs/cm4-setup.md。この工程では励磁しません。実機試験には専用エンジンが必要です。</p></details>
       <div id="scan-options" hidden>
-        <label>使用する治具 <select id="fixture-id"><option value="">無負荷・アームなし</option></select></label>
-        <p id="fixture-guide"></p>
-        <p>無負荷では微小移動から開始します。最高速度の入力は不要です。</p>
-        <label><input id="speed-only" type="checkbox"> 段階昇速のみ（初期確認 → 起動・安定速度 → 各段2走）</label>
-        <details id="speed-settings"><summary>Expert Mode · 実測速度の監視（任意）</summary>
-          <label><input id="explore" type="checkbox"> 登録治具または確認済みの設備上限を使って工程10の探索範囲を拡張</label>
-          <p>設備上限は取付部や治具を含む装置が許容する瞬時速度です。分からない場合は空欄のままにしてください。登録治具を選ぶと、その速度上限を瞬時監視の候補に含めます。変更後は再スキャンしてください。</p>
+        <h3 id="scan-target">無負荷 · 02B 粗チェック → 03 微小移動 → 段階昇速</h3>
+        <p>軸を停止してスキャンしてください。実機から分解能と設定を読み直します。</p>
+        <label id="fixture-select" hidden>設備 <select id="fixture-id" autocomplete="off"><option value="">無負荷・アームなし</option></select></label>
+        <p id="fixture-guide" hidden></p>
+        <div id="speed-settings" hidden>
           <label>設備で確認済みの瞬時速度上限（rpm） <input id="feedback-rpm" type="text" inputmode="decimal" pattern="[0-9]{1,8}([.][0-9]{1,6})?" autocomplete="off" placeholder="未確認なら空欄"></label>
-          <p>工程02Bからの移動波形で606Chを毎周期監視します。上限探索を選ばない場合は指令速度は変わりません。異常時の読取値やドライブの公称値から許容値を決めないでください。</p>
-        </details>
-        <label>個体ID（任意） <input id="asset-id" maxlength="48" pattern="[A-Za-z0-9_-]{0,48}" placeholder="例 motor-01"></label>
-        <p>軸を停止してからスキャンしてください。毎回、PDOと対応するSDOを読み直します。機器への書き込みは行いません。</p>
-        <p>シリアル0の個体は同じIDで履歴をまとめます。空欄なら毎回別個体です。再スキャンで保持設定は解除されます。</p>
+          <p>取付部を含む設備の許容値です。停止時の速度や手回しのピークからは決められません。</p>
+        </div>
       </div>
       <div class="backend-controls"><button id="discover" class="button secondary">停止を確認してスキャン</button></div>
       </div>
       <section id="auto-plan" class="hold-baseline" hidden>
         <h2 id="auto-title">おまかせ計測</h2><p id="motor-velocity"></p><div id="auto-range"></div>
-        <p id="manual-option" hidden><label><input type="checkbox" id="manual-probe"> 02の後に02A 手回し測定を行う（無負荷・任意）</label><br>軸を手で1回転して速度と位置を記録します。動力を隔離しても通信とエンコーダを維持できる設備専用です。終了後は再スキャンが必要です。</p>
-        <p><label><input type="checkbox" id="physical-ok"> 負荷・取付・固定と独立した非常停止を現物で確認しました</label></p>
+        <p id="physical-row"><label><input type="checkbox" id="physical-ok"> 負荷・取付・固定と独立した非常停止を現物で確認しました</label></p>
         <p id="isolation-row"><label><input type="checkbox" id="isolation-ok"> 停止・電源隔離のうえ治具を取り付け、作業完了と退避を確認しました</label></p>
         <p id="feedback-row" hidden><label><input type="checkbox" id="feedback-ok"> 表示した瞬時速度上限を設備の許容範囲と照合し、今回の試験に限って承認します</label></p>
         <p id="sweep-row" hidden><label><input type="checkbox" id="sweep-ok"> 今回の工程10の指令速度、加減速、移動範囲を設備と照合し、段階昇速を承認します</label></p>

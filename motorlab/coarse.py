@@ -2,6 +2,29 @@
 import math
 
 
+def first_change(rows,issue,noise):
+    """Measure from the first recorded command change, excluding stop frames."""
+    if len(rows)<2 or any(r[0]!=i or (i and not 900000<=r[1]-rows[i-1][1]<=1100000)
+                          for i,r in enumerate(rows)):
+        return None
+    base=rows[0][3]
+    start=next((i for i,r in enumerate(rows) if r[2]!=rows[0][2]),None)
+    if start is None or any(abs(r[3]-base)>noise for r in rows[:start]):
+        return None
+    for i in range(start,len(rows)):
+        if abs(rows[i][3]-base)>noise:
+            return dict(cycles=i-start,elapsed_ms=(rows[i][1]-rows[start][1])/1e6,
+                        estimated=False,delta_pulse=rows[i][3]-base)
+    # The first trip input follows the last saved sample. No absolute timestamp
+    # is available for it, so report the nominal interval separately.
+    if (issue and issue.get("valid") and issue.get("reason")==14 and not issue.get("output_check")
+            and issue.get("samples")==len(rows) and issue.get("base")==base
+            and type(issue.get("position")) is int and abs(issue["position"]-base)>noise):
+        return dict(cycles=len(rows)-start,elapsed_ms=(rows[-1][1]-rows[start][1])/1e6+1,
+                    estimated=True,delta_pulse=issue["position"]-base)
+    return None
+
+
 def assess(rows,signal,encoder,noise,issue,complete):
     scale=signal["resolution"]/encoder
     floor=max(1,noise+1,math.floor(scale))
@@ -13,7 +36,7 @@ def assess(rows,signal,encoder,noise,issue,complete):
     peak=max((abs(r[4]) for r in rows),default=None)
     if issue and issue.get("valid") and not issue.get("output_check") and type(issue.get("speed")) is int:
         peak=max(peak or 0,abs(issue["speed"]))
-    data=dict(target_pulse=target,pulse_per_count=scale,noise_pulse=noise,
+    data=dict(first_change=first_change(rows,issue,noise),target_pulse=target,pulse_per_count=scale,noise_pulse=noise,
               peak_pps=peak,delta_pulse=None,integral_pulse=None,passed=False)
     if (issue and issue.get("valid") and not issue.get("output_check") and
             type(issue.get("speed")) is int and type(issue.get("velocity_limit")) is int

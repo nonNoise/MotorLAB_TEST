@@ -77,6 +77,11 @@ def finish(root,folder,data):
         base="/api/runs/"+data["coarse"]["run_id"]+"/"
         diagnostic=(f'<h2>02B 中断時の解析（性能評価から除外）</h2><p>{escape(partial["summary"])}</p>'
                     f'<a href="{base}samples.csv">中断前の波形</a> · <a href="{base}result.json">初発記録</a>')
+    change=(data["coarse"] or {}).get("first_change")
+    if change:
+        approx="約" if change["estimated"] else ""
+        diagnostic+=(f'<p>02B 最初の指令変化から位置変化まで {approx}{change["elapsed_ms"]:.2f} ms ／ '
+                     f'{change["delta_pulse"]} pulse（継続回転は別判定）</p>')
     trials=data["speed_trials"]
     if trials:
         diagnostic+="<h2>段階昇速</h2><table><tr><th>指令 pulse/s</th><th>実測 pulse/s</th><th>偏差 %</th><th>2走確認</th></tr>"

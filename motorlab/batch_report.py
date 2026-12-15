@@ -77,6 +77,13 @@ def finish(root,folder,data):
         base="/api/runs/"+data["coarse"]["run_id"]+"/"
         diagnostic=(f'<h2>02B 中断時の解析（性能評価から除外）</h2><p>{escape(partial["summary"])}</p>'
                     f'<a href="{base}samples.csv">中断前の波形</a> · <a href="{base}result.json">初発記録</a>')
+    trials=data["speed_trials"]
+    if trials:
+        diagnostic+="<h2>段階昇速</h2><table><tr><th>指令 pulse/s</th><th>実測 pulse/s</th><th>偏差 %</th><th>2走確認</th></tr>"
+        for t in trials:
+            diagnostic+=(f'<tr><td>{t["target_pps"]}</td><td>{t["measured_pps"]:.3f}</td>'
+                         f'<td>{t["deviation_pct"]:.2f}</td><td>{"確認済み" if t["confirmed"] else "未確定"}</td></tr>')
+        diagnostic+="</table>"
     skipped="".join("<li>"+escape(x)+"</li>" for x in data["skipped"])
     body=f"""<!doctype html><html lang="ja"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>MotorLab 計測レポート</title>

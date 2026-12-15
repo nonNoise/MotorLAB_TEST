@@ -34,6 +34,7 @@
         <label>使用する治具 <select id="fixture-id"><option value="">無負荷・アームなし</option></select></label>
         <p id="fixture-guide"></p>
         <p>無負荷では微小移動から開始します。最高速度の入力は不要です。</p>
+        <label><input id="speed-only" type="checkbox"> 段階昇速のみ（初期確認 → 起動・安定速度 → 各段2走）</label>
         <details id="speed-settings"><summary>Expert Mode · 実測速度の監視（任意）</summary>
           <label><input id="explore" type="checkbox"> 登録治具または確認済みの設備上限を使って工程10の探索範囲を拡張</label>
           <p>設備上限は取付部や治具を含む装置が許容する瞬時速度です。分からない場合は空欄のままにしてください。登録治具を選ぶと、その速度上限を瞬時監視の候補に含めます。変更後は再スキャンしてください。</p>

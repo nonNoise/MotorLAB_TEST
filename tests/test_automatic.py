@@ -667,3 +667,52 @@ def test_manual_interrupted_no_restart(rig,monkeypatch,scenario):
         rig.tick()
     assert not trace.worker.is_alive() and r.state=="ABORTED"
     assert not r.automatic.active and rig.calls==[0,1]
+
+
+def test_speed_only_needs_independent_limit(rig):
+    rig.act("discover",speed_only=True)
+    plan=rig.r.auto_offer
+    assert plan["motion"] is None
+    with pytest.raises(Conflict,match="瞬時速度"):
+        rig.start()
+    assert rig.calls==[]
+
+
+@pytest.mark.parametrize("trip",[False,True])
+def test_speed_only_ladder(rig,trip):
+    b=rig
+    b.act("discover",speed_only=True,feedback_rpm="6")
+    plan=b.r.auto_offer
+    args=dict(auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,
+              feedback_confirmed=True,sweep_confirmed=True)
+    with pytest.raises(Conflict):
+        b.act("auto_start",manual_probe=True,**args)
+    b.act("auto_start",**args)
+    batch=b.r.automatic
+    assert batch.route==[1,2,3,6,7,10]
+    for _ in range(90):
+        if not batch.active:
+            break
+        b.tick()
+        h=b.r.hw
+        if batch.probing and h.process:
+            h.reader.join()
+            for i,row in enumerate(h.rows):
+                h.rows[i]=(*row[:2],0 if i<1100 else 1 if i<1500 else 2 if i<2000 else 3,
+                           2 if i>=1715 else 0,625 if 1716<=i<1719 else 0,*row[5:])
+        if trip and batch.step==10 and h.process and len(batch.adaptive.speed_trials)==2:
+            h.process.code=14
+    assert not batch.active
+    assert batch.coarse["passed"]
+    assert [x["pps"] for x in batch.ladder]==[3,4,6,9,13,19,28,29]
+    assert set(int(x["label"][:2]) for x in batch.history)==set(batch.route)
+    assert batch.view()["motor_max_rpm"] is None
+    assert b.r.hw.profile["max_velocity_pps"]==12
+    if trip:
+        assert batch.termination=="interrupted" and batch.adaptive.best_speed["target_pps"]==3
+        assert len(batch.adaptive.speed_trials)==2
+    else:
+        assert batch.termination=="speed_range_complete"
+        assert batch.adaptive.best_speed["target_pps"]==plan["sweep"]["top"]
+        assert len(batch.adaptive.speed_trials)==2*len(batch.ladder)
+        assert "2走確認" in (b.r.root/batch.id/"report.html").read_text(encoding="utf8")

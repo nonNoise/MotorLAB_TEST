@@ -48,6 +48,8 @@ class WorkbenchRunner(DemoRunner):
                 plan=self.auto_offer
                 if not plan or payload.get("auto_token")!=plan["token"] or not self.preview or self.setup_complete:
                     raise Conflict("再スキャンして計測範囲を確認してください。")
+                if plan.get("speed_only") and (not plan.get("sweep") or not plan["motion"] or payload.get("manual_probe")):
+                    raise Conflict(plan.get("reason") or "段階昇速の条件を再確認してください。")
                 confirm(plan,payload)
                 if payload.get("manual_probe"):
                     if plan["fixture"] or not plan["motion"]:
@@ -184,7 +186,14 @@ class WorkbenchRunner(DemoRunner):
                     fid=payload.get("fixture_id","")
                     if fid and fid not in self.fixtures:
                         raise Conflict("治具を再選択してください。")
-                    self.auto_offer=offer(self.preview,self.discovery,self.fixtures.get(fid),payload.get("feedback_rpm",""),payload.get("explore",False))
+                    speed_only=payload.get("speed_only",False)
+                    self.auto_offer=offer(self.preview,self.discovery,self.fixtures.get(fid),
+                                          payload.get("feedback_rpm",""),speed_only or payload.get("explore",False))
+                    if speed_only and self.auto_offer:
+                        self.auto_offer["speed_only"]=True
+                        if not self.auto_offer.get("sweep"):
+                            self.auto_offer.update(motion=None,reason=self.auto_offer.get("reason") or
+                                "段階昇速には登録治具または設備で確認済みの瞬時速度上限が必要です。手回しのピークは使いません。")
                 if action=="setup_confirm" and previous and previous.session_hold and self.preview:
                     if (identity(prior)!=identity(self.discovery) or
                             previous.base_profile!=self.preview.base_profile):

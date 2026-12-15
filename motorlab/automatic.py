@@ -189,7 +189,11 @@ class Batch:
         self.coverage={}
         self.termination=None
         self.message="自動計測中"
-        self.queue=choices(r.hw.model)
+        self.speed_only=plan.get("speed_only",False)
+        self.queue=[dict(test,number=i) for i,test in enumerate(choices(r.hw.model),4)
+                    if not self.speed_only or test["key"] in ("start","stable","speed")]
+        self.route=[1,2,3]+[test["number"] for test in self.queue]
+        self.ladder=[]
         self.label="01 通信確認"
         self.due=0
         self.status="NOT_VALIDATED"
@@ -226,7 +230,8 @@ class Batch:
             nxt="02A 手回し" if self.plan.get("manual_probe") else "02B 粗チェック"
         if self.turn_phase:
             nxt="00 再スキャン"
-        return dict(turn_phase=self.turn_phase,manual_result=self.manual_result,
+        return dict(speed_only=self.speed_only,route=self.route,ladder=self.ladder,
+                    turn_phase=self.turn_phase,manual_result=self.manual_result,
                     manual_live=self.trace.live() if self.trace else None,
                     id=self.id,active=self.active,message=self.message,label=self.label,coarse=self.coarse,
                     coverage=self.coverage.copy(),termination=self.termination,
@@ -283,6 +288,8 @@ class Batch:
         self.termination="interrupted" if failed else "communication_only" if not self.plan["motion"] else (
             "validated" if self.status=="VALIDATED" and not self.missing()
             else "model_incomplete")
+        if self.speed_only and not failed:
+            self.termination="speed_range_complete"
         if self.manual_result and not failed:
             self.termination="manual_measured"
         self.completed=not failed
@@ -445,12 +452,14 @@ class Batch:
             self.restore_profile(h)
             while self.queue:
                 c=self.queue.pop(0)
-                name=f'{18-len(self.queue):02} '+c["name"]
+                name=f'{c["number"]:02} '+c["name"]
                 key=c["key"]
                 if key=="speed":
                     name="10 段階昇速・最高安定回転数"
                 if key=="accel":
                     name+="・減速・速度ステップ応答（加速度制限付き）"
+                if self.speed_only and key not in h.suggestions:
+                    raise Conflict(name+" の対応条件がありません。段階昇速を中止しました。")
                 if key not in h.suggestions:
                     self.coverage[name]="restricted" if c["supported"] else "unsupported"
                     self.skipped.append(name+(" ／ 承認範囲内で条件を生成できません" if c["supported"] else " ／ 非対応"))
@@ -470,7 +479,11 @@ class Batch:
                                        max_travel_pulses=sweep["travel"],max_acceleration_pps2=sweep["accel"])
                     h.prepare_experiment(cfg,device)
                     self.adaptive.tune(h)
+                    if key=="speed":
+                        self.ladder=[dict(pps=n,rpm=n*60/p["pulses_per_rev"]) for n in cfg["points"]]
                 except Conflict as exc:
+                    if self.speed_only:
+                        raise
                     self.restore_profile(h)
                     self.coverage[name]="restricted"
                     self.skipped.append(name+" ／ 条件制約 "+str(exc))
@@ -479,6 +492,11 @@ class Batch:
                 self.label=name
                 break
             else:
+                if self.speed_only:
+                    best=self.adaptive.best_speed
+                    if not best or best["target_pps"]!=self.plan["sweep"]["top"]:
+                        raise Conflict("承認範囲上端の安定回転を確認できませんでした。")
+                    return self.finish(r,"段階昇速終了 ／ 承認範囲の上端まで2走確認。モーターの限界は未確定です。")
                 return self.finish(r,"自動計測終了")
         self.start(r)
 
@@ -505,10 +523,10 @@ class Batch:
                     # The drive has stopped. Only evaluate dependencies and saved data.
                     self.partial_report=True
                     self.coverage["03 微小移動"]="restricted"
-                    for number,test in enumerate(self.queue,4):
-                        label=f"{number:02} "+test["name"]
+                    for test in self.queue:
+                        label=f'{test["number"]:02} '+test["name"]
                         self.coverage[label]="restricted" if test["supported"] else "unsupported"
-                    self.skipped.append("03〜18 ／ 02Bの監視上限超過により運動試験を省略")
+                    self.skipped.append(("03・06・07・10" if self.speed_only else "03〜18")+" ／ 02Bの監視上限超過により運動試験を省略")
                     return self.finish(r,f"{self.label} 中断 ／ {h.message} ／ {h.stop}",True)
                 if r.state!="RESULT" or h.blocked or self.cancelled or h.cancelled:
                     return self.finish(r,f"{self.label} 中断 ／ {h.message} ／ {h.stop} {h.save_error}",True)

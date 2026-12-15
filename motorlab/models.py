@@ -121,7 +121,7 @@ def convert(value, resolution, quantity="position", inverse=False):
 
 def differences(base, observed, path=""):
     changes=[]
-    if not isinstance(observed,dict):
+    if path=="communication.pdo_mapping" or not isinstance(observed,dict):
         return changes
     if "value" in observed and "source" in observed:
         if observed["value"] is not None and observed["value"]!=base.get("value"):

@@ -6,7 +6,6 @@ import subprocess
 import time
 from copy import deepcopy
 
-from . import pdo_check
 from .models import MODELS, KEYS, field, lookup, record_scan, fingerprint, active_model
 
 SCANNER=MODELS.parent/"build"/"motorlab-scan"
@@ -24,6 +23,15 @@ def native_scan(device,model,deadline):
     data=json.loads(proc.stdout)
     if not isinstance(data,dict) or not isinstance(data.get("objects"),dict) or not isinstance(data.get("pdo_mapping"),list):
         raise ValueError("Cスキャンの出力が不完全です。")
+    # The PREOP layout is an observation. IgH configures the run layout separately.
+    mapping=data["pdo_mapping"]
+    if not mapping or any(not isinstance(p,dict) or type(p.get("sm")) is not int or
+            type(p.get("index")) is not int or p.get("direction") not in ("RxPdo","TxPdo") or
+            not isinstance(p.get("entries"),list) or not p["entries"] or any(
+                not isinstance(e,list) or len(e)!=3 or any(type(x) is not int for x in e) or
+                not (0<=e[0]<=65535 and 0<=e[1]<=255 and 0<e[2]<=255)
+                for e in p["entries"]) for p in mapping):
+        raise ValueError("CスキャンのPDOデータが空または不正です。")
     if data["model_hash"]!=fingerprint(model) or data["serial"]!=int(str(device["serial"]),0):
         raise ValueError("Cスキャンの機種定義または個体が一致しません。再ビルドと接続を確認してください。")
     return data
@@ -72,16 +80,6 @@ def read_details(tool,device,model,deadline,only=None,*,use_native=True):
     if native:
         comm["reader"]="IgH C"
         comm["pdo_mapping"]=field(native["pdo_mapping"],"SM id, PDO index, entries [index, subindex, bit]","scanned")
-        expected=model["communication"]["pdo_mapping"]["value"]
-        if not pdo_check.matches(expected,native["pdo_mapping"]):
-            # A diagnostic second source is never permission to operate.
-            output=read("pdos")
-            raw_text=output.decode(errors="replace") if output else ""
-            check=pdo_check.diagnose(expected,native["pdo_mapping"],parse_pdos(raw_text))
-            check.update(cli_raw=raw_text,cli_errors=errors)
-            device["pdo_check"]=check
-            device["read_errors"]=["実機PDOが機種モデルと一致しません。"+check["diagnosis"]]
-            return details
     raw=read("pdos") if only is None and not native else None
     if raw:
         text=raw.decode(errors="replace")
@@ -182,9 +180,6 @@ def inventory(root,report,label="",*,verify=None):
         if details and "sdo_objects" not in details.get("communication",{}):
             report.update(ok=False,code="SCAN",message=" ／ ".join(device["read_errors"]),
                           hint="機器確認を中止しました。停止状態で接続とスキャン結果を確認してください。")
-            if device.get("pdo_check"):
-                report.update(pdo_check=device["pdo_check"],
-                              hint="下の差分を確認してください。運転は開始できません。診断JSONに両方のPDOを保存できます。")
             continue
         tag=label if len(report["devices"])==1 else ""
         # The second read verifies the immutable scan. Avoid a phantom new

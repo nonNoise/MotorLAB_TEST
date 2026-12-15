@@ -243,10 +243,6 @@ function diagnostics(d){
   return `<details ${d.ok?'':'open'}><summary>${d.ok?'スキャン詳細・リミット・診断JSON':'機器の確認が必要です'}</summary><div class="diagnosis ${d.ok?'passed':'failed'}">
     <strong>${d.ok?'確認済み':'00で停止'} [${esc(d.code)}] ${esc(d.message)}</strong>
     <p>${esc(d.hint||'')}</p>
-    ${d.pdo_check?`<div class="report-table-wrap"><table class="report-overview-table">
-      <thead><tr><th>相違箇所</th><th>機種モデル</th><th>IgH C</th><th>IgH CLI 再読取</th></tr></thead>
-      <tbody>${d.pdo_check.differences.map(row=>`<tr><td>${esc(row.item)}</td><td>${esc(row.expected)}</td><td>${esc(row.native)}</td><td>${esc(row.cli)}</td></tr>`).join('')}</tbody>
-      </table></div><details><summary>PDO 全項目と再読取ログ</summary><pre>${esc(JSON.stringify(d.pdo_check,null,2))}</pre></details>`:''}
     <div>設定　${esc(d.profile)} ／ 検出 ${d.devices.length} 台</div>
     <div class="report-table-wrap"><table><thead><tr><th>照合</th><th>Vendor ID</th><th>Product Code</th><th>Revision</th><th>AL / Flag</th></tr></thead>
     <tbody><tr><td>期待値</td>${cells(expected)}<td>PREOP 等 / +</td></tr>

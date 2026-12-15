@@ -595,3 +595,75 @@ def test_registered_feedback_with_quantized_probe_reaches_03(rig):
     assert h.meta["effective_limits"]["command_velocity_pps"]==12
     assert h.meta["effective_limits"]["max_following_pulses"]==3
     h.reader.join()
+
+
+def manual_ready(b,monkeypatch):
+    from motorlab import automatic
+    monkeypatch.setattr(automatic,"probe_igh",workbench.probe_igh)
+    b.act("auto_start",auto_token=b.r.auto_offer["token"],fixture_confirmed=True,
+          limits_confirmed=True,manual_probe=True)
+    for _ in range(6):
+        b.tick()
+    assert b.r.automatic.turn_phase=="ready" and b.calls==[0,1]
+
+
+def test_manual_trace_requires_release_and_new_scan(rig,monkeypatch):
+    from motorlab import handturn
+    from motorlab.models import field
+    b=rig
+    manual_ready(b,monkeypatch)
+    with pytest.raises(Conflict):
+        b.act("manual_begin")
+    positions=iter([0,10000])
+    monkeypatch.setattr(handturn,"read_point",lambda report:dict(position=field(next(positions),"pulse","scanned")))
+    values=iter([0,2,5,8])
+    monkeypatch.setattr(handturn,"reader",lambda report:(
+        lambda idx,dtype:next(values,10) if idx=="6064" else 625,lambda:33))
+    b.act("manual_begin",manual_confirmed=True)
+    batch=b.r.automatic
+    for _ in range(100):
+        if len(batch.trace.rows)>=3:
+            break
+        time.sleep(.01)
+    b.tick()
+    assert batch.view()["manual_live"]["speed"]==625
+    with pytest.raises(Conflict):
+        b.act("manual_end")
+    b.act("manual_end",manual_confirmed=True)
+    assert not batch.active and batch.termination=="manual_measured",batch.message
+    folder=b.r.root/batch.id
+    result=json.loads((folder/"handturn.json").read_text(encoding="utf8"))
+    assert result["turn"]["feedback_per_turn"]["value"]==10000
+    assert result["peak_abs_pps"]==625 and result["observed_min_delta_pulse"]==2
+    assert (folder/"handturn.csv").is_file() and "02A 手回し測定" in (folder/"report.html").read_text(encoding="utf8")
+    assert b.calls==[0,1]
+    with pytest.raises(Conflict):
+        b.act("auto_start")
+    b.act("setup_reset")
+    b.act("discover")
+    assert b.r.auto_offer["motion"]["max_velocity_pps"]==12
+
+
+@pytest.mark.parametrize("scenario",["lost","cancel","enabled"])
+def test_manual_interrupted_no_restart(rig,monkeypatch,scenario):
+    from motorlab import handturn
+    manual_ready(rig,monkeypatch)
+    r=rig.r
+    monkeypatch.setattr(handturn,"read_point",lambda report:dict(position=dict(value=0)))
+    def check():
+        if scenario=="enabled":
+            raise Conflict("運転許可OFF未確認")
+        return 33
+    monkeypatch.setattr(handturn,"reader",lambda report:(lambda idx,dtype:0,check))
+    rig.act("manual_begin",manual_confirmed=True)
+    trace=r.automatic.trace
+    if scenario=="lost":
+        r.last_seen-=5
+        r.tick()
+    elif scenario=="cancel":
+        rig.act("auto_stop")
+    else:
+        trace.worker.join(1)
+        rig.tick()
+    assert not trace.worker.is_alive() and r.state=="ABORTED"
+    assert not r.automatic.active and rig.calls==[0,1]

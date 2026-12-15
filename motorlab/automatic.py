@@ -5,12 +5,13 @@ import time
 import uuid
 from datetime import datetime, timezone
 from .characterize import choices, SHAPES
-from .hardware import COMMAND_MIN, COMMAND_MAX, LIMIT_KEYS
+from .hardware import COMMAND_MIN, COMMAND_MAX, LIMIT_KEYS, identity
 from .runner import Conflict, write_json
 from .adaptive import Adaptive, SPEED_STAGES, speed_rates, sweep_offer
 from .fixtures import check_limits, registry
 from .models import asset_folder
-from . import batch_report
+from . import batch_report, handturn
+from .commissioning import probe_igh
 
 
 def motor_velocity(scan,ref,rev):
@@ -194,6 +195,9 @@ class Batch:
         self.status="NOT_VALIDATED"
         self.adaptive=Adaptive(plan.get("sweep"))
         self.normal_profile=None
+        self.turn_phase=None
+        self.trace=None
+        self.manual_result=None
         self.probing=False
         self.coarse=None
         self.speed_guard=None
@@ -219,8 +223,12 @@ class Batch:
         nxt=("02 保持" if self.step==1 else "03 微小移動") if self.step<3 else (
             self.queue[0]["name"] if self.queue else "結果保存")
         if self.step==2 and not self.probing:
-            nxt="02B 粗チェック"
-        return dict(id=self.id,active=self.active,message=self.message,label=self.label,coarse=self.coarse,
+            nxt="02A 手回し" if self.plan.get("manual_probe") else "02B 粗チェック"
+        if self.turn_phase:
+            nxt="00 再スキャン"
+        return dict(turn_phase=self.turn_phase,manual_result=self.manual_result,
+                    manual_live=self.trace.live() if self.trace else None,
+                    id=self.id,active=self.active,message=self.message,label=self.label,coarse=self.coarse,
                     coverage=self.coverage.copy(),termination=self.termination,
                     motion_block_reason=self.plan.get("reason") if not self.plan["motion"] else None,
                     guidance=self.plan.get("guidance"),
@@ -260,6 +268,13 @@ class Batch:
             self.normal_profile=None
 
     def finish(self,r,message,failed=False):
+        if self.trace:
+            trace,self.trace=self.trace,None
+            try:
+                trace.close(r.root/self.id)
+            except OSError as exc:
+                message+=f" ／ 手回し波形保存失敗 {exc}"
+        self.turn_phase=None
         self.restore_profile(r.hw)
         if failed and self.step==10 and not self.adaptive.speed_end:
             self.adaptive.speed_end=message
@@ -268,6 +283,8 @@ class Batch:
         self.termination="interrupted" if failed else "communication_only" if not self.plan["motion"] else (
             "validated" if self.status=="VALIDATED" and not self.missing()
             else "model_incomplete")
+        if self.manual_result and not failed:
+            self.termination="manual_measured"
         self.completed=not failed
         self.active=False
         self.message=message
@@ -280,6 +297,38 @@ class Batch:
             r.state="ABORTED"
             self.partial_report=False
             self.message+=f" ／ 一覧保存失敗 {exc}"
+
+    def manual_action(self,r,action):
+        if (self.turn_phase,action) not in (("ready","manual_begin"),("recording","manual_end")):
+            raise Conflict("手回しの順序を確認してください。")
+        try:
+            if self.trace:
+                trace,self.trace=self.trace,None
+                trace.close(r.root/self.id)
+                if trace.error:
+                    raise Conflict(trace.error)
+            report=probe_igh()
+            if not report.get("ok") or identity(report)!=identity(r.discovery):
+                raise Conflict("接続変更または機器未確認")
+            point=handturn.read_point(report)
+            if action=="manual_begin":
+                self.trace=handturn.Trace(report,point)
+                self.turn_phase="recording"
+                self.message="02A 手回し記録中"
+                r.revision=uuid.uuid4().hex
+                r.last_seen=time.monotonic()
+                return
+            ref=r.discovery["inventory"][0]
+            if len(trace.rows)<2 or not any(row[1]!=trace.rows[0][1] for row in trace.rows):
+                raise Conflict("手回し中の位置変化を記録できませんでした。")
+            record=handturn.finish(r.root,ref,trace.start,point)
+            result=handturn.analyze(trace.rows,record,self.plan["resolution"]["encoder_per_rev"]["value"])
+            write_json(r.root/self.id/"handturn.json",result)
+            self.manual_result=result
+            self.coverage[self.label]="measured"
+            self.finish(r,"02A 手回し測定終了。新しい位置で再スキャンと範囲確認が必要です。")
+        except (Conflict,OSError,ValueError,KeyError) as exc:
+            self.finish(r,f"02A 手回し中断 ／ {exc}",True)
 
     def cancel(self,r):
         self.cancelled=True
@@ -342,6 +391,15 @@ class Batch:
         elif h.kind==1:
             if not h.hold_result or h.hold_result["position"]!=p["center"] or h.hold_result["span"]:
                 raise Conflict("保持中に位置が変化したため移動を中止しました。")
+            if self.plan.get("manual_probe"):
+                self.turn_phase="ready"
+                self.label="02A 手回し"
+                self.coverage[self.label]="waiting"
+                self.conditions=None
+                self.message="手回し前の動力隔離を確認してください"
+                r.revision=uuid.uuid4().hex
+                self.save(r)
+                return
             self.adaptive.reason="静止・保持ノイズと指令・エンコーダ分解能に基づく微小移動"
             h.passed=1
             h.kind=2
@@ -474,6 +532,11 @@ class Batch:
                 self.due=time.monotonic()+.4
             elif time.monotonic()-r.last_seen>1:
                 self.finish(r,"画面の通信断により中断",True)
+            elif self.turn_phase:
+                if self.trace and self.trace.error:
+                    self.finish(r,"02A 手回し中断 ／ "+self.trace.error,True)
+                elif time.monotonic()>=self.adaptive.deadline:
+                    self.finish(r,"02A 待機時間超過",True)
             elif time.monotonic()>=self.due:
                 self.advance(r)
         except (Conflict,OSError,ValueError,KeyError,TypeError) as exc:

@@ -92,6 +92,7 @@ class Action(BaseModel):
     isolation_confirmed: bool = Field(default=False,strict=True)
     limits_confirmed: bool = Field(default=False,strict=True)
     auto_token: str | None = None
+    manual_probe: bool = Field(default=False,strict=True)
     manual_confirmed: bool = Field(default=False,strict=True)
     experiment: dict | None = None
     asset_id: str = Field(default="",pattern=r"^[A-Za-z0-9_-]{0,48}$")
@@ -149,7 +150,7 @@ def live_frame(client, run, after, previous):
         if hw:
             batch = [[x[0], x[1]/1e9, x[2], x[3], x[2]-x[3]] for x in batch]
         s = runner.snapshot(client)
-        key = (s["revision"], runner.state, current, len(runner.acks), s["can_control"],
+        key = (s["revision"], ((s.get("automatic") or {}).get("manual_live") or {}).get("count"), runner.state, current, len(runner.acks), s["can_control"],
                s.get("hardware", {}).get("problem"), hw.message if hw else None, s.get("igh", {}).get("available"))
         frame = dict(run=current, start=start, total=total, rows=batch,
                      running=runner.state=="RUNNING", last=rows[total-1] if hw and total else None)
@@ -225,7 +226,7 @@ def scan_file(scan_id: str):
 @app.get("/api/runs/{run_id}/{filename}")
 def saved(run_id: str, filename: str):
     if re.fullmatch(r"AUTO-[0-9a-f]{32}",run_id) and filename in (
-            "report.html","summary.json","result.json","Preliminary_Model.json","Fixture_Model.json",
+            "handturn.csv","handturn.json","report.html","summary.json","result.json","Preliminary_Model.json","Fixture_Model.json",
             "operating_envelope.json","identified_model.json","validation.json"):
         file=runner.root/run_id/filename
         if file.is_file():

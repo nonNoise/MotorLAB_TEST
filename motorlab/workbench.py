@@ -27,6 +27,12 @@ class WorkbenchRunner(DemoRunner):
     def action(self, client, action, payload):
         with self.lock:
             if self.automatic and self.automatic.active:
+                if action in ("manual_begin","manual_end"):
+                    if (client!=self.owner or payload.get("revision")!=self.revision or
+                            payload.get("manual_confirmed") is not True or time.monotonic()-self.last_seen>1):
+                        raise Conflict("手回しの画面と確認条件を確認してください。")
+                    self.automatic.manual_action(self,action)
+                    return self.snapshot(client)
                 if client!=self.owner or action not in ("auto_stop","stop"):
                     raise Conflict("自動計測中は停止のみ操作できます。")
                 self.automatic.cancel(self)
@@ -43,6 +49,10 @@ class WorkbenchRunner(DemoRunner):
                 if not plan or payload.get("auto_token")!=plan["token"] or not self.preview or self.setup_complete:
                     raise Conflict("再スキャンして計測範囲を確認してください。")
                 confirm(plan,payload)
+                if payload.get("manual_probe"):
+                    if plan["fixture"] or not plan["motion"]:
+                        raise Conflict("02Aは無負荷で保持可能な場合のみ選択できます。")
+                    plan=dict(plan,manual_probe=True)
                 base=self.preview.base_profile
                 self.action(client,"setup_confirm",payload)
                 if not self.hw or self.hw.base_profile!=base or not self.hw.ref or self.hw.ref["scan"]!=plan["scan"]:

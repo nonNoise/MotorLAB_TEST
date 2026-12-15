@@ -356,6 +356,8 @@ function renderCommissioning(s){
     $('auto-plan').classList.toggle('communication-only',!m);
     if($('auto-plan').dataset.token!==plan.token){
       $('auto-plan').dataset.token=plan.token;
+      $('manual-probe').checked=false;
+      $('manual-option').hidden=!m||!!plan.fixture;
       $('physical-ok').checked=$('isolation-ok').checked=$('feedback-ok').checked=$('sweep-ok').checked=false;
     }
     $('sweep-row').hidden=!plan.sweep;
@@ -376,7 +378,7 @@ function renderCommissioning(s){
       ${!plan.feedback_peak_pps?`<p><strong>02B以降の瞬時速度も指令と同じ上限です。</strong> 短い速度ピークでも停止します。設備の許容値が確認できている場合は、登録治具を選ぶか <button type="button" class="button secondary" id="review-feedback">瞬時速度の設定を開く</button> から入力し、再スキャンしてください。工程10の拡張は不要です。</p>`:''}
       <p>工程10は最大 ${plan.speed_ceiling_rpm.toFixed(5)} rpm、各段階2走。${plan.explore&&!sweep?'拡張条件がないため通常の微小移動範囲で測定します。':''}</p>
       ${sweep?`<p>工程10専用　指令上限 ${sweep.top} pulse/s ／ 移動上限 ${sweep.travel} pulse/走 ／ 加減速上限 ${sweep.accel} pulse/s² ／ 最大${sweep.stages}段階 ／ ±${(m.budget/m.pulses_per_rev).toFixed(4)} 回転。前後静止区間は通常指令上限と各段階の指令速度の大きい方で監視。制約　${esc(sweep.constraint)}</p>`:''}
-      <details><summary>計測順序と判定条件</summary><p>01 通信 → 02 保持 → 02B 粗チェック → 03 微小移動 → 04〜18 対応試験・同定。速度差10%以内、独立検証 R² 0.90 以上。追加は最大5点、次の計測開始は20分以内。</p></details>
+      <details><summary>計測順序と判定条件</summary><p>01 通信 → 02 保持 →（任意の02Aは手回し後に00へ）→ 02B 粗チェック → 03 微小移動 → 04〜18 対応試験・同定。速度差10%以内、独立検証 R² 0.90 以上。追加は最大5点、次の計測開始は20分以内。</p></details>
       <p><strong>正逆に動き、励磁と停止を繰り返します。</strong> 設備の許容範囲を確認できない場合は開始しないでください。画面を開いたまま監視してください。</p>`:
       esc(plan.reason+' '+(plan.guidance||'条件を確認し、変更後に再スキャンしてください。'));
     const reviewFeedback=$('review-feedback');
@@ -385,7 +387,7 @@ function renderCommissioning(s){
       $('feedback-rpm').focus();
     };
     $('auto-start').textContent=m?'表示範囲を設備と照合し承認・OK → AUTO 計測開始':'01だけ実行して終了（励磁なし）';
-    $('auto-start').onclick=()=>action('auto_start',{auto_token:plan.token,sweep_confirmed:$('sweep-ok').checked,feedback_confirmed:$('feedback-ok').checked,fixture_confirmed:$('physical-ok').checked,isolation_confirmed:$('isolation-ok').checked,limits_confirmed:!!m});
+    $('auto-start').onclick=()=>action('auto_start',{manual_probe:$('manual-probe').checked,auto_token:plan.token,sweep_confirmed:$('sweep-ok').checked,feedback_confirmed:$('feedback-ok').checked,fixture_confirmed:$('physical-ok').checked,isolation_confirmed:$('isolation-ok').checked,limits_confirmed:!!m});
   }
   setupProfile(s,pending||!!s.turn_start);
   if(pending)$('backend-availability').textContent='選択したモードはまだ適用されていません。上の「モードを適用」を押してください。';
@@ -458,6 +460,19 @@ function renderHardware(s){
       panel.innerHTML=`<div class="auto-grid"><aside class="panel auto-controls">
         <div class="panel-title"><h3>${a.active?'計測中':failed?'中断':'計測結果'}</h3><span class="counter">AUTO</span></div>
         ${a.active?'<button class="button danger full" id="auto-stop">■　計測を停止</button>':''}
+        ${a.turn_phase?`<div class="hold-baseline">
+          ${a.turn_phase==='ready'?`<p>まだ軸に触れないでください。無負荷で動力を隔離し、再投入を防止してください。通信とエンコーダを維持できない場合は中止してください。</p>
+          <button id="manual-action" class="button primary full">動力隔離・停止確認 → 読取開始</button>`:
+          `<p>隔離を維持し、軸の目印を基準にゆっくり一方向に1回転してください。静止して手を離すまで動力は戻さないでください。</p>
+          <button id="manual-action" class="button primary full">1回転完了・静止・手を離した → 保存</button>`}
+          <p>手回し中は励磁指令を送りません。停止操作や通信断で測定を中止します。</p></div>`:''}
+        ${a.manual_result?`<div class="hold-baseline"><strong>02A 手回しの結果</strong>
+          <p>1回転 ${a.manual_result.turn.feedback_per_turn.value} pulse ／ スキャンとの差 ${a.manual_result.turn.difference.value} pulse</p>
+          <p>最小位置変化 ${a.manual_result.observed_min_delta_pulse} pulse ／ スキャン換算 ${a.manual_result.pulse_per_count} pulse/count</p>
+          <p>速度絶対値（ゼロ除外） ${a.manual_result.min_nonzero_pps??'未観測'} ～ ${a.manual_result.peak_abs_pps??'未観測'} pulse/s ／ 最大読取間隔 ${a.manual_result.max_interval_ms.toFixed(1)} ms</p>
+          <p>${esc(a.manual_result.note)}</p><a href="/api/runs/${a.id}/handturn.csv">手回し CSV</a> · <a href="/api/runs/${a.id}/handturn.json">解析 JSON</a>
+          <p>退避と設備の復旧を確認し、再スキャン後に新しい位置で範囲を承認してください。次回は02Aを外すと01・02の後に02Bへ進みます。</p>
+          <button id="manual-rescan" class="button secondary full">退避・復旧確認 → 00で再スキャン</button></div>`:''}
         ${partial?`<div role="status"><h2>02Bで運転停止 · 途中解析完了</h2><p>${esc(a.coarse.partial.summary)}</p>
           <p>${esc(a.skipped[0])}</p><a class="button secondary" href="/api/runs/${a.id}/report.html" target="_blank" rel="noopener">途中結果を見る ↗</a></div>`:''}
         ${failed?'<div class="auto-failure" role="alert">'+esc(a.message)+'</div>':'<h2>'+esc(a.message)+'</h2>'}
@@ -465,7 +480,7 @@ function renderHardware(s){
           <p>${esc(a.motion_block_reason)}</p><p>${esc(a.guidance||'工程00で条件を確認し、停止を確認してから再スキャンしてください。')}</p>
           <button class="button secondary" id="review-setup">工程00に戻って設定を確認</button></div>`:
         `<progress value="${a.completed?a.step:a.step-1}" max="18"></progress> 工程 ${a.step} / 18 · ${esc(a.fixture?.name||'無負荷')}`}
-        ${a.active?'<p>'+esc(params)+'　'+esc(a.decision)+'<br>次の予定　'+esc(next)+'</p>':''}
+        ${a.active&&!a.turn_phase?'<p>'+esc(params)+'　'+esc(a.decision)+'<br>次の予定　'+esc(next)+'</p>':''}
         <p>周期監視　${running?'Cエンジンへ要求中':esc(h.stop)} ／ 電流・温度・トルクは監視対象外</p>
         <p>${esc(a.label)} ${h.series?((h.series.index+1)+' / '+h.series.plans.length):''} · 保存済み ${a.history.length} 点</p>
         ${a.active?'':'<p id="auto-final">モデル検証　'+esc(({VALIDATED:'合格',REJECTED:'不合格'})[a.identification]||'未検証')+'<br><a href="/api/runs/'+a.id+'/summary.json">結果一覧 JSON ↓</a> · <a href="/api/runs/'+a.id+'/report.html" target="_blank" rel="noopener">レポート ↗</a></p>'}
@@ -501,7 +516,16 @@ function renderHardware(s){
           return `<p>${i+1}. <strong>${esc(item.label)}</strong>　位置変動 ${item.summary.span} pulse ／ 最大偏差 ${item.summary.error} pulse　${esc(item.analysis)}
             <a href="${url}samples.csv">CSV</a> · <a href="${url}result.json">JSON</a> · <a href="${url}identified_model.json">モデル</a></p>`;
         }).join('')}</details>`;
-      if(!running&&h.run_id&&h.count&&!h.save_error)showSavedWave(h.run_id);
+      if(a.turn_phase||a.manual_result){
+        $('hw-plot').innerHTML='<h2>02A　手回し測定</h2><p id="manual-readout"></p><div id="manual-graph"></div><p>6064h 位置・606Ch 速度 ／ SDO 逐次読取</p>';
+        const btn=$('manual-action')||$('manual-rescan');
+        btn.disabled=busy||!online||!s.can_control;
+        btn.onclick=async()=>{
+          if(a.turn_phase)return action(a.turn_phase==='ready'?'manual_begin':'manual_end',{manual_confirmed:true});
+          await action('setup_reset');
+          if(state.state==='COMMISSIONING'&&state.backend==='igh')await action('discover',{asset_id:s.discovery?.inventory?.[0]?.label||''});
+        };
+      }else if(!running&&h.run_id&&h.count&&!h.save_error)showSavedWave(h.run_id);
       else if(!running)$('hw-plot').textContent='記録波形はありません';
       if(limited){
         $('review-setup').disabled=busy||!online||!s.can_control;
@@ -511,6 +535,23 @@ function renderHardware(s){
         $('auto-stop').disabled=!s.can_control;
         $('auto-stop').onclick=()=>action('auto_stop');
       }
+    }
+    if(a.turn_phase||a.manual_result){
+      const live=a.manual_live;
+      const graph=$('manual-graph');
+      if(graph&&live?.points?.length&&graph.dataset.count!==String(live.count)){
+        graph.dataset.count=String(live.count);
+        Plotly.react(graph,[
+          {name:'位置差 (pulse)',x:live.points.map(p=>p[0]),y:live.points.map(p=>p[1]),mode:'lines+markers',line:{color:'#177668'}},
+          {name:'速度 (pulse/s)',x:live.points.map(p=>p[2]),y:live.points.map(p=>p[3]),yaxis:'y2',mode:'lines+markers',line:{color:'#bb631e'}}
+        ],{...layout(),height:250,margin:{l:55,r:58,t:10,b:40},showlegend:true,legend:{orientation:'h'},
+          xaxis:{title:{text:'経過時間 (s)'}},yaxis2:{overlaying:'y',side:'right',showgrid:false}},
+          {...chartConfig,displayModeBar:false});
+      }
+      $('manual-readout').textContent=live?.count?`位置差 ${live.delta} pulse ／ 速度 ${live.speed} pulse/s ／ ${live.count} 点`:a.manual_result?`記録 ${a.manual_result.count} 点`:'読取待ち';
+      $('axis-values').replaceChildren();
+      $('hw-data').textContent='手回しの値は運転上限に使用しません。';
+      return;
     }
     const row=h.last;
     $('axis-values').innerHTML=[['指令位置',row?.[2],'pulse'],['実位置',row?.[3],'pulse'],['実速度',row?.[4],'pulse/s'],['偏差',row?row[2]-row[3]:null,'pulse']].map(([name,v,unit])=>`<div class="metric"><div class="metric-label">${name}</div><div class="metric-value">${v??'—'}<small>${unit}</small></div></div>`).join('');

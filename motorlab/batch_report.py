@@ -24,7 +24,7 @@ def begin(root,folder,data):
 def preliminary(folder,data):
     rows=[x for x in data["history"] if int(x["label"][:2])<=11]
     write_json(folder/"Preliminary_Model.json",dict(reference=data["model_ref"],
-        minimum=data["minimum"],coarse=data["coarse"],speed_trials=data["speed_trials"],
+        manual_result=data.get("manual_result"),minimum=data["minimum"],coarse=data["coarse"],speed_trials=data["speed_trials"],
         best_speed=data["best_speed"],tracking_loss=data["tracking_loss"],
         speed_guard=data["speed_guard"],runs=[x["run"] for x in rows],
         metrics=[x["metrics"] for x in rows],units=dict(step="pulse",start="pulse/s",stable="pulse/s")))
@@ -65,6 +65,14 @@ def finish(root,folder,data):
                     f'<a href="{base}result.json">JSON</a></td></tr>')
     partial=(data["coarse"] or {}).get("partial")
     diagnostic=""
+    manual=data.get("manual_result")
+    if manual:
+        base="/api/runs/"+data["id"]+"/"
+        diagnostic=(f'<h2>02A 手回し測定</h2><p>1回転 {manual["turn"]["feedback_per_turn"]["value"]} pulse ／ '
+                    f'観測最小変化 {manual["observed_min_delta_pulse"]} pulse ／ '
+                    f'観測速度絶対最大 {manual["peak_abs_pps"] or "未観測"} pulse/s ／ {manual["count"]} 点</p>'
+                    f'<p>{escape(manual["note"])}</p><a href="{base}handturn.csv">CSV</a> · '
+                    f'<a href="{base}handturn.json">解析 JSON</a>')
     if partial:
         base="/api/runs/"+data["coarse"]["run_id"]+"/"
         diagnostic=(f'<h2>02B 中断時の解析（性能評価から除外）</h2><p>{escape(partial["summary"])}</p>'

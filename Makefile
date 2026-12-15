@@ -1,8 +1,13 @@
+.DEFAULT_GOAL := build/motorlabd
 IGH_PREFIX ?= /opt/etherlab
 CC ?= cc
 CFLAGS ?= -O2 -Wall -Wextra -Werror
 
-build/motorlabd: build/model_config.h native/daemon.c native/diagnostics.c native/drive_state.h native/supervisor.h native/tlc57e.c native/startup.c native/startup.h native/engine.h native/excitation.h native/stop_trace.h
+build/motorlab-scan: build/model_config.h native/scan.c
+	mkdir -p build
+	$(CC) $(CFLAGS) -Ibuild -I$(IGH_PREFIX)/include native/scan.c -L$(IGH_PREFIX)/lib -Wl,-rpath,$(IGH_PREFIX)/lib -lethercat -ljansson -o $@
+
+build/motorlabd: build/motorlab-scan build/model_config.h native/daemon.c native/diagnostics.c native/drive_state.h native/supervisor.h native/tlc57e.c native/startup.c native/startup.h native/engine.h native/excitation.h native/stop_trace.h
 	mkdir -p build
 	$(CC) $(CFLAGS) -Ibuild -I$(IGH_PREFIX)/include native/daemon.c native/diagnostics.c native/tlc57e.c native/startup.c -L$(IGH_PREFIX)/lib -Wl,-rpath,$(IGH_PREFIX)/lib -lethercat -ljansson -lm -o $@
 
@@ -10,7 +15,7 @@ build/mockd: build/model_config.h native/daemon.c native/diagnostics.c native/dr
 	mkdir -p build
 	$(CC) $(CFLAGS) -Ibuild -DMOCK_ENGINE native/daemon.c native/diagnostics.c native/mock.c -ljansson -lm -o $@
 
-build/model_config.h: models/active.json $(wildcard models/*_Model.json) scripts/model_header.py motorlab/models.py
+build/model_config.h: models/cia402_limits.json models/active.json $(wildcard models/*_Model.json) scripts/model_header.py motorlab/models.py
 	python3 -m scripts.model_header
 
 .PHONY: check

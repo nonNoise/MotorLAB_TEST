@@ -10,6 +10,7 @@ from .runner import Conflict, write_json
 from .adaptive import Adaptive, SPEED_STAGES, speed_rates, sweep_offer
 from .fixtures import check_limits, registry
 from .models import asset_folder
+from . import batch_report
 
 
 def motor_velocity(scan,ref,rev):
@@ -205,6 +206,10 @@ class Batch:
                            at=datetime.now(timezone.utc).isoformat(),batch=self.id,plan=plan)
         r.events=[self.approval]
 
+    def missing(self):
+        second=(self.required.get("validation") or {}).get("selected")=="second_order"
+        return [k for k,v in self.required.items() if v is None and not (second and k=="time_constant")]
+
     def view(self):
         nxt=("02 保持" if self.step==1 else "03 微小移動") if self.step<3 else (
             self.queue[0]["name"] if self.queue else "結果保存")
@@ -224,7 +229,7 @@ class Batch:
                     motor_velocity=self.plan["motor_velocity"],
                     tracking_loss=self.adaptive.tracking_loss,speed_guard=self.speed_guard,motor_max_rpm=None,
                     measured_peaks=self.adaptive.observed.copy(),extra=self.adaptive.extra,
-                    required=self.required,missing=[k for k,v in self.required.items() if v is None],
+                    required=self.required,missing=self.missing(),
                     fixture=self.plan["fixture"],
                     history=self.history.copy(),skipped=self.skipped.copy(),identification=self.status)
 
@@ -232,8 +237,14 @@ class Batch:
         folder=r.root/self.id
         folder.mkdir(exist_ok=True)
         data=dict(self.view(),approval=self.approval,model_ref=r.hw.ref,measurement_scope="current_batch")
+        first=not (folder/"summary.json").exists()
         write_json(folder/"summary.json",data)
+        if first:
+            batch_report.begin(r.root,folder,data)
+        if self.active and self.step>=12 and not (folder/"Preliminary_Model.json").exists():
+            batch_report.preliminary(folder,data)
         if not self.active:
+            batch_report.finish(r.root,folder,data)
             archive=asset_folder(r.root,r.hw.ref)/"automatic"
             archive.mkdir(exist_ok=True)
             write_json(archive/(self.id+".json"),data)
@@ -250,7 +261,7 @@ class Batch:
         if failed:
             self.coverage[self.label]="interrupted"
         self.termination="interrupted" if failed else "communication_only" if not self.plan["motion"] else (
-            "validated" if self.status=="VALIDATED" and all(x is not None for x in self.required.values())
+            "validated" if self.status=="VALIDATED" and not self.missing()
             else "model_incomplete")
         self.completed=not failed
         self.active=False
@@ -259,7 +270,7 @@ class Batch:
         r.revision=uuid.uuid4().hex
         try:
             self.save(r)
-        except OSError as exc:
+        except (OSError,ValueError,KeyError) as exc:
             self.completed=False
             r.state="ABORTED"
             self.message+=f" ／ 一覧保存失敗 {exc}"

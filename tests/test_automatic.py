@@ -91,6 +91,11 @@ def test_auto_all_and_fresh_batch(rig,monkeypatch):
         b.tick()
     result=json.loads((r.root/r.automatic.id/"summary.json").read_text(encoding="utf8"))
     assert result["completed"],result["message"]
+    folder=r.root/r.automatic.id
+    for filename in ("TLC57-E_Model","Preliminary_Model","Fixture_Model","operating_envelope",
+                     "result","identified_model","validation"):
+        assert json.loads((folder/(filename+".json")).read_text(encoding="utf8"))
+    assert result["history"][0]["run"] in (folder/"report.html").read_text(encoding="utf8")
     assert b.calls[:4]==[0,1,2,2]
     assert result["coarse"]["passed"]
     assert result["coarse"]["integral_pulse"]==3

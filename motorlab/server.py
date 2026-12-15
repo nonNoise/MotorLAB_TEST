@@ -224,10 +224,15 @@ def scan_file(scan_id: str):
 
 @app.get("/api/runs/{run_id}/{filename}")
 def saved(run_id: str, filename: str):
-    if filename=="summary.json" and re.fullmatch(r"AUTO-[0-9a-f]{32}",run_id):
+    if re.fullmatch(r"AUTO-[0-9a-f]{32}",run_id) and filename in (
+            "report.html","summary.json","result.json","Preliminary_Model.json","Fixture_Model.json",
+            "operating_envelope.json","identified_model.json","validation.json"):
         file=runner.root/run_id/filename
         if file.is_file():
-            return FileResponse(file,filename=run_id+".json")
+            if filename=="report.html":
+                return FileResponse(file,media_type="text/html",headers={"Content-Security-Policy":
+                    "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"})
+            return FileResponse(file,filename=run_id+"-"+filename)
     if not re.fullmatch(r"(?:DEMO|IGH)-[0-9a-f]{32}", run_id) or filename not in ("samples.csv", "stop_trace.csv", "result.json", "manifest.json", "merged_model.json", "identified_model.json"):
         raise HTTPException(404)
     file = runner.root / run_id / filename

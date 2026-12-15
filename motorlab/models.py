@@ -196,6 +196,10 @@ def record_scan(root, device, *, bus="ethercat", label="", details=None):
              differences=diff,template_sha256=fingerprint(model))
     path=folder/asset/"scans"/(scan+".json")
     save_new(path,dict(model=current,device=device,reference=ref))
+    name=current["identity"]["name"]["value"] or key
+    slug=re.sub(r"[^A-Za-z0-9_-]","_",name)[:64] or "Motor"
+    ref["model_file"]=slug+"_Model.json"
+    save_new(path.parent/scan/ref["model_file"],current)
     return ref
 
 

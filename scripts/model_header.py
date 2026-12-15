@@ -1,5 +1,6 @@
 """Generate configuration constants only. The real-time loop never parses JSON."""
 import re
+import json
 from pathlib import Path
 
 from motorlab.models import active_model, fingerprint, model_ids
@@ -26,7 +27,13 @@ def header(m):
     lines=["#pragma once",f'#define PROFILE_ID "{profile}"',f'#define MODEL_HASH "{fingerprint(m)}"']
     lines.extend(f"#define {k} {v}U" if k in ("VENDOR","PRODUCT","MODEL_REVISION") else
                  f"#define {k} {v}LL" if k=="PERIOD" else f"#define {k} {v}" for k,v in defines.items())
-    lines+=["#ifdef MODEL_PDO_TABLES"]
+    optional=json.loads((Path(__file__).resolve().parents[1]/"models/cia402_limits.json").read_text(encoding="utf8"))
+    keys=dict.fromkeys([*comm["sdo_objects"],"6064:00",*optional])
+    if any(not re.fullmatch(r"[0-9A-Fa-f]{4}:[0-9A-Fa-f]{2}",k) for k in keys):
+        raise ValueError("invalid scan address")
+    lines+=["#ifdef MODEL_SCAN_TABLE","static const unsigned short scan_table[][2]={"+
+            ",".join("{0x"+k[:4]+",0x"+k[-2:]+"}" for k in keys)+"};","#endif",
+            "#ifdef MODEL_PDO_TABLES"]
     mapping=comm["pdo_mapping"]["value"]
     if len(mapping)!=2:
         raise ValueError("one RxPDO and one TxPDO required")

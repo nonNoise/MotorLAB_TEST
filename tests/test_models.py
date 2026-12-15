@@ -162,3 +162,31 @@ def test_scan_does_not_inherit_old_measurements(tmp_path,monkeypatch):
     assert m["data_provenance"]["observed_serial"]["value"]==123
     assert m["data_provenance"]["source_flag"]=="+"
     assert model["resolution"]["command_per_rev"]["value"]==5000
+
+
+def test_native_inventory_without_dictionary(monkeypatch,tmp_path):
+    from motorlab import inventory
+    from motorlab.models import fingerprint
+    m=active_model()
+    scanner=tmp_path/"motorlab-scan"
+    scanner.touch()
+    monkeypatch.setattr(inventory,"SCANNER",scanner)
+    data=dict(model_hash=fingerprint(m),serial=0,pdo_mapping=m["communication"]["pdo_mapping"]["value"],
+              objects={"2302:00":{"hex":"1027"},"230C:00":{"hex":"a00f"},
+                       "6064:00":{"hex":"feffffff"},"6080:00":{"abort":0x06020000}})
+    def invoke(args,**kw):
+        assert args==[str(scanner)]
+        return SimpleNamespace(returncode=0,stdout=json.dumps(data).encode())
+    monkeypatch.setattr(inventory.subprocess,"run",invoke)
+    dev=dict(DEVICE,sdo_info=False,coe=True)
+    details=read_details(str(tmp_path/"ethercat"),dev,m,time.monotonic()+5)
+    assert details["resolution"]["command_per_rev"]["value"]==10000
+    assert details["resolution"]["encoder_per_rev"]["value"]==4000
+    comm=details["communication"]
+    assert comm["reader"]=="IgH C" and comm["sdo_objects"]["6064:00"]["value"]==-2
+    assert comm["sdo_objects"]["6080:00"]["value"] is None
+    assert any("06020000" in msg for msg in dev["read_errors"])
+    data["pdo_mapping"]=[]
+    report=dict(devices=[dev],exit_code=0,executable=str(tmp_path/"ethercat"))
+    assert inventory.inventory(tmp_path,report)==[]
+    assert report["code"]=="SCAN" and "PDO" in report["message"]

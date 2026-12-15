@@ -6,7 +6,27 @@ import subprocess
 import time
 from copy import deepcopy
 
-from .models import MODELS, KEYS, field, lookup, record_scan
+from .models import MODELS, KEYS, field, lookup, record_scan, fingerprint, active_model
+
+SCANNER=MODELS.parent/"build"/"motorlab-scan"
+
+
+def native_scan(device,model,deadline):
+    if (not SCANNER.is_file() or not model or device.get("state")!="PREOP" or
+            device.get("flag")!="+" or device.get("coe") is False or
+            device["master"]!=0 or device["position"]!=0 or fingerprint(model)!=fingerprint(active_model())):
+        return None
+    proc=subprocess.run([str(SCANNER)],capture_output=True,timeout=max(.01,deadline-time.monotonic()))
+    if proc.returncode:
+        reason={1:"Master 0 の権限",2:"機種・PREOP・接続",3:"PDO読取",4:"スキャン中の接続変化",5:"出力"}.get(proc.returncode,"実行環境")
+        raise ValueError(f"Cスキャン失敗 exit={proc.returncode} ／ {reason}を確認してください。")
+    data=json.loads(proc.stdout)
+    if not isinstance(data,dict) or not isinstance(data.get("objects"),dict) or not isinstance(data.get("pdo_mapping"),list):
+        raise ValueError("Cスキャンの出力が不完全です。")
+    if data["model_hash"]!=fingerprint(model) or data["serial"]!=int(str(device["serial"]),0):
+        raise ValueError("Cスキャンの機種定義または個体が一致しません。再ビルドと接続を確認してください。")
+    return data
+
 
 
 def parse_pdos(raw):
@@ -23,7 +43,7 @@ def parse_pdos(raw):
     return result if result and all(x["entries"] and x["sm"] is not None for x in result) else None
 
 
-def read_details(tool,device,model,deadline,only=None):
+def read_details(tool,device,model,deadline,only=None,*,use_native=True):
     errors=[]
     def read(cmd,*extra):
         remaining=deadline-time.monotonic()
@@ -43,7 +63,18 @@ def read_details(tool,device,model,deadline,only=None):
 
     comm={}
     details={"communication":comm}
-    raw=read("pdos") if only is None else None
+    try:
+        native=native_scan(device,model,deadline) if use_native and only is None and os.path.isabs(tool) else None
+    except (OSError,ValueError,KeyError,TypeError,subprocess.TimeoutExpired) as exc:
+        device["read_errors"]=[str(exc)]
+        return details
+    if native:
+        comm["reader"]="IgH C"
+        comm["pdo_mapping"]=field(native["pdo_mapping"],"SM id, PDO index, entries [index, subindex, bit]","scanned")
+        if native["pdo_mapping"]!=model["communication"]["pdo_mapping"]["value"]:
+            device["read_errors"]=["実機PDOが機種モデルと一致しません。"]
+            return details
+    raw=read("pdos") if only is None and not native else None
     if raw:
         text=raw.decode(errors="replace")
         comm["pdo_raw"]=field(text,None,"scanned")
@@ -77,10 +108,24 @@ def read_details(tool,device,model,deadline,only=None):
             index,sub=address.split(":")
             dtype=entry.get("datatype")
             typed=dtype in {"int8","uint8","int16","uint16","int32","uint32"}
-            data=read("upload","-t",dtype if typed else "octet_string","0x"+index,"0x"+sub)
-            if data is None:
-                continue
-            entry.update(raw=data.hex(),raw_format="hex of IgH CLI stdout",raw_source="scanned")
+            if native:
+                obj=native["objects"].get(address.upper(),{})
+                if "hex" not in obj:
+                    errors.append(f"{address} SDO upload abort=0x{obj.get('abort',0):08x}")
+                    continue
+                data=bytes.fromhex(obj["hex"])
+                entry.update(raw=obj["hex"],raw_format="hex of EtherCAT little-endian bytes",raw_source="scanned")
+                if not typed:
+                    continue
+                if len(data)*8!=int(dtype.split("int")[1]):
+                    errors.append(f"{address} サイズ不一致")
+                    continue
+                data=str(int.from_bytes(data,"little",signed=dtype.startswith("int"))).encode()
+            else:
+                data=read("upload","-t",dtype if typed else "octet_string","0x"+index,"0x"+sub)
+                if data is None:
+                    continue
+                entry.update(raw=data.hex(),raw_format="hex of IgH CLI stdout",raw_source="scanned")
             if not typed:
                 continue
             text=data.decode(errors="replace").strip()
@@ -125,7 +170,10 @@ def inventory(root,report,label="",*,verify=None):
             continue
         details={}
         if report.get("executable") and report.get("exit_code")==0:
-            details=read_details(report["executable"],device,model,deadline)
+            details=read_details(report["executable"],device,model,deadline,use_native=len(report["devices"])==1)
+        if details and "sdo_objects" not in details.get("communication",{}):
+            report.update(ok=False,code="SCAN",message=" ／ ".join(device["read_errors"]))
+            continue
         tag=label if len(report["devices"])==1 else ""
         # The second read verifies the immutable scan. Avoid a phantom new
         # anonymous device when the exact settings and model still match.

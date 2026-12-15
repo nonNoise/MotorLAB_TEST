@@ -17,9 +17,10 @@
     <div class="demo-notice"><span>DEMO</span> 画面・操作確認用の合成データです。実機の性能値・運転条件ではありません。</div>
     <p class="tiny" id="stream-status">WebSocket 接続中…</p>
     <div id="error" class="error" role="alert" hidden></div>
-    <section class="panel commissioning-panel">
-      <div class="panel-title"><h2>00 · EtherCATセットアップ・機器確認</h2><span id="setup-status"></span></div>
-      <div class="backend-controls"><label>実行モード <select id="backend"><option value="demo">デモ（模擬TLC57E）</option><option value="igh">EtherCAT / IgH（CM4）</option></select></label><button id="apply-backend" class="button secondary">モードを適用・00から開始</button></div>
+    <section class="panel commissioning-panel" id="setup-card">
+      <div class="connection-options">
+      <div class="panel-title"><h2>接続・準備</h2><span id="setup-status"></span></div>
+      <div class="backend-controls"><label>実行モード <select id="backend"><option value="demo">デモ（模擬TLC57E）</option><option value="igh">EtherCAT / IgH（CM4）</option></select></label><button id="apply-backend" class="button secondary">モードを切り替える</button></div>
       <p>切り替えると現在の工程・調整OKをリセットします。保存済みの結果とレポートは残ります。</p>
       <p id="backend-availability"></p>
       <details id="setup-guide"><summary>CM4のセットアップ手順</summary><ol>
@@ -27,12 +28,12 @@
       <li>使用カーネルに対応するIgHをインストールし、マスターのMACアドレスとNICドライバを設定してサービスを起動します。</li>
       <li>CM4で <code>ethercat master</code> と <code>ethercat slaves --master 0 --verbose</code> を確認。アプリ実行ユーザーにマスターの読み取り権限を設定します。</li>
       <li>電源・INポートへの配線と銘板を確認。機器を停止してスキャンします。</li>
-      <li>CM4でMotorLabを起動し、「停止を確認してスキャン」を押します。一致確認後、「01の通信確認へ」で01に進みます。</li>
+      <li>CM4でMotorLabを起動し、「停止を確認してスキャン」を押します。結果と試験範囲を確認してからAUTOを開始します。</li>
       </ol><p>詳細：プロジェクトの docs/cm4-setup.md。この工程では励磁しません。実機試験には専用エンジンが必要です。</p></details>
       <div id="scan-options" hidden>
         <label>使用する治具 <select id="fixture-id"><option value="">無負荷・アームなし</option></select></label>
         <p id="fixture-guide"></p>
-        <p>モーターの最高速度は入力不要です。工程10で低速から順に指令し、実際に追従できた速度を測ります。無負荷の標準試験は微小移動の範囲です。</p>
+        <p>無負荷では微小移動から開始します。最高速度の入力は不要です。</p>
         <details id="speed-settings"><summary>Expert Mode · 実測速度の監視（任意）</summary>
           <label><input id="explore" type="checkbox"> 登録治具または確認済みの設備上限を使って工程10の探索範囲を拡張</label>
           <p>設備上限は取付部や治具を含む装置が許容する瞬時速度です。分からない場合は空欄のままにしてください。拡張時は登録治具の上限を使い、どちらもない場合は通常範囲で測ります。</p>
@@ -41,18 +42,19 @@
         </details>
         <label>個体ID（任意） <input id="asset-id" maxlength="48" pattern="[A-Za-z0-9_-]{0,48}" placeholder="例 motor-01"></label>
         <p>軸を停止してからスキャンしてください。毎回、PDOと対応するSDOを読み直します。機器への書き込みは行いません。</p>
-        <p>シリアル番号が0の場合は毎回同じ個体IDを入力してください。空欄なら毎回別の個体として保存します。複数台の同時検出時は個体IDを使わず、読み取りのみ行います。再スキャンで今回の保持設定は解除されます。</p>
+        <p>シリアル0の個体は同じIDで履歴をまとめます。空欄なら毎回別個体です。再スキャンで保持設定は解除されます。</p>
       </div>
       <div class="backend-controls"><button id="discover" class="button secondary">停止を確認してスキャン</button></div>
+      </div>
       <section id="auto-plan" class="hold-baseline" hidden>
-        <h2 id="auto-title">おまかせ計測</h2><p id="motor-velocity"></p><p id="auto-range"></p>
+        <h2 id="auto-title">おまかせ計測</h2><p id="motor-velocity"></p><div id="auto-range"></div>
         <p><label><input type="checkbox" id="physical-ok"> 負荷・取付・固定と独立した非常停止を現物で確認しました</label></p>
         <p id="isolation-row"><label><input type="checkbox" id="isolation-ok"> 停止・電源隔離のうえ治具を取り付け、作業完了と退避を確認しました</label></p>
         <p id="feedback-row" hidden><label><input type="checkbox" id="feedback-ok"> 表示した瞬時速度上限を設備の許容範囲と照合し、今回の試験に限って承認します</label></p>
         <p id="sweep-row" hidden><label><input type="checkbox" id="sweep-ok"> 今回の工程10の指令速度、加減速、移動範囲を設備と照合し、段階昇速を承認します</label></p>
         <button id="auto-start" class="button primary"></button>
       </section>
-      <section id="hand-turn" hidden></section>
+      <details id="turn-panel" hidden><summary>手回しで1回転を確認（任意）</summary><section id="hand-turn" hidden></section></details>
       <div id="discovery-result" role="status"></div>
     <details id="expert"><summary>Expert Mode · 個別試験と手動設定</summary>
     <details id="profile-options" hidden><summary>詳細設定 · 工程02で励磁する場合のみ</summary>
@@ -60,8 +62,8 @@
       <div class="backend-controls"><button id="setup-confirm" disabled class="button primary">任意 · 01の通信確認へ</button><button id="setup-reset" class="button quiet">00から確認し直す</button></div>
     </details></section>
     <div id="page-navigation" class="backend-controls" hidden><button id="return-setup" class="button quiet">モード変更・00からやり直す</button></div>
-    <section id="hardware-pending" class="panel commissioning-panel" hidden></section>
     <nav class="steps" aria-label="計測工程" id="phase-list"></nav>
+    <section id="hardware-pending" class="panel commissioning-panel" hidden></section>
     <section id="report-summary" class="panel" hidden></section>
     <div id="summary-actions" class="backend-controls" hidden><button id="summary-restart" class="button primary">新しい一巡を準備する</button></div>
     <div class="content-grid">
@@ -77,7 +79,7 @@
         <section class="panel condition-panel"><div class="panel-title"><h3>デモ試験条件</h3><span class="muted">仮想値</span></div><form id="config-form"><label>指令値 <span id="target-unit">rad</span><input id="target" type="number" min="-5" max="5" step="0.01" required></label><label>計測時間 <span>s</span><input id="duration" type="number" min="2" max="12" step="0.5" required></label><label>おもり質量 / 個 <span>g</span><input id="mass" type="number" min="1" max="200" step="0.1" required></label><label>取付半径 <span>mm</span><select id="radius"><option>30</option><option>40</option><option>50</option></select></label><button type="submit" class="button secondary full" id="save-config">条件を適用・確認をやり直す</button></form><p class="tiny">条件を変更すると、すべての調整OKが解除されます。</p></section>
       </aside>
     </div>
-    <footer class="page-footer"><span>MotorLab_SPEC / ブラウザー表示・操作デモ</span><a href="/reports" target="_blank" rel="noopener">保存済みレポート一覧 →</a><span>LOCAL ONLY · NO PHYSICAL I/O</span></footer>
+    <footer class="page-footer"><span>MotorLab_SPEC / 試験ワークベンチ</span><a href="/reports" target="_blank" rel="noopener">保存済みレポート一覧 →</a><span>LOCAL ONLY · NO PHYSICAL I/O</span></footer>
   </main>
 </div>
 </body></html>

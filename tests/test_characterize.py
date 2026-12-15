@@ -134,3 +134,26 @@ def test_motion_candidates_and_approval(hw):
         build(hw,cfg,0)
     hw.hold_result["limits"]=[2,10,10]
     assert "error" in hw.motion_candidate()
+
+
+def test_second_order_chirp_comparison(hw):
+    seq=build(hw,CONFIG|dict(key="identify"),0)
+    for i in range(2):
+        seq["index"]=i
+        t=np.arange(4000)/1000
+        u=np.zeros(4600)
+        u[300:4300]=100*np.sin(2*np.pi*((2+4*i)*t+(.5-i)*t*t))
+        y=np.zeros_like(u)
+        for k in range(3,len(y)):
+            y[k]=1.94*y[k-1]-.945*y[k-2]+.005*u[k-3]
+        meta=dict(run_id=str(i))
+        result=active_model()["identified_model"]
+        evaluate(meta,rows(u,y),result,seq)
+    assert meta["identification_status"]=="VALIDATED"
+    assert result["validation"]["value"]["selected"]=="second_order"
+    assert result["gain"]["value"]==pytest.approx(1)
+    assert result["state_space"]["value"]["input_delay_samples"]==2
+    assert result["time_constant"]["value"] is None
+    assert 0<result["damping_ratio"]["value"]<1
+    assert result["natural_frequency"]["value"]>0
+    json.dumps(result,allow_nan=False)

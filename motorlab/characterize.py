@@ -20,7 +20,7 @@ RECIPES = [
     ("sine","正弦波追従","Sine",None),
     ("chirp","チャープ追従","Chirp",None),
     ("frequency","周波数応答","Sine","f0_mhz"),
-    ("identify","一次モデル同定・別試験で検証","Chirp",None),
+    ("identify","位置応答モデル同定・別試験で検証","Chirp",None),
 ]
 SHAPES=("Hold","Step","Ramp","Sine","Chirp","Triangle")
 LABELS=dict(pre="励磁後の静止記録 ms",duration="信号時間 ms",post="終端保持 ms",
@@ -267,14 +267,16 @@ def evaluate(meta, rows, result, series):
     if key!="identify":
         return "計測完了・性能モデル未検証"
     from .identification import fit_position
+    from .response_models import second_order, validate, describe
     if not metrics["timing_valid"] or metrics["rotation_detected"] is not True or np.ptp([row[3] for row in rows])<metrics["threshold_pulse"]:
         return "回転または周期を確認できず同定保留"
     if series["index"]==0:
         reason=fit_position(rows,result)
-        if result["discrete_model"]["value"] is None:
+        series["second_order"]=second_order(rows,series["dt"])
+        if result["discrete_model"]["value"] is None and not series["second_order"]:
             return reason
         series["candidate"]=dict(result)
-        return "一次近似を保存。別走行の下降チャープで検証してください。"
+        return "位置応答の候補を保存。別走行の下降チャープで検証します。"
     candidate=series.get("candidate")
     if not candidate or series["results"][0]["run_id"]==meta["run_id"]:
         return "独立した学習データなし"
@@ -284,20 +286,22 @@ def evaluate(meta, rows, result, series):
     y-=y[0]
     if np.var(y)==0 or np.ptp(y)<metrics["threshold_pulse"]:
         return "検証応答不足"
-    pred=np.zeros(len(y))
-    for i in range(m["lag"]+1,len(y)):
-        pred[i]=m["a"]*pred[i-1]+m["b"]*u[i-1-m["lag"]]
-    mse=float(np.mean((pred-y)**2))
-    score=1-mse/float(np.var(y))
-    passed=score>=series["config"]["score"]/100
-    if passed:
+    models={"first_order":m,"second_order":series.get("second_order")}
+    scores,winner=validate(models,u,y,series["config"]["score"]/100)
+    if not scores:
+        return "検証応答不足"
+    if winner:
         result.update(candidate)
+        describe(result,models[winner])
+    best=scores[winner or max(scores,key=lambda k:scores[k]["r2"])]
     result["validation"]=field(dict(training=series["results"][0]["run_id"],validation=meta["run_id"],
-                                    r2=score,rmse=math.sqrt(mse),passed=passed),
+                                    selected=winner,comparison=scores,**best),
                                "R² [1], RMSE [pulse]","calculated")
-    metrics["validation_r2"]=score
-    meta["identification_status"]="VALIDATED" if passed else "REJECTED"
-    return "閉ループ一次モデル・独立検証合格" if passed else "独立検証不合格・モデル未確定"
+    metrics["validation_r2"]=best["r2"]
+    meta["identification_status"]="VALIDATED" if winner else "REJECTED"
+    if not winner:
+        return "独立検証不合格・モデル未確定"
+    return ("閉ループ二次モデル" if winner=="second_order" else "閉ループ一次モデル")+"・独立検証合格"
 
 
 def suggested_conditions(hw):

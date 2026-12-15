@@ -64,3 +64,52 @@
 #hand-turn label{display:block;margin:16px 0}
 #hand-turn input{width:auto}
 #hand-turn summary,#profile-options summary,#discovery-result summary{cursor:pointer;font-weight:600;padding:10px 0}
+
+/* Shared workbench shell */
+.test-list{overflow-y:auto;min-height:0;scrollbar-width:thin}
+.auto-mode .test-list li{padding:7px 8px;align-items:center}
+.auto-mode .demo-notice,.auto-mode .page-heading p{display:none}
+.auto-mode .page-heading{margin-bottom:6px}
+.auto-mode #page-navigation:has(button:disabled){display:none}
+.auto-mode .steps{margin:12px 0 18px}
+.auto-console.panel{padding:0;background:none;border:none;box-shadow:none}
+.auto-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(275px,30%);gap:18px;align-items:start}
+.auto-controls{grid-column:2;grid-row:1;padding:20px;overflow-wrap:anywhere}
+.auto-main{grid-column:1;grid-row:1;min-width:0}
+.auto-controls h2{font-size:16px}
+.auto-controls p,.auto-results p,.auto-history p{font-size:13px;line-height:1.7}
+.auto-controls progress{display:block;width:100%;accent-color:#167565;margin:12px 0 6px}
+.auto-controls .danger{margin:12px 0;min-height:48px}
+.auto-failure{padding:12px;border-left:4px solid #b0371c;background:#fff1e9;color:#812f1d;line-height:1.7}
+.auto-console #hw-plot{height:310px}
+.auto-console .metrics{margin-top:14px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.auto-results,.auto-history{padding:20px;margin-top:18px;overflow:auto}
+.auto-history summary{font-weight:600;cursor:pointer}
+.auto-history p{border-top:1px solid var(--line);padding-top:12px}
+.auto-console a{color:#126b60;font-weight:600}
+#scan-options{padding:15px 18px;background:#f4f8f6;border-radius:10px}
+#scan-options p,#auto-range,#motor-velocity{font-size:13px}
+#scan-options summary{cursor:pointer;font-weight:600}
+@media(max-width:1150px){.auto-console .metrics{grid-template-columns:1fr 1fr}}
+@media(max-width:780px){.auto-grid{display:flex;flex-direction:column}.auto-main,.auto-controls{width:100%}.auto-console #hw-plot{height:245px}.auto-mode .steps{overflow-x:auto}.auto-mode .phase{flex-shrink:0}}
+
+#auto-range .spec-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin:10px 0}
+#auto-range summary{cursor:pointer}
+#auto-range p{margin:7px 0}
+.auto-controls .panel-title,.commissioning-panel>.panel-title{margin-top:0;padding-top:0}
+#hardware-pending .chart-footer{white-space:normal;overflow-wrap:anywhere}
+
+.connection-options>.panel-title{padding:0;margin:0}
+#setup-card summary{cursor:pointer;padding:9px 0;font-size:14px}
+#setup-card input:not([type=checkbox]),#setup-card select{max-width:100%;padding:9px;border:1px solid #b7cdc4;border-radius:6px}
+#setup-card label{display:block;margin:10px 0;font-size:14px}
+#setup-card #auto-plan{margin:0;padding:20px;align-self:start}
+#setup-card #auto-title{font-size:19px;margin:0 0 10px}
+#auto-start,#discover{width:100%}
+#scan-options{padding:8px 15px}
+#setup-card .backend-controls{margin:7px 0}
+#setup-card .connection-options p{font-size:13px;line-height:1.55}
+@media(min-width:1080px){
+  #setup-card.has-scan{display:grid;grid-template-columns:minmax(280px,36%) minmax(0,1fr);gap:8px 22px}
+  #setup-card.has-scan>details,#setup-card.has-scan>#discovery-result{grid-column:1/-1}
+}

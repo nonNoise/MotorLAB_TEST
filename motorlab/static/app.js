@@ -67,6 +67,17 @@ function render(){
         `<li class="${!h?.series&&h?.kind===i?'active':''}"><span class="test-number">${h?.passed>=i?'✓':'0'+(i+1)}</span>${esc(name)}</li>`).join('');
     if(h?.experiments)$('test-list').innerHTML+=`<li class="${h.series?'active':''}"><span class="test-number">04+</span><div>${h.series?esc(experimentTitle(h)):'起動・動作範囲・動特性'}<small>拡張試験 ${h.experiments.length} 項目</small></div></li>`;
   }
+  if(s.automatic){
+    const a=s.automatic;
+    const index=a.active?(a.step<=2?1:a.step<=11?2:a.step<18?3:4):5;
+    const phases=['スキャン','初期確認','予備計測','応答計測','同定・検証','結果'];
+    $('phase-list').innerHTML=phases.map((n,i)=>`<div class="phase ${i===index?'active':i<index&&a.active?'done':''}"><b>${i<index&&a.active?'✓':i+1}</b>${n}</div>`).join('');
+    const tasks=['機器確認','通信確認','保持・粗チェック','微小移動',...(s.hardware.experiments||[]).map(x=>x.name)];
+    $('suite-count').textContent=tasks.length-1;
+    $('test-list').innerHTML=tasks.map((n,i)=>`<li class="${a.step===i?'active':''}"><span class="test-number">${String(i).padStart(2,'0')}</span><strong>${esc(n)}</strong></li>`).join('');
+    const current=$('test-list').querySelector('.active');
+    if(current)$('test-list').scrollTop=current.offsetTop-$('test-list').offsetTop-84;
+  }
   $('chart-kind').textContent=s.state==='RUNNING'?'LIVE · 模擬':s.result?'保存済み波形':'計測待機';
   $('chart-subtitle').textContent=s.result?'自動保存されたCSVから再読込した確定波形':s.state==='RUNNING'?'合成データを経過時間に合わせて追記しています':'計測開始後に指令とフィードバックを表示します';
   $('metrics').innerHTML=(s.metrics.length?s.metrics:[{label:'追従誤差 RMS'},{label:'立上り時間'},{label:'整定時間'},{label:'定常偏差'}]).map(m=>`<div class="metric"><div class="metric-label">${esc(m.label)}</div><div class="metric-value">${m.value==null?'—':Number(m.value).toPrecision(4)}<small>${esc(m.unit||'')}</small></div><div class="metric-note">${esc(m.reason||(s.result?'模擬データから算出':'計測完了後に算出'))}</div></div>`).join('');
@@ -121,7 +132,7 @@ function plotLayout(hw){
   l.margin.r=65;
   l.yaxis2={title:{text:'偏差'},overlaying:'y',side:'right',showgrid:false,zeroline:false};
   if(hw){
-    l.yaxis.title.text='位置 [pulse]';l.xaxis.range=[0,4];l.showlegend=true;
+    l.yaxis.title.text='位置 [pulse]';l.xaxis.range=[0,(state.hardware?.target_count||4000)/1000];l.showlegend=true;
     l.legend={orientation:'h',y:1.16};l.margin.t=55;
   }
   return l;
@@ -237,7 +248,7 @@ function diagnostics(d){
     <tbody><tr><td>期待値</td>${cells(expected)}<td>PREOP 等 / +</td></tr>
     ${d.devices.map(x=>`<tr><td>検出 ${esc(x.master)}:${esc(x.position)}</td>${cells(x)}<td>${esc(x.state)} / ${esc(x.flag)}</td></tr>`).join('')}</tbody></table></div>
     ${(d.inventory||[]).map(r=>`<section><h3>${esc(r.name)} ／ ${esc(r.asset)}</h3>
-      <code>${esc(r.key)}</code>　<a href="/api/scans/${r.scan}">個体スキャンJSON ↓</a>
+      <code>${esc(r.key)}</code>　${esc(r.details?.reader||"IgH CLI")}　<a href="/api/scans/${r.scan}">個体スキャンJSON ↓</a>
       <p>${r.known?'登録済み':'新規モデル生成・試験非対応'}　${d.ok?'':'現在は開始不可'}</p>
       <p>${['01 通信','02 保持','03 相対移動'].map((n,i)=>n+' '+(r.tests.includes(['communication','hold','relative_move'][i])?(i?'条件確認が必要':'対応'):'非対応')).join(' ／ ')}</p>
       ${scanTable(r)}
@@ -319,6 +330,9 @@ function renderCommissioning(s){
     };
   }
   const pending=$('backend').value!==s.backend;
+  $('apply-backend').hidden=!pending;
+  $('apply-backend').closest('.backend-controls').nextElementSibling.hidden=!pending;
+  $('backend-availability').hidden=!pending&&s.igh?.available;
   $('setup-status').textContent=!online?'通信切断':!s.can_control?'閲覧専用':pending?'「モードを適用」を押してください':busy?'確認中…':s.setup_complete?'確認完了':d?.ok?'OK待ち':d?'確認失敗 · '+d.code:'未確認';
   $('discovery-result').hidden=pending||!!s.turn_start;
   $('profile-options').hidden=pending||!!s.turn_start||!s.hold_setup||!d?.ok;
@@ -326,15 +340,18 @@ function renderCommissioning(s){
   if(s.turn_start)$('setup-status').textContent='手回し測定中';
   else if(d?.ok&&s.backend==='igh')$('setup-status').textContent='スキャン完了';
   handTurn(s,pending);
+  $('turn-panel').hidden=$('hand-turn').hidden;
+  if(s.turn_start||s.turn_result)$('turn-panel').open=true;
   const plan=s.auto_offer;
   $('auto-plan').hidden=!plan||pending||s.setup_complete||!!s.turn_start;
+  $('setup-card').classList.toggle('has-scan',!$('auto-plan').hidden);
   if(plan){
     const m=plan.motion;
     const v=plan.motor_velocity;
     $('motor-velocity').textContent=v?.pps!=null?
       `今回の実機設定　${v.sdo} 最大速度 ${v.value} ${v.unit}（${v.pps} pulse/s）。${m?(v.applied?'設備との照合・承認後に移動中の瞬時監視へ反映します。':'設備側の低い上限を優先します。'):''}`:
       `実機の最大速度は未確認です。6080h（最高速度候補）${v?.raw_6080??'未取得'} ／ 607Fh（プロファイル速度）${v?.raw_607f??'未取得'}。生値は監視上限に使いません。${m&&!plan.feedback_peak_pps?'移動中の監視値は分解能から計算した '+m.max_velocity_pps+' pulse/s です。':''}`;
-    $('auto-title').textContent=m?'おまかせ計測':'01 通信確認のみ ／ 02〜18は実行されません';
+    $('auto-title').textContent=m?'AUTO · 計測範囲の確認':'01 通信確認のみ ／ 02〜18は実行されません';
     $('auto-plan').classList.toggle('communication-only',!m);
     if($('auto-plan').dataset.token!==plan.token){
       $('auto-plan').dataset.token=plan.token;
@@ -344,20 +361,29 @@ function renderCommissioning(s){
     $('feedback-row').hidden=!plan.feedback_peak_pps;
     $('isolation-row').hidden=!plan.fixture;
     $('auto-start').disabled=$('setup-confirm').disabled||!$('physical-ok').checked||!!s.auto_offer?.fixture&&!$('isolation-ok').checked||!!s.auto_offer?.feedback_peak_pps&&!$('feedback-ok').checked||!!s.auto_offer?.sweep&&!$('sweep-ok').checked;
-    $('auto-range').textContent=m?
-      `今回のスキャンと計測値のみ使用。01 通信 → 02 保持 → 02B 粗チェック（+${plan.probe_pulses} pulse） → 03 微小移動（+${m.move_pulses} pulse） → 04〜18 対応試験・同定。繰り返し励磁し、正逆に動きます。スキャン位置 ${m.center} pulse から ±${m.budget} pulse（約 ±${(360*m.budget/m.pulses_per_rev).toFixed(3)}°）内。通常の1回の移動上限 ${m.max_travel_pulses} pulse、通常の指令速度上限 ${m.max_velocity_pps} pulse/s、指令加速度 ${m.max_acceleration_pps2} pulse/s²、偏差 ${m.max_following_pulses} pulse。分解能から計算した試験案です。設備の許容範囲を確認できない場合は開始しないでください。ブラウザを開いたまま監視してください。`:
-      plan.reason+' '+(plan.guidance||'条件を確認し、変更後に再スキャンしてください。');
-    if(m)$('auto-range').textContent+=` 工程10は最大 ${plan.speed_ceiling_rpm.toFixed(5)} rpm まで、各段階2走。安定判定は速度差10%以内、独立検証は R² 0.90 以上。追加は最大5点、次の計測開始は20分以内。`;
-    if(m)$('auto-range').textContent+=` 606Ch瞬時監視は保持試験中 ${m.max_velocity_pps} pulse/s、移動時 ${plan.feedback_peak_pps??m.max_velocity_pps} pulse/s（${((plan.feedback_peak_pps??m.max_velocity_pps)*60/m.pulses_per_rev).toFixed(5)} rpm）。`;
-    if(m&&plan.explore&&!plan.sweep)$('auto-range').textContent+=' 拡張用の設備上限・治具登録がないため指令は通常の微小移動範囲です。';
-    if(plan.sweep)$('auto-range').textContent+=` 工程10のみ指令上限 ${plan.sweep.top} pulse/s、移動上限 ${plan.sweep.travel} pulse/走、加減速度上限 ${plan.sweep.accel} pulse/s²、最大${plan.sweep.stages}段階。スキャン位置から最大 ±${(m.budget/m.pulses_per_rev).toFixed(4)} 回転。${plan.sweep.registered?"登録治具の昇速試験範囲を使用。":""}工程10の前後静止区間は通常の指令上限と各段階の指令速度の大きい方で監視。制約　${plan.sweep.constraint}。モーターの物理的な最高速度は未確定です。`;
+    const peak=plan.feedback_peak_pps??m?.max_velocity_pps;
+    const sweep=plan.sweep;
+    $('auto-range').innerHTML=m?`
+      <div class="spec-strip">
+        <div>02B → 03 移動量<strong>+${plan.probe_pulses} → +${m.move_pulses} pulse</strong></div>
+        <div>1走の移動上限<strong>${m.max_travel_pulses} pulse</strong></div>
+        <div>通常の指令速度上限<strong>${m.max_velocity_pps} pulse/s</strong></div>
+        <div>追従偏差上限<strong>${m.max_following_pulses} pulse</strong></div>
+      </div>
+      <p>スキャン位置 ${m.center} pulse から ±${m.budget} pulse（±${(360*m.budget/m.pulses_per_rev).toFixed(3)}°）。指令加速度上限 ${m.max_acceleration_pps2} pulse/s²。</p>
+      <p>606Ch 瞬時監視　保持試験 ${m.max_velocity_pps} pulse/s ／ 移動中 ${peak} pulse/s（${(peak*60/m.pulses_per_rev).toFixed(5)} rpm）</p>
+      <p>工程10は最大 ${plan.speed_ceiling_rpm.toFixed(5)} rpm、各段階2走。${plan.explore&&!sweep?'拡張条件がないため通常の微小移動範囲で測定します。':''}</p>
+      ${sweep?`<p>工程10専用　指令上限 ${sweep.top} pulse/s ／ 移動上限 ${sweep.travel} pulse/走 ／ 加減速上限 ${sweep.accel} pulse/s² ／ 最大${sweep.stages}段階 ／ ±${(m.budget/m.pulses_per_rev).toFixed(4)} 回転。前後静止区間は通常指令上限と各段階の指令速度の大きい方で監視。制約　${esc(sweep.constraint)}</p>`:''}
+      <details><summary>計測順序と判定条件</summary><p>01 通信 → 02 保持 → 02B 粗チェック → 03 微小移動 → 04〜18 対応試験・同定。速度差10%以内、独立検証 R² 0.90 以上。追加は最大5点、次の計測開始は20分以内。</p></details>
+      <p><strong>正逆に動き、励磁と停止を繰り返します。</strong> 設備の許容範囲を確認できない場合は開始しないでください。画面を開いたまま監視してください。</p>`:
+      esc(plan.reason+' '+(plan.guidance||'条件を確認し、変更後に再スキャンしてください。'));
     $('auto-start').textContent=m?'表示範囲を設備と照合し承認・OK → AUTO 計測開始':'01だけ実行して終了（励磁なし）';
     $('auto-start').onclick=()=>action('auto_start',{auto_token:plan.token,sweep_confirmed:$('sweep-ok').checked,feedback_confirmed:$('feedback-ok').checked,fixture_confirmed:$('physical-ok').checked,isolation_confirmed:$('isolation-ok').checked,limits_confirmed:!!m});
   }
   setupProfile(s,pending||!!s.turn_start);
   if(pending)$('backend-availability').textContent='選択したモードはまだ適用されていません。上の「モードを適用」を押してください。';
   document.querySelector('.content-grid').hidden=!s.setup_complete||s.backend==='igh';
-  $('phase-list').hidden=!s.setup_complete||s.backend==='igh';
+  $('phase-list').hidden=!s.setup_complete||(s.backend==='igh'&&!s.automatic);
   document.querySelector('.demo-badge').textContent=s.backend==='igh'?'IgH · EtherCAT':'SIMULATED';
   document.querySelector('.demo-notice').textContent=s.backend==='igh'?(s.setup_complete?s.message:'IgHモード：CM4上の機器情報を読み取ります。機器確認が完了するまで01へ進めません。'):'DEMO：画面・操作確認用の合成データです。実機の検出・運転は行いません。';
   document.querySelector('.device-id').innerHTML=s.backend==='igh'?`<span>DUT / 接続確認対象</span><strong>${esc(d?.devices?.[0]?.name||'未識別')}</strong><small>CM4 / 単軸 CSP</small>`:'<span>DUT / 模擬個体</span><strong>TLC57E · DEMO-001</strong><small>CSP・CSV相当の模擬応答</small>';
@@ -387,12 +413,13 @@ function renderPage(s){
     document.querySelector('.page-heading h1').textContent=title;
     document.querySelector('.page-heading p').textContent=s.automatic?'承認した範囲で計測します。停止後の自動再始動はありません。':s.hardware?'無負荷で通信・保持・位置応答を確認します。':setup?'実行モードを選択し、試験を準備します。':complete?'各試験の結果を確認し、レポートを保存できます。':s.test.purpose;
     $('page-breadcrumb').textContent=title;
-    window.scrollTo(0,0);
+    if(!s.automatic?.active||s.automatic.step===1)window.scrollTo(0,0);
     if(chartReady&&!setup&&!complete&&!s.hardware)requestAnimationFrame(()=>Plotly.Plots.resize('chart'));
   }
   document.querySelector('.commissioning-panel').hidden=!setup;
   document.querySelector('.content-grid').hidden=setup||complete||s.backend==='igh';
-  $('phase-list').hidden=setup||complete||s.backend==='igh';
+  document.body.classList.toggle('auto-mode',!!s.automatic);
+  $('phase-list').hidden=setup||complete||(s.backend==='igh'&&!s.automatic);
   $('summary-actions').hidden=!complete;
   $('summary-restart').disabled=busy||!online||!s.can_control;
   $('page-navigation').hidden=setup||complete;
@@ -407,6 +434,7 @@ let hardwareKey = '';
 function renderHardware(s){
   const h=s.hardware, panel=$('hardware-pending');
   if(!h){hardwareKey='';panel.replaceChildren();return;}
+  panel.classList.toggle('auto-console',!!s.automatic);
   const running=s.hardware_state==='RUNNING';
   const key=[s.revision,s.hardware_state,s.can_control,busy,online,h.message,h.problem,h.socket_path,s.discovery?.profile,h.blocked].join('|');
   if(s.automatic){
@@ -415,10 +443,14 @@ function renderHardware(s){
       hardwareKey=key;
       const limited=a.termination==='communication_only';
       const c=a.conditions||{};
-      const params=c.duration?`振幅 ${c.amplitude} pulse ／ 速度指令 ${c.rate} pulse/s ／ 信号 ${c.duration} ms ／ ${c.f0_mhz} → ${c.f1_mhz} mHz`:`${c.samples} samples`;
+      const params=[c.amplitude&&`振幅 ${c.amplitude} pulse`,c.rate&&`指令 ${c.rate} pulse/s`,c.f0_mhz&&`${c.f0_mhz} → ${c.f1_mhz} mHz`,c.duration&&`信号 ${c.duration} ms`,c.samples&&`${c.samples} 点`].filter(Boolean).join(' ／ ');
       const rpm=c.rate&&c.resolution?(c.rate*60/c.resolution).toFixed(5):null;
       const next=h.series&&h.series.index+1<h.series.plans.length?'同じ試験の次の点':a.next;
-      panel.innerHTML=`<h2>${esc(a.message)}</h2>
+      const failed=!a.active&&!a.completed;
+      panel.innerHTML=`<div class="auto-grid"><aside class="panel auto-controls">
+        <div class="panel-title"><h3>${a.active?'計測中':failed?'中断':'計測結果'}</h3><span class="counter">AUTO</span></div>
+        ${a.active?'<button class="button danger full" id="auto-stop">■　計測を停止</button>':''}
+        ${failed?'<div class="auto-failure" role="alert">'+esc(a.message)+'</div>':'<h2>'+esc(a.message)+'</h2>'}
         ${limited?`<div class="hold-baseline communication-only" role="status"><strong>02〜18を実行しなかった理由</strong>
           <p>${esc(a.motion_block_reason)}</p><p>${esc(a.guidance||'工程00で条件を確認し、停止を確認してから再スキャンしてください。')}</p>
           <button class="button secondary" id="review-setup">工程00に戻って設定を確認</button></div>`:
@@ -426,11 +458,17 @@ function renderHardware(s){
         ${a.active?'<p>'+esc(params)+'　'+esc(a.decision)+'<br>次の予定　'+esc(next)+'</p>':''}
         <p>周期監視　${running?'Cエンジンへ要求中':esc(h.stop)} ／ 電流・温度・トルクは監視対象外</p>
         <p>${esc(a.label)} ${h.series?((h.series.index+1)+' / '+h.series.plans.length):''} · 保存済み ${a.history.length} 点</p>
-        ${a.active?'<button class="button danger" id="auto-stop">■ 停止して自動計測を終了</button>':
-        '<p id="auto-final">モデル検証　'+esc(({VALIDATED:'合格',REJECTED:'不合格'})[a.identification]||'未検証')+'　<a href="/api/runs/'+a.id+'/summary.json">結果一覧 JSON ↓</a></p>'}
+        ${a.active?'':'<p id="auto-final">モデル検証　'+esc(({VALIDATED:'合格',REJECTED:'不合格'})[a.identification]||'未検証')+'<br><a href="/api/runs/'+a.id+'/summary.json">結果一覧 JSON ↓</a> · <a href="/api/runs/'+a.id+'/report.html" target="_blank" rel="noopener">レポート ↗</a></p>'}
         ${!a.active&&!a.completed&&h.run_id&&h.exit_code!=null&&!h.save_error?`<p>中断時の記録　<a href="/api/runs/${h.run_id}/result.json">診断 JSON</a> · <a href="/api/runs/${h.run_id}/samples.csv">波形 CSV</a>${h.stop_trace?` · <a href="/api/runs/${h.run_id}/stop_trace.csv">停止波形 CSV</a>`:''}</p>`:''}
+        </aside><div class="auto-main">
+        <section class="panel chart-panel"><div class="panel-title"><h3>応答波形</h3><span class="counter">${running?'LIVE':'記録波形'}</span></div>
+        <div id="hw-plot"></div><div class="chart-footer" id="hw-data"></div></section>
+        <section class="metrics" id="axis-values"></section>
+        </div></div>
+        <section class="panel auto-results"><h3>試験結果</h3>
+        ${!a.active?`<p class="result-links">${['Preliminary_Model','Fixture_Model','operating_envelope','identified_model','validation'].map((file,i)=>`<a href="/api/runs/${a.id}/${file}.json">${['予備計測','治具','動作範囲','同定モデル','検証'][i]} ↓</a>`).join('　')}</p>`:''}
         ${a.coarse?`<p><strong>02B 粗チェック　${esc(a.coarse.reason)}</strong><br>指令 ${a.coarse.target_pulse} pulse ／ 位置差 ${a.coarse.delta_pulse??'未確定'} pulse ／ 速度積分 ${a.coarse.integral_pulse?.toFixed(3)??'未確定'} pulse ／ 速度ピーク ${a.coarse.peak_pps??'未取得'} pulse/s</p>`:''}
-        <p id="hw-data"></p><div id="hw-plot"></div>
+
         ${a.step===10&&rpm?`<p>速度指令 ${rpm} rpm ／ 同一速度で ${h.series.index%2+1} 走目</p>`:''}
         ${a.coarse?.speed_trip?`<p>02Bで観測した瞬時速度 ${a.coarse.speed_trip.raw_rpm.toFixed(5)} rpm ／ 監視上限 ${a.coarse.speed_trip.limit_rpm.toFixed(5)} rpm。瞬時値から設備の許容速度は決定できません。</p>`:''}
         ${a.speed_ceiling_rpm!=null?`<p>工程10の探索目標上限　${a.speed_ceiling_rpm.toFixed(5)} rpm ／ モーターの限界速度は未確定</p>`:''}
@@ -443,15 +481,18 @@ function renderHardware(s){
         ${a.best_speed?'（指令 '+a.best_speed.target_rpm.toFixed(5)+' rpm・定速部2走平均）':''} ${esc(a.speed_end||'')}</p>
         <p>実測ピーク　区間平均速度 ${a.measured_peaks.mean_pps?.toFixed(2)??'未取得'} pulse/s ／ 加速 ${a.measured_peaks.measured_accel_pps2?.toFixed(2)??'未取得'} ／ 減速 ${a.measured_peaks.measured_decel_pps2?.toFixed(2)??'未取得'} pulse/s²</p>
         <p>再現した最小値　移動 ${a.minimum.step??'未確定'} pulse ／ 起動 ${a.minimum.start??'未確定'} pulse/s ／ 安定 ${a.minimum.stable??'未確定'} pulse/s</p>`}
-        ${!a.active&&a.identification==='VALIDATED'?'<p>ゲイン '+esc(a.required.gain)+' ／ 時定数 '+esc(a.required.time_constant)+' s ／ むだ時間 '+esc(a.required.delay)+' s</p>':''}
+        ${!a.active&&a.identification==='VALIDATED'?'<p>'+ (a.required.validation?.selected==='second_order'?'二次':'一次')+'モデル ／ R² '+Number(a.required.validation.r2).toFixed(4)+' ／ ゲイン '+esc(a.required.gain)+' ／ 時定数 '+(a.required.time_constant==null?'未取得':esc(a.required.time_constant)+' s')+' ／ むだ時間 '+esc(a.required.delay)+' s</p>':''}
         ${!limited&&!a.active&&a.missing.length?'<p>未検証のモデル項目　'+esc(a.missing.join('、'))+'</p>':''}
         ${!limited&&!a.active&&a.completed&&s.fixtures.length?'<p>治具を交換する場合は停止と電源隔離を現場で確認し、交換完了後に00で治具を選び再スキャンしてください。</p>':''}
         ${limited?'':a.skipped.map(x=>'<p>省略　'+esc(x)+'</p>').join('')}
+        </section><details class="panel auto-history"><summary>計測履歴・データ出力　${a.history.length} 件</summary>
         ${a.history.map((item,i)=>{
           const url='/api/runs/'+item.run+'/';
           return `<p>${i+1}. <strong>${esc(item.label)}</strong>　位置変動 ${item.summary.span} pulse ／ 最大偏差 ${item.summary.error} pulse　${esc(item.analysis)}
             <a href="${url}samples.csv">CSV</a> · <a href="${url}result.json">JSON</a> · <a href="${url}identified_model.json">モデル</a></p>`;
-        }).join('')}`;
+        }).join('')}</details>`;
+      if(!running&&h.run_id&&h.count&&!h.save_error)showSavedWave(h.run_id);
+      else if(!running)$('hw-plot').textContent='記録波形はありません';
       if(limited){
         $('review-setup').disabled=busy||!online||!s.can_control;
         $('review-setup').onclick=()=>action('setup_reset');
@@ -461,6 +502,8 @@ function renderHardware(s){
         $('auto-stop').onclick=()=>action('auto_stop');
       }
     }
+    const row=h.last;
+    $('axis-values').innerHTML=[['指令位置',row?.[2],'pulse'],['実位置',row?.[3],'pulse'],['実速度',row?.[4],'pulse/s'],['偏差',row?row[2]-row[3]:null,'pulse']].map(([name,v,unit])=>`<div class="metric"><div class="metric-label">${name}</div><div class="metric-value">${v??'—'}<small>${unit}</small></div></div>`).join('');
     $('hw-data').textContent=running?`${h.count} / ${h.target_count} samples　${h.last?'位置 '+h.last[3]+' pulse':'通信確立待ち'}`:h.stop;
     return;
   }
@@ -554,13 +597,17 @@ function renderHardware(s){
     if(h.run_id&&!h.save_error&&!running&&['RESULT','ABORTED'].includes(s.hardware_state)){
       const url='/api/runs/'+h.run_id+'/';
       $('hw-links').innerHTML=`<a href="${url}samples.csv">実測CSV ↓</a>${h.stop_trace?`　<a href="${url}stop_trace.csv">停止波形 CSV ↓</a>`:''}　<a href="${url}result.json">結果JSON ↓</a>　<a href="${url}identified_model.json">個体同定JSON ↓</a>　<a href="${url}merged_model.json">統合モデル ↓</a><br>${esc(h.analysis||"")}`;
+      showSavedWave(h.run_id);
+    }
+  }
+  $('hw-data').textContent=h.last?`${h.count} samples ／ 位置 ${h.last[3]} pulse ／ 速度 ${h.last[4]} pulse/s ／ 状態 0x${h.last[5].toString(16)} ／ WKC ${h.last[8]}`:running?'サンプル待ち':'';
+}
+
+function showSavedWave(run){
       const plot=$('hw-plot');
-      fetch(url+'samples.csv').then(r=>{if(!r.ok)throw Error();return r.text()}).then(csv=>{
+      fetch('/api/runs/'+run+'/samples.csv').then(r=>{if(!r.ok)throw Error();return r.text()}).then(csv=>{
         if(!plot.isConnected)return;
         const rows=csv.trim().split(/\r?\n/).slice(1).map(line=>line.split(',').map(Number));
         if(rows.length)Plotly.newPlot(plot,traces(rows.map(r=>[r[0],r[1]/1e9,r[2],r[3],r[2]-r[3]])),plotLayout(true),chartConfig);
       }).catch(()=>{plot.textContent='保存波形を取得できません。'});
-    }
-  }
-  $('hw-data').textContent=h.last?`${h.count} samples ／ 位置 ${h.last[3]} pulse ／ 速度 ${h.last[4]} pulse/s ／ 状態 0x${h.last[5].toString(16)} ／ WKC ${h.last[8]}`:running?'サンプル待ち':'';
 }

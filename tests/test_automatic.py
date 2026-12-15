@@ -334,6 +334,15 @@ def test_separate_feedback_approval(rig):
     b.tick()
     assert "連続超過 1 周期" in h.message
     assert h.info()["stop_trace"] and (h.folder/"stop_trace.csv").is_file()
+    batch=b.r.automatic
+    assert batch.partial_report and not batch.active and not batch.completed
+    assert batch.view()["next"] is None and len(batch.coverage)==19
+    assert batch.coverage["03 微小移動"]=="restricted"
+    assert b.calls==[0,1,2]
+    folder=b.r.root/batch.id
+    partial=json.loads((folder/"Preliminary_Model.json").read_text(encoding="utf8"))["coarse"]["partial"]
+    assert partial["error_pulse"]==1 and not partial["opposite_sign"]
+    assert partial["summary"] in (folder/"report.html").read_text(encoding="utf8")
     assert b.r.automatic.coarse["peak_pps"]==625
     assert b.r.automatic.coarse["speed_trip"]==dict(raw_pps=625,limit_pps=83,raw_rpm=3.75,limit_rpm=.498)
     assert not b.r.automatic.view()["speed_trials"]
@@ -543,3 +552,14 @@ def test_model_mapped_motor_velocity_offer(rig,unit,value,pps):
     assert scan(value,"10")["feedback_peak_pps"]==pps
     assert not scan(0)["motion"]
     assert scan(value+1)["feedback_peak_pps"]>pps
+
+
+def test_partial_probe_direction():
+    from motorlab.coarse import assess
+    issue=dict(reason=14,valid=1,output_check=False,samples=1716,base=100,command=102,
+               position=98,speed=-625,velocity_limit=12)
+    signal=dict(resolution=10000,pre=1000,duration=2000,post=1000,amplitude=3)
+    result=assess([],signal,4000,0,issue,False)
+    assert not result["passed"] and result["delta_pulse"] is None
+    assert result["partial"]["opposite_sign"] and result["partial"]["error_pulse"]==4
+    assert "partial" not in assess([],signal,4000,0,dict(issue,valid=0),False)

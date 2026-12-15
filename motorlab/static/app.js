@@ -448,9 +448,12 @@ function renderHardware(s){
       const rpm=c.rate&&c.resolution?(c.rate*60/c.resolution).toFixed(5):null;
       const next=h.series&&h.series.index+1<h.series.plans.length?'同じ試験の次の点':a.next;
       const failed=!a.active&&!a.completed;
+      const partial=failed&&a.partial_report;
       panel.innerHTML=`<div class="auto-grid"><aside class="panel auto-controls">
         <div class="panel-title"><h3>${a.active?'計測中':failed?'中断':'計測結果'}</h3><span class="counter">AUTO</span></div>
         ${a.active?'<button class="button danger full" id="auto-stop">■　計測を停止</button>':''}
+        ${partial?`<div role="status"><h2>02Bで運転停止 · 途中解析完了</h2><p>${esc(a.coarse.partial.summary)}</p>
+          <p>${esc(a.skipped[0])}</p><a class="button secondary" href="/api/runs/${a.id}/report.html" target="_blank" rel="noopener">途中結果を見る ↗</a></div>`:''}
         ${failed?'<div class="auto-failure" role="alert">'+esc(a.message)+'</div>':'<h2>'+esc(a.message)+'</h2>'}
         ${limited?`<div class="hold-baseline communication-only" role="status"><strong>02〜18を実行しなかった理由</strong>
           <p>${esc(a.motion_block_reason)}</p><p>${esc(a.guidance||'工程00で条件を確認し、停止を確認してから再スキャンしてください。')}</p>

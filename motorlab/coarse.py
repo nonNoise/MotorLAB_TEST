@@ -21,6 +21,19 @@ def assess(rows,signal,encoder,noise,issue,complete):
         data["speed_trip"]=dict(raw_pps=issue["speed"],limit_pps=issue["velocity_limit"],
                                 raw_rpm=issue["speed"]*60/signal["resolution"],
                                 limit_rpm=issue["velocity_limit"]*60/signal["resolution"])
+    if (not complete and issue and issue.get("reason")==14 and issue.get("valid")
+            and not issue.get("output_check") and all(type(issue.get(k)) is int
+                for k in ("base","command","position","speed","samples"))):
+        cmd=issue["command"]-issue["base"]
+        actual=issue["position"]-issue["base"]
+        opposite=cmd*actual<0
+        summary=(f"初発時の指令変位 {cmd:+d} pulse ／ 実変位 {actual:+d} pulse ／ "
+                 f"追従偏差 {cmd-actual:+d} pulse ／ 速度 {issue['speed']:+d} pulse/s")
+        if opposite:
+            summary+="。指令と実変位の符号が逆です。方向設定と位置波形を確認してください。"
+        data["partial"]=dict(command_pulse=cmd,actual_pulse=actual,error_pulse=cmd-actual,
+                             speed_pps=issue["speed"],samples=issue["samples"],
+                             opposite_sign=opposite,summary=summary)
     def result(reason):
         return dict(data,reason=reason)
     if not complete or len(rows)!=end+signal["post"]:

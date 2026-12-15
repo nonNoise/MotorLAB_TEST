@@ -193,6 +193,7 @@ class Batch:
         self.probing=False
         self.coarse=None
         self.speed_guard=None
+        self.partial_report=False
         self.completed=False
         self.last_run=None
         self.conditions=None
@@ -219,8 +220,8 @@ class Batch:
                     coverage=self.coverage.copy(),termination=self.termination,
                     motion_block_reason=self.plan.get("reason") if not self.plan["motion"] else None,
                     guidance=self.plan.get("guidance"),
-                    step=self.step,completed=self.completed,conditions=self.conditions,
-                    next=nxt if self.plan["motion"] else "結果保存",last_run=self.last_run,
+                    step=self.step,completed=self.completed,partial_report=self.partial_report,conditions=self.conditions,
+                    next=None if not self.active else nxt if self.plan["motion"] else "結果保存",last_run=self.last_run,
                     decision=self.adaptive.reason,minimum=self.adaptive.minimum.copy(),
                     best_speed=self.adaptive.best_speed,speed_end=self.adaptive.speed_end,
                     speed_trials=[t.copy() for t in self.adaptive.speed_trials],
@@ -273,6 +274,7 @@ class Batch:
         except (OSError,ValueError,KeyError) as exc:
             self.completed=False
             r.state="ABORTED"
+            self.partial_report=False
             self.message+=f" ／ 一覧保存失敗 {exc}"
 
     def cancel(self,r):
@@ -436,6 +438,16 @@ class Batch:
                             self.speed_guard=dict(run=h.run_id,tracking_error_pulse=lag,
                                                   target_pps=self.conditions["rate"],
                                                   samples=issue.get("samples"))
+                if (self.probing and h.exit_code==14 and not h.blocked and not self.cancelled
+                        and not h.cancelled and self.coarse and self.coarse.get("partial")):
+                    # The drive has stopped. Only evaluate dependencies and saved data.
+                    self.partial_report=True
+                    self.coverage["03 微小移動"]="restricted"
+                    for number,test in enumerate(self.queue,4):
+                        label=f"{number:02} "+test["name"]
+                        self.coverage[label]="restricted" if test["supported"] else "unsupported"
+                    self.skipped.append("03〜18 ／ 02Bの監視上限超過により運動試験を省略")
+                    return self.finish(r,f"{self.label} 中断 ／ {h.message} ／ {h.stop}",True)
                 if r.state!="RESULT" or h.blocked or self.cancelled or h.cancelled:
                     return self.finish(r,f"{self.label} 中断 ／ {h.message} ／ {h.stop} {h.save_error}",True)
                 self.coverage[self.label]="measured"

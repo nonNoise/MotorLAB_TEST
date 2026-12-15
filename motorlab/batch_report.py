@@ -63,6 +63,12 @@ def finish(root,folder,data):
                     f'<td>{x["summary"]["speed"]}</td><td>{x["summary"]["error"]}</td>'
                     f'<td>{escape(x["analysis"])}</td><td><a href="{base}samples.csv">CSV</a> · '
                     f'<a href="{base}result.json">JSON</a></td></tr>')
+    partial=(data["coarse"] or {}).get("partial")
+    diagnostic=""
+    if partial:
+        base="/api/runs/"+data["coarse"]["run_id"]+"/"
+        diagnostic=(f'<h2>02B 中断時の解析（性能評価から除外）</h2><p>{escape(partial["summary"])}</p>'
+                    f'<a href="{base}samples.csv">中断前の波形</a> · <a href="{base}result.json">初発記録</a>')
     skipped="".join("<li>"+escape(x)+"</li>" for x in data["skipped"])
     body=f"""<!doctype html><html lang="ja"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>MotorLab 計測レポート</title>
@@ -74,7 +80,7 @@ td,th{{padding:9px;border-bottom:1px solid #dbe4de;text-align:left}}tr{{break-in
 {escape(data["model_ref"]["asset"])}　／　{escape((data["fixture"] or dict(name="無負荷"))["name"])}
 <p>{escape(data["message"])}</p><b>最高安定速度　{rpm}</b>　／　モデル検証　{escape(data["identification"])}
 <p>{escape(data["speed_end"] or "速度探索の完了記録なし")}</p></header>
-<h2>閉ループ位置応答</h2><table>{''.join(stats)}</table>
+{diagnostic}<h2>閉ループ位置応答</h2><table>{''.join(stats)}</table>
 <h2>計測結果</h2><div><table><thead><tr><th>走</th><th>工程</th><th>位置幅<br>pulse</th>
 <th>速度ピーク<br>pulse/s</th><th>最大偏差<br>pulse</th><th>判定</th><th>記録</th></tr></thead>
 <tbody>{''.join(rows)}</tbody></table></div><ul>{skipped}</ul>

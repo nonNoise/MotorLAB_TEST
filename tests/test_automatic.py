@@ -563,3 +563,35 @@ def test_partial_probe_direction():
     assert not result["passed"] and result["delta_pulse"] is None
     assert result["partial"]["opposite_sign"] and result["partial"]["error_pulse"]==4
     assert "partial" not in assess([],signal,4000,0,dict(issue,valid=0),False)
+
+
+def test_registered_feedback_with_quantized_probe_reaches_03(rig):
+    r=rig.r
+    p=r.auto_offer["motion"]
+    fixture=dict(p,id="bench",name="mock",arm="a",hub="b",mounting="mock",
+                 model_key=r.preview.model["key"],mass_g=1,radius_mm=1,max_load_g=2,
+                 min_position_pulses=-p["budget"],max_position_pulses=p["budget"],
+                 max_velocity_pps=800)
+    (r.root/"fixtures.json").write_text(json.dumps([fixture]))
+    rig.act("discover",fixture_id="bench")
+    plan=r.auto_offer
+    assert plan["motion"]==p and "sweep" not in plan and plan["feedback_peak_pps"]==800
+    args=dict(auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,isolation_confirmed=True)
+    with pytest.raises(Conflict,match="実測速度"):
+        rig.act("auto_start",**args)
+    rig.act("auto_start",feedback_confirmed=True,**args)
+    for _ in range(4):
+        rig.tick()
+    h=r.hw
+    h.reader.join()
+    # Synthetic continuation: stay at +2 pulses after three 625 pps frames.
+    for i,row in enumerate(h.rows):
+        h.rows[i]=(*row[:2],0 if i<1100 else 1 if i<1500 else 2 if i<2000 else 3,
+                   2 if i>=1715 else 0,625 if 1716<=i<1719 else 0,*row[5:])
+    rig.tick()
+    rig.tick()
+    assert r.automatic.active and r.automatic.label=="03 微小移動"
+    assert r.automatic.coarse["passed"] and r.automatic.coarse["peak_pps"]==625
+    assert h.meta["effective_limits"]["command_velocity_pps"]==12
+    assert h.meta["effective_limits"]["max_following_pulses"]==3
+    h.reader.join()

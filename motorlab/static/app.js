@@ -373,11 +373,17 @@ function renderCommissioning(s){
       </div>
       <p>スキャン位置 ${m.center} pulse から ±${m.budget} pulse（±${(360*m.budget/m.pulses_per_rev).toFixed(3)}°）。指令加速度上限 ${m.max_acceleration_pps2} pulse/s²。</p>
       <p>606Ch 瞬時監視　保持試験 ${m.max_velocity_pps} pulse/s ／ 移動中 ${peak} pulse/s（${(peak*60/m.pulses_per_rev).toFixed(5)} rpm）</p>
+      ${!plan.feedback_peak_pps?`<p><strong>02B以降の瞬時速度も指令と同じ上限です。</strong> 短い速度ピークでも停止します。設備の許容値が確認できている場合は、登録治具を選ぶか <button type="button" class="button secondary" id="review-feedback">瞬時速度の設定を開く</button> から入力し、再スキャンしてください。工程10の拡張は不要です。</p>`:''}
       <p>工程10は最大 ${plan.speed_ceiling_rpm.toFixed(5)} rpm、各段階2走。${plan.explore&&!sweep?'拡張条件がないため通常の微小移動範囲で測定します。':''}</p>
       ${sweep?`<p>工程10専用　指令上限 ${sweep.top} pulse/s ／ 移動上限 ${sweep.travel} pulse/走 ／ 加減速上限 ${sweep.accel} pulse/s² ／ 最大${sweep.stages}段階 ／ ±${(m.budget/m.pulses_per_rev).toFixed(4)} 回転。前後静止区間は通常指令上限と各段階の指令速度の大きい方で監視。制約　${esc(sweep.constraint)}</p>`:''}
       <details><summary>計測順序と判定条件</summary><p>01 通信 → 02 保持 → 02B 粗チェック → 03 微小移動 → 04〜18 対応試験・同定。速度差10%以内、独立検証 R² 0.90 以上。追加は最大5点、次の計測開始は20分以内。</p></details>
       <p><strong>正逆に動き、励磁と停止を繰り返します。</strong> 設備の許容範囲を確認できない場合は開始しないでください。画面を開いたまま監視してください。</p>`:
       esc(plan.reason+' '+(plan.guidance||'条件を確認し、変更後に再スキャンしてください。'));
+    const reviewFeedback=$('review-feedback');
+    if(reviewFeedback)reviewFeedback.onclick=()=>{
+      $('speed-settings').open=true;
+      $('feedback-rpm').focus();
+    };
     $('auto-start').textContent=m?'表示範囲を設備と照合し承認・OK → AUTO 計測開始':'01だけ実行して終了（励磁なし）';
     $('auto-start').onclick=()=>action('auto_start',{auto_token:plan.token,sweep_confirmed:$('sweep-ok').checked,feedback_confirmed:$('feedback-ok').checked,fixture_confirmed:$('physical-ok').checked,isolation_confirmed:$('isolation-ok').checked,limits_confirmed:!!m});
   }

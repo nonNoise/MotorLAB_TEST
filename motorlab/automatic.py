@@ -92,8 +92,12 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False):
     peak=None
     if feedback_rpm:
         peak=int(Decimal(feedback_rpm)*rev/60)
-    elif explore and fixture:
+    elif fixture:
+        # A registered equipment ceiling still needs a separate approval at 00.
+        # It does not request an extended command sweep.
         peak=int((registered or fixture)["max_velocity_pps"])
+        if hw.hold_candidate and type(hw.base_profile.get("max_velocity_pps")) is int:
+            peak=min(peak,hw.base_profile["max_velocity_pps"])
     if motor_cap is not None:
         if motor_cap<2*a:
             return dict(plan,reason="実機の最大速度設定が微小試験の指令上限を下回ります。")

@@ -18,8 +18,8 @@ DEVICE=dict(master=0,position=0,vendor_id="0xa79",product_code="0x3000",
 def test_sources_and_build():
     m=lookup(DEVICE)
     assert m==active_model()
-    assert m["identity"]["vendor_id"]==field(2681,"id","scanned")
-    assert m["data_provenance"]["observed_serial"]["value"]==0
+    assert m["identity"]["vendor_id"]==field(2681,"id","datasheet")
+    assert "observed_serial" not in m["data_provenance"]
     assert m["communication"]["pdo_mapping"]["source"]=="datasheet"
     assert m["resolution"]["command_per_rev"]["value"] is None
     assert all(v["value"] is None for key in ("configured_limits","safety_limits","tested_limits")

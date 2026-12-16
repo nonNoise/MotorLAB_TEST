@@ -99,10 +99,35 @@ def read_model(path):
     return model
 
 
+def driver_model(path):
+    """Build an empty schema from reviewed transport metadata only."""
+    d=json.loads(path.read_text(encoding="utf8"))
+    ident=d["identity"]
+    m=new_model(ident)
+    for key in (*KEYS,"name","manufacturer","profile_id"):
+        m["identity"][key]=field(ident[key],"id" if key in KEYS else None,"datasheet")
+    comm=m["communication"]
+    comm.update(driver=d["driver"],setup=d["setup"],pdo_mapping=d["runtime_pdo"],
+                dc_supported=field("dc_assign" in d["setup"],None,"datasheet"))
+    for addr,definition in d["sdo"].items():
+        entry={k:definition[k] for k in ("name","esi_name","datatype","target") if k in definition}
+        unit=definition.get("unit")
+        comm["sdo_objects"][addr]=dict(entry,raw=None,**field(unit=unit))
+        if "target" in entry:
+            section,key=entry["target"].split(".")
+            if section not in ("drive_parameters","resolution","configured_limits"):
+                raise ValueError("invalid SDO target")
+            m[section][key]=field(unit=unit)
+    m["capabilities"]=d["capabilities"]
+    m["resolution"]["command_bounds"]=d["resolution_bounds"]
+    m["data_provenance"].update(d["references"])
+    return m
+
+
 def lookup(device,bus="ethercat"):
     key=model_key(device,bus)
-    for path in MODELS.glob("*_Model.json"):
-        model=read_model(path)
+    for path in MODELS.glob("*.driver.json"):
+        model=driver_model(path)
         if model["key"]==key:
             return model
     return None
@@ -147,15 +172,6 @@ def record_scan(root, device, *, bus="ethercat", label="", details=None):
     model=model or new_model(device,bus)
     key=model["key"]
     folder=Path(root)/"models"/key
-    if not known:
-        template=folder/(key+"_Model.json")
-        if not template.exists():
-            mapping=(details or {}).get("communication",{}).get("pdo_mapping")
-            if mapping and mapping["value"] is not None:
-                model["communication"]["pdo_mapping"]=deepcopy(mapping)
-            save_new(template,model)
-        else:
-            model=read_model(template)
     serial=number(device["serial"]) if device.get("serial") not in ("",None) else None
     scan=uuid.uuid4().hex
     if label and not re.fullmatch(r"[A-Za-z0-9_-]{1,48}",label):
@@ -164,29 +180,32 @@ def record_scan(root, device, *, bus="ethercat", label="", details=None):
     device=dict(device,asset_label=label)
     current=deepcopy(model)
     # A template defines the driver and schema, not the current device's readings.
-    for section in ("resolution","configured_limits","drive_parameters","safety_limits",
+    for section in ("resolution","nominal_limits","configured_limits","drive_parameters","safety_limits",
                     "tested_limits","identified_model","physical_parameters"):
         for name,item in current[section].items():
             if name=="command_bounds" and section=="resolution":
                 continue
-            if section=="physical_parameters" and item.get("source")=="datasheet":
-                continue
             current[section][name]=field(unit=item.get("unit"))
+    for k,v in ids(device).items():
+        current["identity"][k]=field(v,"id","scanned")
+    current["identity"]["name"]=field(device.get("name"),None,"scanned")
     comm=current["communication"]
-    for attr in ("pdo_mapping","pdo_raw"):
-        if comm.get(attr,{}).get("source")=="scanned":
-            comm[attr]=field(unit=comm[attr].get("unit"))
+    # A configured runtime map cannot stand in for the bus observation.
+    comm["pdo_mapping"]=field(unit=comm["pdo_mapping"].get("unit"))
+    comm.pop("pdo_raw",None)
     for entry in comm["sdo_objects"].values():
         entry.update(value=None,source="unknown",raw=None)
         for attr in ("raw_number","raw_format","raw_source"):
             entry.pop(attr,None)
     current["identity"]["serial"]=field(serial,"id","scanned")
-    if device.get("name"):
-        current["identity"]["name"]=field(device["name"],None,"scanned")
     for k,unit in (("dc",None),("dc_bits","bit"),("coe",None),("sdo_info",None)):
         comm["dc_supported" if k=="dc" else k]=field(device.get(k),unit,"scanned")
     for section,entries in (details or {}).items():
         current[section].update(entries)
+    # Keep declared modes separate from the live object 6502h.
+    mask=comm["sdo_objects"].get("6502:00",{})
+    current["capabilities"]["mode_mask"]=field(
+        mask.get("value") if mask.get("source")=="scanned" else None,"mask","scanned",sdo="6502:00")
     current["data_provenance"].pop("scan_file",None)
     current["data_provenance"].update(source_state=device.get("state"),source_flag=device.get("flag"),
                                       observed_serial=current["identity"]["serial"],asset=asset,scan_id=scan,scan=device.get("checked_at"),
@@ -209,4 +228,4 @@ def asset_folder(root,ref):
 
 def active_model():
     config=json.loads((MODELS/"active.json").read_text(encoding="utf8"))
-    return read_model(MODELS/config["model"])
+    return driver_model(MODELS/config["driver"])

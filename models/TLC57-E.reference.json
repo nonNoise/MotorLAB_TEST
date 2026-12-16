@@ -1,0 +1,189 @@
+{
+  "schema": "motorlab.reference.v1",
+  "motor": "TLC57-E",
+  "vendor_id": "0x00000A79",
+  "product_code": "0x00003000",
+  "revision": null,
+  "serial": null,
+  "source": {
+    "kind": "operator_console_transcript",
+    "program": "tlc57e_limit_test_v7.c",
+    "raw_waveform_verified": false
+  },
+  "conditions": {
+    "master": "IgH",
+    "mode": 3,
+    "loop_mode": 2,
+    "control_period_us": 1000,
+    "pulses_per_revolution": 10000,
+    "encoder_counts_per_revolution": 4000,
+    "load_condition": "no_load",
+    "characterization_speed_rpm": 1500,
+    "deceleration_tolerance_percent": 30
+  },
+  "observed_speed_rpm": 6000,
+  "physical_limits_confirmed": false,
+  "continuous_speed_rpm": null,
+  "physical_max_rpm": null,
+  "nominal_model": {
+    "scope": "simulation_only",
+    "acceleration_pulse_s2": 6000000,
+    "deceleration_pulse_s2": 5800000
+  },
+  "repeatability": {
+    "low_mid_variation_percent_lt": 0.6,
+    "high_pass_variation_percent_approx": 2.08
+  },
+  "series": {
+    "acceleration": {
+      "unit": "pulse/s²",
+      "rows": [
+        {
+          "request": 25000,
+          "actual": 24598.7863,
+          "result": "PASS"
+        },
+        {
+          "request": 62500,
+          "actual": 61499.5939,
+          "result": "PASS"
+        },
+        {
+          "request": 156250,
+          "actual": 153907.5935,
+          "result": "PASS"
+        },
+        {
+          "request": 390625,
+          "actual": 384882.0748,
+          "result": "PASS"
+        },
+        {
+          "request": 976562.5,
+          "actual": 966384.7159,
+          "result": "PASS"
+        },
+        {
+          "request": 2441406.25,
+          "actual": 2441611.6818,
+          "result": "PASS"
+        },
+        {
+          "request": 6103515.625,
+          "actual": 6099014.2152,
+          "result": "PASS"
+        },
+        {
+          "request": 15258789.0625,
+          "actual": 10577642.3307,
+          "result": "RETRY"
+        },
+        {
+          "request": 15258789.0625,
+          "actual": 9988716.7589,
+          "result": "TRACKING_LIMIT"
+        }
+      ]
+    },
+    "deceleration": {
+      "unit": "pulse/s²",
+      "rows": [
+        {
+          "request": 25000,
+          "actual": 19675.0596,
+          "result": "PASS"
+        },
+        {
+          "request": 62500,
+          "actual": 56557.3463,
+          "result": "PASS"
+        },
+        {
+          "request": 156250,
+          "actual": 148769.8893,
+          "result": "PASS"
+        },
+        {
+          "request": 390625,
+          "actual": 378857.0034,
+          "result": "PASS"
+        },
+        {
+          "request": 976562.5,
+          "actual": 951107.6014,
+          "result": "PASS"
+        },
+        {
+          "request": 2441406.25,
+          "actual": 2380580.1505,
+          "result": "PASS"
+        },
+        {
+          "request": 6103515.625,
+          "actual": 5826862.2943,
+          "result": "PASS"
+        },
+        {
+          "request": 15258789.0625,
+          "actual": 9510494.0901,
+          "result": "RETRY"
+        },
+        {
+          "request": 15258789.0625,
+          "actual": 9391486.0776,
+          "result": "TRACKING_LIMIT"
+        }
+      ]
+    },
+    "angular_acceleration_trial_4": {
+      "unit": "rad/s²",
+      "rows": [
+        {
+          "request": 15.708,
+          "actual": 15.4558,
+          "result": "PASS"
+        },
+        {
+          "request": 39.2699,
+          "actual": 38.6429,
+          "result": "PASS"
+        },
+        {
+          "request": 98.1748,
+          "actual": 96.7072,
+          "result": "PASS"
+        },
+        {
+          "request": 245.4369,
+          "actual": 241.8162,
+          "result": "PASS"
+        },
+        {
+          "request": 613.5923,
+          "actual": 605.5872,
+          "result": "PASS"
+        },
+        {
+          "request": 1533.9808,
+          "actual": 1530.654,
+          "result": "PASS"
+        },
+        {
+          "request": 3834.952,
+          "actual": 3894.0598,
+          "result": "PASS"
+        },
+        {
+          "request": 9587.3799,
+          "actual": 6166.1687,
+          "result": "RETRY"
+        },
+        {
+          "request": 9587.3799,
+          "actual": 6231.9778,
+          "result": "TRACKING_LIMIT"
+        }
+      ]
+    }
+  }
+}

@@ -40,9 +40,8 @@ class FakeEngine:
 
 @pytest.fixture
 def bench(tmp_path,monkeypatch):
-    profile=tmp_path/"profile.json"
-    profile.write_text(json.dumps(PROFILE))
-    monkeypatch.setenv("MOTORLAB_DEVICE_PROFILE",str(profile))
+    # Protocol tests inject synthetic settings without enabling disk profiles.
+    monkeypatch.setattr(hardware,"load_profile",lambda:PROFILE.copy())
     r=WorkbenchRunner(tmp_path)
     def act(name,**kw):
         return r.action("operator-001",name,dict(revision=r.revision,**kw))
@@ -323,13 +322,15 @@ def test_reference_uses_measured_rest_and_clears_on_failure(bench):
 
 def test_saved_hold_requires_fresh_browser_confirmation(bench,tmp_path,monkeypatch):
     r,act=bench
+    from motorlab import commissioning
+    monkeypatch.setattr(hardware,"load_profile",commissioning.load_profile)
     old=PROFILE|dict(move_pulses=None,staged_hold_limits=True)
     path=tmp_path/"hold.json"
     path.write_text(json.dumps(old))
     monkeypatch.setenv("MOTORLAB_DEVICE_PROFILE",str(path))
     act("setup_reset")
     preview=act("discover")["hold_setup"]
-    assert preview["hold_candidate"] and not preview["enabled"]
+    assert not preview["hold_candidate"] and not preview["enabled"]
     assert not preview["staged"] and all(v is None for v in preview["profile"].values())
     act("setup_confirm")
     act("hw_confirm")

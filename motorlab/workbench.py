@@ -50,6 +50,8 @@ class WorkbenchRunner(DemoRunner):
                     raise Conflict("再スキャンして計測範囲を確認してください。")
                 if plan.get("speed_only") and (not plan.get("sweep") or not plan["motion"] or payload.get("manual_probe")):
                     raise Conflict(plan.get("reason") or "段階昇速の条件を再確認してください。")
+                if plan.get("characterize") and (payload.get("manual_probe") or not plan["motion"] or not plan.get("feedback_peak_pps")):
+                    raise Conflict(plan.get("reason") or "今回のスキャンと設備条件を確認してください。")
                 confirm(plan,payload)
                 if payload.get("manual_probe"):
                     if plan["fixture"] or not plan["motion"]:
@@ -187,8 +189,12 @@ class WorkbenchRunner(DemoRunner):
                     if fid and fid not in self.fixtures:
                         raise Conflict("治具を再選択してください。")
                     speed_only=payload.get("speed_only",False)
+                    characterize=payload.get("characterize",False)
+                    if characterize and speed_only:
+                        raise Conflict("計測経路の指定が重複しています。")
                     self.auto_offer=offer(self.preview,self.discovery,self.fixtures.get(fid),
-                                          payload.get("feedback_rpm",""),speed_only or payload.get("explore",False))
+                                          payload.get("feedback_rpm",""),characterize or speed_only or payload.get("explore",False),
+                                          characterize=characterize)
                     if speed_only and self.auto_offer:
                         self.auto_offer["speed_only"]=True
                         if not self.auto_offer.get("sweep"):

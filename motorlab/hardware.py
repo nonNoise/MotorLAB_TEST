@@ -28,6 +28,19 @@ ERRORS = {10:"停止要求または監視通信断",11:"周期超過",12:"WKCま
           73:"mlockall メモリ固定失敗。C端末でMEMLOCK上限を確認してください。"}
 
 
+def failure_class(code,ok):
+    if ok:
+        return None
+    if code==70:
+        return "STOP_UNCONFIRMED"
+    if code in (11,18):
+        return "CYCLE_OVERRUN"
+    if code in (12,20,21,71):
+        return "COMMUNICATION_ERROR"
+    return {10:"STOP_OR_WATCHDOG",13:"DRIVE_FAULT",14:"GUARD_LIMIT",
+            19:"STANDSTILL_ERROR"}.get(code,"INCOMPLETE")
+
+
 def identity(check):
     device = check["devices"][0]
     return tuple(device.get(key) for key in ("master","position","vendor_id","product_code","revision","serial"))
@@ -91,7 +104,7 @@ class Hardware:
         self.exit_code = None
         self.save_error = ""
         self.base_profile = self.profile.copy()
-        # Keep explicit file restrictions for checks only. Never seed a new hold from disk.
+        # Sessions always start without permission to energize.
         self.hold_candidate = self.profile.get("move_pulses") is None and self.profile.get("allow_enable") is True
         if self.hold_candidate:
             self.profile=dict(model=PROFILE_ID,**IDENTITY,allow_enable=False)
@@ -316,9 +329,11 @@ class Hardware:
             required.add("6502:00")
             fresh=read_details(check["executable"],check["devices"][0],self.model,time.monotonic()+.75,required)
             current=fresh["communication"]["sdo_objects"]
-            if any(current[k].get("raw_number") is None or current[k]["raw_number"]!=initial[k].get("raw_number")
-                   for k in required):
-                raise Conflict("分解能・制御モード・設定上限の再読取に失敗または変更を検出。再スキャンしてください。")
+            for k in sorted(required):
+                actual=current[k].get("raw_number")
+                expected=initial[k].get("raw_number")
+                if actual is None or actual!=expected:
+                    raise Conflict(f"再読取に失敗または変更を検出。SDO {k}={actual} ／ 条件 00の読取値 {expected} と一致。再スキャンしてください。")
         self.analysis = None
         self.exit_code = None
         self.rejection=None
@@ -442,7 +457,7 @@ class Hardware:
             if ok and (self.meta["coarse"]["peak_pps"]>=self.meta["effective_limits"]["max_velocity_pps"] or
                        any(abs(row[2]-row[3])>=self.meta["effective_limits"]["max_following_pulses"] for row in self.rows)):
                 self.meta["coarse"].update(passed=False,reason="速度または偏差が監視上限に到達")
-        self.meta.update(status="MEASURED" if ok else "ABORTED",exit_code=code,
+        self.meta.update(failure_class=failure_class(code,ok),status="MEASURED" if ok else "ABORTED",exit_code=code,
                          stop=self.stop,message=self.message,count=len(self.rows))
         if self.rows:
             positions=[x[3] for x in self.rows]

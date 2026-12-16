@@ -106,9 +106,8 @@ static int valid_id(const char *s) {
         strspn(s,"0123456789abcdefABCDEF-_")==strlen(s);
 }
 static int parse_signal(json_t *payload,struct excitation *s,int a[6],json_t *motion,int initial) {
-    const char *path=getenv("MOTORLAB_DEVICE_PROFILE");
     json_t *o=json_object_get(payload,"signal");
-    if ((!path && !motion) || a[0]!=2 || !json_is_object(o) ||
+    if (!motion || a[0]!=2 || !json_is_object(o) ||
         !json_is_true(json_object_get(payload,"motion_confirmed"))) return 0;
     const char *keys[]={"shape","pre","duration","post","rise","amplitude","rate",
                         "f0_mhz","f1_mhz","cycles","lower","upper","accel"};
@@ -128,7 +127,7 @@ static int parse_signal(json_t *payload,struct excitation *s,int a[6],json_t *mo
                     s->post!=1000 || s->rise!=1000 || s->accel<6LL*abs(a[1]))) return 0;
     if (motion && (!json_is_integer(json_object_get(motion,"serial")) ||
                    json_integer_value(json_object_get(motion,"serial"))!=s->serial)) return 0;
-    json_t *p=motion?json_incref(motion):json_load_file(path,JSON_REJECT_DUPLICATES,NULL);
+    json_t *p=json_incref(motion);
     if (!p) return 0;
     json_t *peak=json_object_get(p,"feedback_peak_pps");
     if (peak) {
@@ -181,19 +180,9 @@ static const char *config_error(json_t *args,int a[6],int session_hold,json_t *p
             !json_is_null(json_object_get(profile,"move_pulses")))) return "CONFIG_HOLD";
     } else if (profile) return "CONFIG_ARGS";
     if (a[0]==0) return !a[1] && a[2]==INT_MAX && a[3]==INT_MAX && a[4]==INT_MAX ? NULL : "CONFIG_ARGS";
-    const char *path=getenv("MOTORLAB_DEVICE_PROFILE");
     if (a[0]!=1 && a[0]!=2) return "CONFIG_ARGS";
-    if (motion && path && *path) {
-        json_t *disk=json_load_file(path,JSON_REJECT_DUPLICATES,NULL);
-        if (!disk) return "CONFIG_PROFILE_READ";
-        int legacy=json_is_null(json_object_get(disk,"move_pulses")) &&
-            json_is_true(json_object_get(disk,"allow_enable"));
-        json_decref(disk);
-        if (!legacy) return "CONFIG_MOVE";
-    }
-    if (!profile && (!path || !*path)) return "CONFIG_NO_PROFILE";
-    json_t *p=profile?json_incref(profile):json_load_file(path,JSON_REJECT_DUPLICATES,NULL);
-    if (!p) return "CONFIG_PROFILE_READ";
+    if (!profile) return "CONFIG_NO_PROFILE";
+    json_t *p=json_incref(profile);
     const char *keys[]={"move_pulses","max_travel_pulses","max_velocity_pps","max_following_pulses"};
     const char *codes[]={"CONFIG_MOVE","CONFIG_TRAVEL","CONFIG_VELOCITY","CONFIG_FOLLOWING"};
     const char *error=NULL;
@@ -348,13 +337,6 @@ int main(void) {
     signal(SIGPIPE,SIG_IGN);
     signal(SIGTERM,quit); signal(SIGINT,quit);
     umask(0077);
-    const char *path=getenv("MOTORLAB_DEVICE_PROFILE");
-    int configured=path && *path;
-    if (path && *path && path[0]!='/') {
-        char *absolute=realpath(path,NULL);
-        if (!absolute || setenv("MOTORLAB_DEVICE_PROFILE",absolute,1)) return 1;
-        free(absolute);
-    }
     const char *dir=getenv("MOTORLAB_RUNTIME_DIR");
     char fallback[64];
     snprintf(fallback,sizeof fallback,"/tmp/motorlab-%u",(unsigned)getuid());
@@ -386,8 +368,7 @@ int main(void) {
         perror("control.sock");return 1;
     }
     fprintf(stderr,"MotorLab IPC v1 %s %s/control.sock\n",BACKEND,dir);
-    diagnostic("[IDLE] 接続待ち / 工程00とOKはPython側。試験開始時に接続 / profile=%s",
-               configured?"指定あり":"未指定（工程02は画面で設定）");
+    diagnostic("[IDLE] 接続待ち / 今回の試験で承認した設定のみ");
     while (!quitting) {
         struct pollfd p={.fd=listener,.events=POLLIN};
         if (poll(&p,1,200)<=0) continue;

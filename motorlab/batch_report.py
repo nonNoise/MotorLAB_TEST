@@ -4,6 +4,7 @@ import json
 import re
 from .models import asset_folder
 from .runner import write_json
+from .reference import for_report, acceleration
 
 
 def scan_model(root,ref):
@@ -22,8 +23,18 @@ def begin(root,folder,data):
 
 
 def preliminary(folder,data):
-    rows=[x for x in data["history"] if int(x["label"][:2])<=11]
+    last=2 if data.get("characterize") else 11
+    rows=[x for x in data["history"] if int(x["label"][:2])<=last]
+    observed=data.get("preliminary_peaks")
+    if observed is None:
+        observed=data["measured_peaks"]
+    rev=(data["approval"]["plan"].get("motion") or {}).get("pulses_per_rev")
+    rates={k:acceleration(observed.get(k),"pulse/s²",rev)
+           for k in ("measured_accel_pps2","measured_decel_pps2")}
     write_json(folder/"Preliminary_Model.json",dict(reference=data["model_ref"],
+        observed_accelerations=rates,physical_maximum_confirmed=False,
+        probe_results=data.get("probe_results",[]),main_amplitude=data.get("main_amplitude"),
+        failure_class=data.get("failure_class"),
         manual_result=data.get("manual_result"),minimum=data["minimum"],coarse=data["coarse"],speed_trials=data["speed_trials"],
         best_speed=data["best_speed"],tracking_loss=data["tracking_loss"],
         speed_guard=data["speed_guard"],runs=[x["run"] for x in rows],
@@ -32,8 +43,11 @@ def preliminary(folder,data):
 
 def finish(root,folder,data):
     preliminary(folder,data)
+    rev=(data["approval"]["plan"].get("motion") or {}).get("pulses_per_rev")
+    data["converted_peaks"]={k:acceleration(data["measured_peaks"].get(k),"pulse/s²",rev)
+                             for k in ("measured_accel_pps2","measured_decel_pps2")}
     write_json(folder/"operating_envelope.json",{k:data[k] for k in
-        ("minimum","best_speed","tracking_loss","speed_guard","speed_end","motor_max_rpm",
+        ("converted_peaks","minimum","best_speed","tracking_loss","speed_guard","speed_end","motor_max_rpm",
          "measured_peaks","speed_ceiling_rpm","motor_velocity","model_ref","termination")})
     identified=dict(identification_status=data["identification"],identified_model=None)
     validation=None
@@ -83,12 +97,31 @@ def finish(root,folder,data):
         diagnostic+=(f'<p>02B 最初の指令変化から位置変化まで {approx}{change["elapsed_ms"]:.2f} ms ／ '
                      f'{change["delta_pulse"]} pulse（継続回転は別判定）</p>')
     trials=data["speed_trials"]
+    if data.get("converted_peaks"):
+        for key,label in (("measured_accel_pps2","加速度"),("measured_decel_pps2","減速度")):
+            rate=data["converted_peaks"].get(key)
+            value=(f'{rate["pulse_s2"]:.4f} pulse/s² ／ {rate["rad_s2"]:.4f} rad/s²' if rate else "未取得")
+            diagnostic+=f"<p>今回の観測{label}ピーク　{value}</p>"
     if trials:
         diagnostic+="<h2>段階昇速</h2><table><tr><th>指令 pulse/s</th><th>実測 pulse/s</th><th>偏差 %</th><th>2走確認</th></tr>"
         for t in trials:
             diagnostic+=(f'<tr><td>{t["target_pps"]}</td><td>{t["measured_pps"]:.3f}</td>'
                          f'<td>{t["deviation_pct"]:.2f}</td><td>{"確認済み" if t["confirmed"] else "未確定"}</td></tr>')
         diagnostic+="</table>"
+    ref=for_report(scan_model(root,data["model_ref"]))
+    if ref:
+        write_json(folder/"reference.json",ref)
+        base=ref["measured"]
+        conditions=ref["evidence"]["conditions"]
+        diagnostic+=(f'<h2>無負荷の比較基準（Mode {conditions["mode"]} ／ {conditions["characterization_speed_rpm"]} rpm）</h2>'
+                     f'<p>コンソール由来、原波形未検証。今回のMode {ref["current_mode"]} とは別試験。保証値・運転上限には使用しません。</p>'
+                     f'<p>到達記録 {ref["evidence"]["observed_speed_rpm"]} rpm ／ 減速判定の許容誤差 {conditions["deceleration_tolerance_percent"]}%</p>'
+                     '<table><tr><th>試験</th><th>最大PASS</th><th>換算 rad/s²</th></tr>')
+        for key,title in (("acceleration","加速"),("deceleration","減速"),("angular_acceleration_trial_4","角加速度（試験4）")):
+            v=base[key]
+            diagnostic+=(f'<tr><td>{title}</td><td>{v["max_pass"]["value"]} {escape(v["unit"])}</td>'
+                         f'<td>{v["converted"]["rad_s2"]:.4f}</td></tr>')
+        diagnostic+=f'</table><a href="/api/runs/{data["id"]}/reference.json">全測定点・暫定モデル JSON</a>'
     skipped="".join("<li>"+escape(x)+"</li>" for x in data["skipped"])
     body=f"""<!doctype html><html lang="ja"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>MotorLab 計測レポート</title>
@@ -98,7 +131,7 @@ td,th{{padding:9px;border-bottom:1px solid #dbe4de;text-align:left}}tr{{break-in
 @media print{{body{{font-size:10px}}div{{overflow:visible}}}}</style>
 <header>MotorLab　/　EtherCAT　·　{escape(data["id"])}<h1>計測レポート</h1>
 {escape(data["model_ref"]["asset"])}　／　{escape((data["fixture"] or dict(name="無負荷"))["name"])}
-<p>{escape(data["message"])}</p><b>最高安定速度　{rpm}</b>　／　モデル検証　{escape(data["identification"])}
+<p>{escape(data.get("failure_class") or "")} {escape(data["message"])}</p><b>最高安定速度　{rpm}</b>　／　モデル検証　{escape(data["identification"])}
 <p>{escape(data["speed_end"] or "速度探索の完了記録なし")}</p></header>
 {diagnostic}<h2>閉ループ位置応答</h2><table>{''.join(stats)}</table>
 <h2>計測結果</h2><div><table><thead><tr><th>走</th><th>工程</th><th>位置幅<br>pulse</th>

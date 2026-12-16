@@ -142,4 +142,4 @@ def test_setup_diagnostics_without_profile(monkeypatch,out,err,code):
     assert commissioning.load_profile()["allow_enable"] is False
     monkeypatch.setenv("MOTORLAB_DEVICE_PROFILE","missing-profile.json")
     if out==RAW:
-        assert commissioning.probe_igh()["code"]=="PROFILE"
+        assert commissioning.probe_igh()["code"]==code

@@ -187,7 +187,7 @@ def test_no_resolution(rig):
     assert rig.calls==[0] and rig.r.automatic.skipped
     view=rig.r.automatic.view()
     assert "エンコーダ分解能" in view["motion_block_reason"]
-    assert view["guidance"] is None
+    assert "encoder_per_rev=null" in view["guidance"]
 
 
 def test_blank_speed_uses_normal_plan_and_requires_approval(rig):
@@ -728,3 +728,43 @@ def test_probe_first_change_excludes_stop_trace():
     rows[-1]=(1757,1757000000,-9855,-9856)
     assert first_change(rows,issue,0)==dict(cycles=497,elapsed_ms=497,estimated=False,delta_pulse=2)
     assert first_change(rows[:-2]+rows[-1:],issue,0) is None
+
+
+def test_fresh_characterization(rig,monkeypatch,tmp_path):
+    from motorlab import models
+    import shutil
+    root=tmp_path/"driver"
+    root.mkdir()
+    for file in models.MODELS.glob("*.json"):
+        if not file.name.endswith("_Model.json"):
+            shutil.copyfile(file,root/file.name)
+    monkeypatch.setattr(models,"MODELS",root)
+    monkeypatch.setenv("MOTORLAB_DEVICE_PROFILE",str(tmp_path/"broken.json"))
+    (tmp_path/"broken.json").write_text("{")
+    b=rig
+    b.act("discover",characterize=True)
+    assert "feedback_peak_pps=null" in b.r.auto_offer["guidance"]
+    with pytest.raises(Conflict):
+        b.start()
+    b.act("discover",characterize=True,feedback_rpm="6")
+    plan=b.r.auto_offer
+    assert plan["motor_velocity"]["pps"] is None and plan["feedback_peak_pps"]==1000
+    b.act("auto_start",auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,
+          feedback_confirmed=True,sweep_confirmed=True)
+    batch=b.r.automatic
+    for _ in range(130):
+        if not batch.active:
+            break
+        b.tick()
+    assert batch.completed,batch.message
+    assert len(batch.probe_results)==2 and batch.main_amplitude==6
+    labels=[x["label"] for x in batch.history]
+    before=labels[:labels.index("03 微小移動")]
+    assert any("段階昇速" in x for x in before) and any("加減速" in x for x in before)
+    assert labels[-1].startswith("18")
+    folder=b.r.root/batch.id
+    assert (folder/"TLC57-E_Model.json").exists()
+    assert (folder/"reference.json").exists()
+    assert batch.adaptive.best_speed["target_pps"]==plan["sweep"]["top"]
+    assert batch.view()["motor_max_rpm"] is None
+    assert "TRACKING_LIMIT" not in (folder/"summary.json").read_text(encoding="utf8")

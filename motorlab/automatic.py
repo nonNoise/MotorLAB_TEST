@@ -4,10 +4,10 @@ from decimal import Decimal
 import time
 import uuid
 from datetime import datetime, timezone
-from .characterize import choices, SHAPES
+from .characterize import choices, SHAPES, suggested_conditions
 from .hardware import COMMAND_MIN, COMMAND_MAX, LIMIT_KEYS, identity
 from .runner import Conflict, write_json
-from .adaptive import Adaptive, SPEED_STAGES, speed_rates, sweep_offer
+from .adaptive import Adaptive, SPEED_STAGES, speed_rates, sweep_offer, procedure
 from .fixtures import check_limits, registry
 from .models import asset_folder
 from . import batch_report, handturn
@@ -34,12 +34,13 @@ def motor_velocity(scan,ref,rev):
     return info
 
 
-def offer(hw, report, fixture=None, feedback_rpm='', explore=False):
+def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, characterize=False):
     refs=report.get("inventory",[])
     if len(refs)!=1 or not refs[0]["known"] or "communication" not in refs[0]["tests"]:
         return None
     ref=refs[0]
-    plan=dict(token=uuid.uuid4().hex,scan=ref["scan"],motion=None,fixture=fixture,feedback_rpm=feedback_rpm,explore=explore)
+    plan=dict(token=uuid.uuid4().hex,characterize=characterize,scan=ref["scan"],motion=None,fixture=fixture,feedback_rpm=feedback_rpm,explore=explore)
+    plan["procedure"]=procedure()
     scan=hw.scanned
     res=scan.get("resolution",{})
     rev=res.get("command_per_rev",{}).get("value")
@@ -56,7 +57,7 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False):
         missing.append("エンコーダ分解能")
     if loop!=2:
         missing.append("閉ループ確認")
-    if not scan.get("mode_mask",0)&(1<<(mode-1)):
+    if scan.get("mode_mask") is None or not scan["mode_mask"]&(1<<(mode-1)):
         missing.append("CSP対応")
     if center is None:
         missing.append("現在位置 6064")
@@ -68,7 +69,10 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False):
     if not {"hold","relative_move"}.issubset(ref["tests"]):
         missing.append("保持・移動対応")
     if missing:
-        return dict(plan,reason="未確認項目　"+"、".join(missing))
+        return dict(plan,reason="未確認項目　"+"、".join(missing),
+                    guidance=(f"scan: command_per_rev={rev} [{COMMAND_MIN}..{COMMAND_MAX}], "
+                             f"encoder_per_rev={enc} (>0), loop_mode={loop} (=2), "
+                             f"mode_mask={scan.get('mode_mask')} (bit {mode-1}), position_pulse={center} (必須)").replace("None","null"))
     if hw.base_profile.get("move_pulses") is not None or (
             "move_pulses" in hw.base_profile and not hw.hold_candidate):
         return dict(plan,reason="外部プロファイルを優先。移動は個別試験を使用してください。")
@@ -99,9 +103,12 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False):
         peak=int((registered or fixture)["max_velocity_pps"])
         if hw.hold_candidate and type(hw.base_profile.get("max_velocity_pps")) is int:
             peak=min(peak,hw.base_profile["max_velocity_pps"])
+    if characterize and peak is None:
+        return dict(plan,reason="設備の瞬時速度上限が未確認です。",
+                    guidance="feedback_peak_pps=null ／ 取得元=登録治具または現場承認 ／ 正の許容値が必要です。モーターの最大性能は未取得でも計測できます。")
     if motor_cap is not None:
         if motor_cap<2*a:
-            return dict(plan,reason="実機の最大速度設定が微小試験の指令上限を下回ります。")
+            return dict(plan,reason=f"実機の最大速度設定が微小試験の指令上限を下回ります。scanned max_velocity={motor_cap} pulse/s 条件 ≥ {2*a}")
         candidates=[motor_cap]
         if peak is not None:
             candidates.append(peak)
@@ -118,17 +125,20 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False):
         if registered and peak>registered["max_velocity_pps"]:
             return dict(plan,reason="治具の昇速試験用速度上限を超えます。")
         sweep=sweep_offer(rev,enc,peak,sweep_travel,sweep_accel)
-        if not sweep:
+        if sweep:
+            sweep.update(travel=sweep_travel,accel=sweep_accel,registered=bool(registered))
+        elif not characterize:
             return dict(plan,reason="通常の指令上限を超える探索余地がありません。上限探索を解除して再スキャンしてください。")
-        sweep.update(travel=sweep_travel,accel=sweep_accel,registered=bool(registered))
     # Reserve cumulative displacement for each non-returning trajectory.
     budget=travel+a+4*travel+7*q*4+2*q  # 02B command plus tracking margin
+    if characterize:
+        budget+=a+q  # additional, separately stopped displacement probe
     for c in choices(hw.model):
         if c["key"]=="speed" and c["supported"]:
             # Reserve both runs at each stage before presenting the approval.
             budget+=2*(sweep["stages"] if sweep else SPEED_STAGES)*sweep_travel
         elif c["shape"]=="Ramp":
-            budget+=7*q*(2 if c["sweep"] else 1)
+            budget+=7*q*(len(plan["procedure"]["acceleration_rise_divisors"]) if c["key"]=="accel" else 2 if c["sweep"] else 1)
         if c["shape"]=="Step":
             budget+=a*(3 if c["sweep"] else 1)
     if abs(center)+budget>2147483647 or (budget>=rev and not registered):
@@ -145,12 +155,12 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False):
         entry=scan.get("configured_limits",{}).get(key,{})
         if entry.get("unit")==unit and entry.get("source")=="scanned" and entry.get("value") is not None:
             if (value<entry["value"] if key=="min_position" else value>entry["value"]):
-                return dict(plan,motion=None,reason="実機設定範囲外 "+key)
+                return dict(plan,motion=None,reason=f"実機設定範囲外 {key}={entry['value']} {unit} (scanned) ／ 計画値 {value} {unit}")
     if peak is not None:
         # Only an explicitly reviewed machine limit can change input supervision.
         # Never derive it from a failed run, nominal speed or quantization.
         if not 2*a<=peak<=2147483647:
-            return dict(plan,motion=None,reason="設備の実測速度上限が試験条件に合いません。")
+            return dict(plan,motion=None,reason=f"設備の実測速度上限が試験条件に合いません。feedback_peak_pps={peak}（設備・SDO制約後）条件 {2*a}〜2147483647")
         caps=[]
         if fixture:
             caps.append(fixture["max_velocity_pps"])
@@ -188,16 +198,26 @@ class Batch:
         self.skipped=[]
         self.coverage={}
         self.termination=None
+        self.failure_class=None
         self.message="自動計測中"
         self.speed_only=plan.get("speed_only",False)
         self.queue=[dict(test,number=i) for i,test in enumerate(choices(r.hw.model),4)
                     if not self.speed_only or test["key"] in ("start","stable","speed")]
+        self.preliminary=plan.get("characterize",False)
+        self.probe_results=[]
+        self.main_amplitude=None
+        if self.preliminary:
+            keys=("start","stable","speed","accel")
+            self.pre_queue=[c for c in self.queue if c["key"] in keys]
+            self.queue=[c for c in self.queue if c["key"] not in keys]
+        else:
+            self.pre_queue=[]
         self.route=[1,2,3]+[test["number"] for test in self.queue]
         self.ladder=[]
         self.label="01 通信確認"
         self.due=0
         self.status="NOT_VALIDATED"
-        self.adaptive=Adaptive(plan.get("sweep"))
+        self.adaptive=Adaptive(plan.get("sweep"),plan.get("procedure"))
         self.normal_profile=None
         self.turn_phase=None
         self.trace=None
@@ -209,6 +229,7 @@ class Batch:
         self.completed=False
         self.last_run=None
         self.conditions=None
+        self.preliminary_peaks=None
         self.required={k:None for k in ("gain","time_constant","delay","transfer_function","discrete_model","validation")}
         self.step=1
         self.approval=dict(step="現物・固定・独立停止・表示範囲の確認",
@@ -228,13 +249,17 @@ class Batch:
             self.queue[0]["name"] if self.queue else "結果保存")
         if self.step==2 and not self.probing:
             nxt="02A 手回し" if self.plan.get("manual_probe") else "02B 粗チェック"
+        if self.step==2 and self.preliminary and (self.probing or self.probe_results):
+            nxt=("02B 移動応答の再確認" if self.probing and self.main_amplitude is None else
+                 "02B "+self.pre_queue[0]["name"] if self.pre_queue else "03 微小移動")
         if self.turn_phase:
             nxt="00 再スキャン"
-        return dict(speed_only=self.speed_only,route=self.route,ladder=self.ladder,
+        return dict(preliminary_peaks=self.preliminary_peaks,probe_results=self.probe_results.copy(),main_amplitude=self.main_amplitude,
+                    characterize=self.plan.get("characterize",False),speed_only=self.speed_only,route=self.route,ladder=self.ladder,
                     turn_phase=self.turn_phase,manual_result=self.manual_result,
                     manual_live=self.trace.live() if self.trace else None,
                     id=self.id,active=self.active,message=self.message,label=self.label,coarse=self.coarse,
-                    coverage=self.coverage.copy(),termination=self.termination,
+                    coverage=self.coverage.copy(),termination=self.termination,failure_class=self.failure_class,
                     motion_block_reason=self.plan.get("reason") if not self.plan["motion"] else None,
                     guidance=self.plan.get("guidance"),
                     step=self.step,completed=self.completed,partial_report=self.partial_report,conditions=self.conditions,
@@ -259,7 +284,7 @@ class Batch:
         write_json(folder/"summary.json",data)
         if first:
             batch_report.begin(r.root,folder,data)
-        if self.active and self.step>=12 and not (folder/"Preliminary_Model.json").exists():
+        if self.active and (self.step>=12 or (self.plan.get("characterize") and self.step==3)) and not (folder/"Preliminary_Model.json").exists():
             batch_report.preliminary(folder,data)
         if not self.active:
             batch_report.finish(r.root,folder,data)
@@ -281,9 +306,11 @@ class Batch:
                 message+=f" ／ 手回し波形保存失敗 {exc}"
         self.turn_phase=None
         self.restore_profile(r.hw)
-        if failed and self.step==10 and not self.adaptive.speed_end:
+        if failed and (self.step==10 or (r.hw.series and r.hw.series["recipe"]=="speed")) and not self.adaptive.speed_end:
             self.adaptive.speed_end=message
         if failed:
+            self.failure_class=("TRACKING_LIMIT" if self.adaptive.tracking_loss else
+                                getattr(r.hw,"meta",{}).get("failure_class") or "INTERRUPTED")
             self.coverage[self.label]="interrupted"
         self.termination="interrupted" if failed else "communication_only" if not self.plan["motion"] else (
             "validated" if self.status=="VALIDATED" and not self.missing()
@@ -410,23 +437,25 @@ class Batch:
             self.adaptive.reason="静止・保持ノイズと指令・エンコーダ分解能に基づく微小移動"
             h.passed=1
             h.kind=2
-            h.apply_motion(dict(p,move_pulses=self.plan["probe_pulses"],approved=True,allow_characterization=True,
-                                min_position_pulses=p["center"]-p["budget"],
-                                max_position_pulses=p["center"]+p["budget"]),device)
-            if "feedback_peak_pps" in self.plan:
-                h.profile["feedback_peak_pps"]=self.plan["feedback_peak_pps"]
+            self.prepare_move(h,p,device,self.plan["probe_pulses"])
             self.probing=True
             self.label="02B 粗チェック"
         elif self.probing:
             if not self.coarse or not self.coarse["passed"] or self.coarse["run_id"]!=h.run_id:
                 raise Conflict("粗チェック未完了")
+            if self.preliminary:
+                if self.main_amplitude is None:
+                    self.main_amplitude=min(p["move_pulses"],self.plan["probe_pulses"]+self.coarse["delta_pulse"])
+                    self.label="02B 移動応答の再確認"
+                    self.adaptive.reason="初回指令に今回の正方向実変位を加算。承認済みの移動量で制限"
+                    self.prepare_move(h,p,device,self.main_amplitude)
+                    return self.start(r)
+                self.probing=False
+                h.suggestions=suggested_conditions(h)
+                return self.next_recipe(r,h,device,p)
             self.probing=False
             self.adaptive.reason="粗チェックで正方向の応答を確認。承認済みの03指令へ"
-            h.apply_motion(dict(p,approved=True,allow_characterization=True,
-                                min_position_pulses=p["center"]-p["budget"],
-                                max_position_pulses=p["center"]+p["budget"]),device)
-            if "feedback_peak_pps" in self.plan:
-                h.profile["feedback_peak_pps"]=self.plan["feedback_peak_pps"]
+            self.prepare_move(h,p,device,p["move_pulses"])
             self.label="03 微小移動"
         else:
             if not h.series:
@@ -449,55 +478,82 @@ class Batch:
                         h.run_id=None
                         h.rows=[]
                         return self.start(r)
-            self.restore_profile(h)
-            while self.queue:
-                c=self.queue.pop(0)
-                name=f'{c["number"]:02} '+c["name"]
-                key=c["key"]
+            return self.next_recipe(r,h,device,p)
+        self.start(r)
+
+    def prepare_move(self,h,p,device,amplitude):
+        h.apply_motion(dict(p,move_pulses=amplitude,approved=True,allow_characterization=True,
+                            min_position_pulses=p["center"]-p["budget"],
+                            max_position_pulses=p["center"]+p["budget"]),device)
+        if "feedback_peak_pps" in self.plan:
+            h.profile["feedback_peak_pps"]=self.plan["feedback_peak_pps"]
+
+    def next_recipe(self,r,h,device,p):
+        self.restore_profile(h)
+        queue=self.pre_queue if self.preliminary else self.queue
+        while queue:
+            c=queue.pop(0)
+            name=f'{c["number"]:02} '+c["name"]
+            key=c["key"]
+            if key=="speed":
+                name="10 段階昇速・最高安定回転数"
+            if key=="accel":
+                name+="・減速・速度ステップ応答（加速度制限付き）"
+            if self.preliminary:
+                name="02B "+name[3:]
+            if self.preliminary and key in ("start","stable","speed") and key not in h.suggestions:
+                raise Conflict(name+" ／ suggestions."+key+"=null（今回の波形・許容範囲で生成不可）")
+            if self.speed_only and key not in h.suggestions:
+                raise Conflict(name+" の対応条件がありません。段階昇速を中止しました。")
+            if key not in h.suggestions:
+                self.coverage[name]="restricted" if c["supported"] else "unsupported"
+                self.skipped.append(name+(" ／ 承認範囲内で条件を生成できません" if c["supported"] else " ／ 非対応"))
+                continue
+            try:
+                cfg=self.adaptive.conditions(h,c)
+                if self.preliminary and key=="start":
+                    self.adaptive.reason="02Bで確認した変位と今回の分解能から指令を生成"
+                if key=="speed" and self.adaptive.sweep:
+                    sweep=self.adaptive.sweep
+                    if (not self.approval["sweep_confirmed"] or
+                            h.profile.get("feedback_peak_pps")!=sweep["peak"] or
+                            cfg["points"][-1]!=sweep["top"]):
+                        raise Conflict("承認した探索条件との不一致")
+                    # Only this recipe uses the separate command limit
+                    # approved at 00. No limit is learned from trip data.
+                    self.normal_profile=h.profile
+                    h.profile=dict(h.profile,max_velocity_pps=sweep["top"],
+                                   max_travel_pulses=sweep["travel"],max_acceleration_pps2=sweep["accel"])
+                h.prepare_experiment(cfg,device)
+                self.adaptive.tune(h)
                 if key=="speed":
-                    name="10 段階昇速・最高安定回転数"
-                if key=="accel":
-                    name+="・減速・速度ステップ応答（加速度制限付き）"
-                if self.speed_only and key not in h.suggestions:
-                    raise Conflict(name+" の対応条件がありません。段階昇速を中止しました。")
-                if key not in h.suggestions:
-                    self.coverage[name]="restricted" if c["supported"] else "unsupported"
-                    self.skipped.append(name+(" ／ 承認範囲内で条件を生成できません" if c["supported"] else " ／ 非対応"))
-                    continue
-                try:
-                    cfg=self.adaptive.conditions(h,c)
-                    if key=="speed" and self.adaptive.sweep:
-                        sweep=self.adaptive.sweep
-                        if (not self.approval["sweep_confirmed"] or
-                                h.profile.get("feedback_peak_pps")!=sweep["peak"] or
-                                cfg["points"][-1]!=sweep["top"]):
-                            raise Conflict("承認した探索条件との不一致")
-                        # Only this recipe uses the separate command limit
-                        # approved at 00. No limit is learned from trip data.
-                        self.normal_profile=h.profile
-                        h.profile=dict(h.profile,max_velocity_pps=sweep["top"],
-                                       max_travel_pulses=sweep["travel"],max_acceleration_pps2=sweep["accel"])
-                    h.prepare_experiment(cfg,device)
-                    self.adaptive.tune(h)
-                    if key=="speed":
-                        self.ladder=[dict(pps=n,rpm=n*60/p["pulses_per_rev"]) for n in cfg["points"]]
-                except Conflict as exc:
-                    if self.speed_only:
-                        raise
-                    self.restore_profile(h)
-                    self.coverage[name]="restricted"
-                    self.skipped.append(name+" ／ 条件制約 "+str(exc))
-                    h.series=None
-                    continue
-                self.label=name
-                break
-            else:
-                if self.speed_only:
-                    best=self.adaptive.best_speed
-                    if not best or best["target_pps"]!=self.plan["sweep"]["top"]:
-                        raise Conflict("承認範囲上端の安定回転を確認できませんでした。")
-                    return self.finish(r,"段階昇速終了 ／ 承認範囲の上端まで2走確認。モーターの限界は未確定です。")
-                return self.finish(r,"自動計測終了")
+                    self.ladder=[dict(pps=n,rpm=n*60/p["pulses_per_rev"]) for n in cfg["points"]]
+            except Conflict as exc:
+                if self.speed_only or self.preliminary:
+                    raise
+                self.restore_profile(h)
+                self.coverage[name]="restricted"
+                self.skipped.append(name+" ／ 条件制約 "+str(exc))
+                h.series=None
+                continue
+            self.label=name
+            break
+        else:
+            if self.preliminary:
+                if not self.adaptive.best_speed:
+                    raise Conflict("best_speed=null ／ 今回の02Bで2走の安定速度確認が必要です。")
+                self.preliminary_peaks=self.adaptive.observed.copy()
+                self.preliminary=False
+                self.label="03 微小移動"
+                self.adaptive.reason="今回の02Bで追従と停止を確認した移動量で本計測"
+                self.prepare_move(h,p,device,self.main_amplitude)
+                return self.start(r)
+            if self.speed_only:
+                best=self.adaptive.best_speed
+                if not best or best["target_pps"]!=self.plan["sweep"]["top"]:
+                    raise Conflict("承認範囲上端の安定回転を確認できませんでした。")
+                return self.finish(r,"段階昇速終了 ／ 承認範囲の上端まで2走確認。モーターの限界は未確定です。")
+            return self.finish(r,"自動計測終了")
         self.start(r)
 
     def tick(self,r):
@@ -509,7 +565,9 @@ class Batch:
                     return
                 if self.probing:
                     self.coarse=h.meta.get("coarse")
-                if self.step==10:
+                    if self.coarse:
+                        self.probe_results.append(self.coarse)
+                if self.step==10 or (h.series and h.series["recipe"]=="speed"):
                     issue=h.meta.get("first_issue") or {}
                     if (issue.get("reason")==14 and issue.get("valid") and not issue.get("output_check")
                             and all(type(issue.get(k)) is int for k in ("position","command"))):
@@ -523,7 +581,7 @@ class Batch:
                     # The drive has stopped. Only evaluate dependencies and saved data.
                     self.partial_report=True
                     self.coverage["03 微小移動"]="restricted"
-                    for test in self.queue:
+                    for test in self.pre_queue+self.queue:
                         label=f'{test["number"]:02} '+test["name"]
                         self.coverage[label]="restricted" if test["supported"] else "unsupported"
                     self.skipped.append(("03・06・07・10" if self.speed_only else "03〜18")+" ／ 02Bの監視上限超過により運動試験を省略")

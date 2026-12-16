@@ -15,7 +15,7 @@ build/mockd: build/model_config.h native/daemon.c native/diagnostics.c native/dr
 	mkdir -p build
 	$(CC) $(CFLAGS) -Ibuild -DMOCK_ENGINE native/daemon.c native/diagnostics.c native/mock.c -ljansson -lm -o $@
 
-build/model_config.h: models/cia402_limits.json models/active.json $(wildcard models/*_Model.json) scripts/model_header.py motorlab/models.py
+build/model_config.h: models/cia402_limits.json models/active.json $(wildcard models/*.driver.json) scripts/model_header.py motorlab/models.py
 	python3 -m scripts.model_header
 
 .PHONY: check

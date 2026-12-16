@@ -114,10 +114,14 @@ def read_details(tool,device,model,deadline,only=None,*,use_native=True):
             index,sub=address.split(":")
             dtype=entry.get("datatype")
             typed=dtype in {"int8","uint8","int16","uint16","int32","uint32"}
+            if typed:
+                entry.update(bits=int(dtype.split("int")[1]),signed=dtype.startswith("int"))
             if native:
                 obj=native["objects"].get(address.upper(),{})
                 if "hex" not in obj:
-                    errors.append(f"{address} SDO upload abort=0x{obj.get('abort',0):08x}")
+                    abort=obj.get("abort")
+                    entry["abort_code"]=abort
+                    errors.append(f"{address} SDO upload abort=0x{abort:08x}" if type(abort) is int else f"{address} SDO未取得")
                     continue
                 data=bytes.fromhex(obj["hex"])
                 entry.update(raw=obj["hex"],raw_format="hex of EtherCAT little-endian bytes",raw_source="scanned")

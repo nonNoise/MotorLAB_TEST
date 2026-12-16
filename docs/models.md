@@ -2,12 +2,12 @@
 
 ## 初期値の根拠
 
-`models/TLC57-E_Model.json` は実機の MotorLab-00.json（2026-12-14 02:28:50 UTC）とメーカーESIの照合結果です。スキャン時の状態は SAFEOP / Flag E で、識別・対応機能の資料としてのみ使用しました。現在の接続確認は毎回行います。
+`models/TLC57-E.driver.json` がビルド時の通信定義です。旧モデルは資料用の legacy-tlc57e-scan.json として退避しました。過去の設定値や測定値は読み込みません。
 
 | 内容 | 取得元 |
 | --- | --- |
 | TLC57-E、Vendor 0x0A79、Product 0x3000、Revision 1、シリアル0、DC 64 bit、CoE | 実機スキャン |
-| メーカー、PDO、DC設定、対応モード、指令の設定範囲、エンコーダ公称値 | [メーカー資料](https://www.xlichuan.com/product-xq/179.html) と LC-EH_V1.2.xml |
+| メーカー、PDO、DC設定、対応モード、指令の設定範囲 | [メーカー資料](https://www.xlichuan.com/product-xq/179.html) と LC-EH_V1.2.xml |
 | 周期1 ms、利用するドライバ | 本プロジェクトで選択した構成 |
 | 実際の指令分解能、設定上限、治具の許容値、物理パラメータ | 初期値は null。公称値を実機値として扱いません |
 
@@ -21,7 +21,7 @@ python3 -m scripts.import_tlc MotorLab-00.json LC-EH_V1.2.xml review.json
 
 機種のキーは通信方式、Vendor ID、Product Code、Revisionです。名称だけで選択しません。EtherCATとCANは共通の `motorlab.model.v1` を使います。CAN実機の通信ドライバは未実装です。デモ専用の模擬値と試験定義は `models/demo.json` に分離しています。
 
-- 新規機種は `results/models/<key>/<key>_Model.json` に読取専用の雛形を作成します。スキャンから運転許可は付与されません。
+- 全機種で `results/models/<key>/<asset>/scans/<scan>/<MotorName>_Model.json` を新規作成します。スキャンから運転許可は付与されません。
 - 個体スキャンは `results/models/<key>/<asset>/scans/<scan>.json` に保存します。シリアルが0以外ならシリアルを優先します。0または不明なら手入力した個体IDを使い、空欄ならスキャンごとに別個体になります。IDは英数字、下線、ハイフンの48文字以内です。複数台の同時検出時はシリアルがない機器に匿名IDを付けます。再試験には1台ずつ接続して管理番号を入力してください。
 - 個体の `runs/<run>.json` が各試験の状態、同定結果と保存先を記録します。波形と結果は `results/IGH-<id>/` にあります。履歴の移設はresults全体で行います。
 - `samples.csv` は生波形、`result.json` は試験設定と判定、`identified_model.json` は今回の同定、`merged_model.json` はその時点の個体スキャンに今回の結果を加えたスナップショットです。再試験は新しいIDで保存します。
@@ -48,7 +48,7 @@ CiA402の機種には `models/cia402_limits.json` の位置上下限、最大速
 
 ### 対応機種の追加
 
-自動生成した雛形を確認し、メーカー資料とスキャンを照合してドライバ、PDO、SDO、制御モード、計測変数、換算、対応試験を登録します。対応ドライバを用意して検証したモデルのみ `models/*_Model.json` に配置します。現在のCアダプタは単軸CiA402 CSP、1 ms、Rx/Tx各1 PDOの構成用です。新しい通信方式や制御方式には対応アダプタの実装が必要です。
+自動生成した雛形を確認し、メーカー資料とスキャンを照合してドライバ、PDO、SDO、制御モード、計測変数、換算、対応試験を登録します。検証した通信定義のみ `models/*.driver.json` に配置します。現在のCアダプタは単軸CiA402 CSP、1 ms、Rx/Tx各1 PDOの構成用です。新しい通信方式や制御方式には対応アダプタの実装が必要です。
 
 `models/active.json` で選択後、`make IGH_PREFIX=/usr/local` でCを再ビルドし、CとPythonを起動し直します。ビルド時にモデルから `build/model_config.h` を生成します。PythonとCは開始前にモデルのSHA-256を照合します。試験中はJSONを解析しません。
 

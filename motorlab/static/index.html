@@ -31,7 +31,7 @@
       <li>CM4でMotorLabを起動し、「停止を確認してスキャン」を押します。結果と試験範囲を確認してからAUTOを開始します。</li>
       </ol><p>詳細：プロジェクトの docs/cm4-setup.md。この工程では励磁しません。実機試験には専用エンジンが必要です。</p></details>
       <div id="scan-options" hidden>
-        <h3 id="scan-target">無負荷 · 02B 粗チェック → 03 微小移動 → 段階昇速</h3>
+        <h3 id="scan-target">無負荷 · 02B 予備計測 → 本計測 → 同定</h3>
         <p>軸を停止してスキャンしてください。実機から分解能と設定を読み直します。</p>
         <label id="fixture-select" hidden>設備 <select id="fixture-id" autocomplete="off"><option value="">無負荷・アームなし</option></select></label>
         <p id="fixture-guide" hidden></p>
@@ -47,7 +47,7 @@
         <p id="physical-row"><label><input type="checkbox" id="physical-ok"> 負荷・取付・固定と独立した非常停止を現物で確認しました</label></p>
         <p id="isolation-row"><label><input type="checkbox" id="isolation-ok"> 停止・電源隔離のうえ治具を取り付け、作業完了と退避を確認しました</label></p>
         <p id="feedback-row" hidden><label><input type="checkbox" id="feedback-ok"> 表示した瞬時速度上限を設備の許容範囲と照合し、今回の試験に限って承認します</label></p>
-        <p id="sweep-row" hidden><label><input type="checkbox" id="sweep-ok"> 今回の工程10の指令速度、加減速、移動範囲を設備と照合し、段階昇速を承認します</label></p>
+        <p id="sweep-row" hidden><label><input type="checkbox" id="sweep-ok"> 今回の02Bの昇速指令、加減速、移動範囲を設備と照合し、段階昇速を承認します</label></p>
         <button id="auto-start" class="button primary"></button>
       </section>
       <details id="turn-panel" hidden><summary>手回しで1回転を確認（任意）</summary><section id="hand-turn" hidden></section></details>

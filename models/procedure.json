@@ -1,0 +1,8 @@
+{
+  "min_window_ms": 100,
+  "validation_r2_percent": 90,
+  "acceleration_rise_divisors": [
+    2,
+    1
+  ]
+}

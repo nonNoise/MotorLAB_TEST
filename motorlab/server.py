@@ -83,6 +83,7 @@ class Action(BaseModel):
     config: Config | None = None
     hold: HoldSettings | None = None
     motion: MotionSettings | None = None
+    characterize: bool = Field(default=False,strict=True)
     speed_only: bool = Field(default=False,strict=True)
     explore: bool = Field(default=False,strict=True)
     sweep_confirmed: bool = Field(default=False,strict=True)
@@ -227,7 +228,7 @@ def scan_file(scan_id: str):
 @app.get("/api/runs/{run_id}/{filename}")
 def saved(run_id: str, filename: str):
     if re.fullmatch(r"AUTO-[0-9a-f]{32}",run_id) and filename in (
-            "handturn.csv","handturn.json","report.html","summary.json","result.json","Preliminary_Model.json","Fixture_Model.json",
+            "reference.json","handturn.csv","handturn.json","report.html","summary.json","result.json","Preliminary_Model.json","Fixture_Model.json",
             "operating_envelope.json","identified_model.json","validation.json"):
         file=runner.root/run_id/filename
         if file.is_file():

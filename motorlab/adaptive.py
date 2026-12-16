@@ -1,6 +1,8 @@
 """Bounded search using only observations from the current batch."""
 from copy import deepcopy
 import math
+import json
+from .models import MODELS
 import time
 
 from .characterize import build, choices, validate_plan
@@ -44,8 +46,24 @@ def speed_rates(start,limit,ceiling=None):
     return rates
 
 
+def procedure():
+    # Timing and evaluation settings, never a source of drive ratings.
+    p=json.loads((MODELS/"procedure.json").read_text(encoding="utf8"))
+    if not isinstance(p,dict) or set(p)!={"min_window_ms","validation_r2_percent","acceleration_rise_divisors"}:
+        raise Conflict("procedure.json の項目が不正です。")
+    for key,lo,hi in (("min_window_ms",100,500),("validation_r2_percent",1,100)):
+        if type(p[key]) is not int or not lo<=p[key]<=hi:
+            raise Conflict(f"procedure.json {key}={p[key]} 条件 {lo}〜{hi}")
+    ds=p["acceleration_rise_divisors"]
+    if (not isinstance(ds,list) or not 2<=len(ds)<=6 or
+            any(type(n) is not int or not 1<=n<=6 for n in ds) or ds!=sorted(set(ds),reverse=True)):
+        raise Conflict(f"procedure.json acceleration_rise_divisors={ds} 条件 1〜6 の異なる整数を降順で2個以上")
+    return p
+
+
 class Adaptive:
-    def __init__(self,sweep=None):
+    def __init__(self,sweep=None,settings=None):
+        self.settings=settings or procedure()
         self.sweep=sweep
         self.minimum={}
         self.extra=0
@@ -61,10 +79,12 @@ class Adaptive:
 
     def conditions(self,h,c):
         key=c["key"]
-        cfg=dict(h.suggestions[key],key=key,approved=True,tolerance=10,score=90)
+        cfg=dict(h.suggestions[key],key=key,approved=True,tolerance=10,score=self.settings["validation_r2_percent"])
         self.reason="03の確認済み移動量と承認範囲内で信号生成"
         if c["sweep"]:
             points=[int(x) for x in cfg.pop(c["sweep"]).split(",")]
+            if key=="accel":
+                points=sorted({h.move_signal()["rise"]//n for n in self.settings["acceleration_rise_divisors"]})
             if key in SEARCH:
                 floor=max(h.rest_reference["span"]+1,h.motion_candidate()["values"]["move_pulses"])
                 if key=="step":
@@ -127,7 +147,7 @@ class Adaptive:
             for p in s["plans"]:
                 rate=p["point"]
                 span=math.ceil(10000*h.profile["pulses_per_rev"]/(rate*s["encoder"]))
-                span=max(span,s["config"]["window"])
+                span=max(span,s["config"]["window"],self.settings["min_window_ms"])
                 cfg=dict(s["config"],duration=2*p["signal"]["rise"]+3*span)
                 # Validate this point directly without assuming its neighbours fit.
                 recipe=next(c for c in choices(h.model) if c["key"]==s["recipe"])

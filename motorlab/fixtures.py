@@ -46,7 +46,14 @@ def check_limits(f,p,key):
             f["max_position_pulses"]<p["center"]+p["budget"] or
             any(f[k]<p[k] for k in ("max_velocity_pps","max_acceleration_pps2",
                                      "max_following_pulses","max_travel_pulses"))):
-        raise Conflict("治具の対応機種・許容範囲外です。")
+        checks=[("model_key","=",key),("pulses_per_rev","=",p["pulses_per_rev"]),
+                ("min_position_pulses","≤",p["center"]-p["budget"]),
+                ("max_position_pulses","≥",p["center"]+p["budget"])]
+        checks.extend((k,"≥",p[k]) for k in ("max_velocity_pps","max_acceleration_pps2",
+                                               "max_following_pulses","max_travel_pulses"))
+        for k,op,v in checks:
+            if (op=="=" and f[k]!=v) or (op=="≤" and f[k]>v) or (op=="≥" and f[k]<v):
+                raise Conflict(f"治具の対応機種・許容範囲外です。fixture.{k}={f[k]} ／ 条件 {op} {v}")
 
 
 def confirm(plan,payload):
@@ -55,7 +62,7 @@ def confirm(plan,payload):
     if plan["fixture"] and payload.get("isolation_confirmed") is not True:
         raise Conflict("治具交換時の停止・隔離と取付完了を確認してください。")
     if plan.get("sweep") and payload.get("sweep_confirmed") is not True:
-        raise Conflict("今回の工程10の指令速度・移動範囲の承認が必要です。")
+        raise Conflict("今回の段階昇速（工程10相当）の指令速度・移動範囲の承認が必要です。")
     if plan.get("feedback_peak_pps") and payload.get("feedback_confirmed") is not True:
         raise Conflict("工程02Bからの実測速度上限の確認が必要です。")
     if plan["motion"] and payload.get("limits_confirmed") is not True:

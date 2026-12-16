@@ -6,7 +6,6 @@ import re
 import shutil
 import subprocess
 from datetime import datetime, timezone
-from pathlib import Path
 from .models import active_model, model_ids, lookup
 
 
@@ -47,27 +46,16 @@ COMMAND_MIN,COMMAND_MAX = MODEL["resolution"]["command_bounds"]["value"]
 
 
 def load_profile():
-    path = os.environ.get("MOTORLAB_DEVICE_PROFILE")
-    if not path:
-        return dict(model=PROFILE_ID, **IDENTITY, allow_enable=False)
-    profile = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    if not isinstance(profile, dict) or profile.get("model") != PROFILE_ID:
-        raise ValueError("JSONのmodelと使用中の機種モデルが一致しません。")
-    for key in IDENTITY:
-        try:
-            int(str(profile[key]), 0)
-        except (ValueError, KeyError):
-            raise ValueError(f"{key} が未設定または数値形式が不正です。") from None
-    return profile
+    # Identity is a driver constraint. Motion must be authorized per scan.
+    return dict(model=PROFILE_ID, **IDENTITY, allow_enable=False)
 
 
 def probe_igh():
-    path = os.environ.get("MOTORLAB_DEVICE_PROFILE")
     result = dict(ok=False, simulated=False, checked_at=datetime.now(timezone.utc).isoformat(),
                   host=f"{platform.node()} / {platform.system()} {platform.release()}",
                   devices=[], raw="", message="", expected=IDENTITY,
                   command="ethercat slaves --master 0 --verbose",
-                  profile=path or "内蔵識別値（保持設定なし）")
+                  profile="今回のスキャンのみ（旧設定は使用しません）")
 
     def fail(code, message, hint):
         result.update(code=code, message=message, hint=hint)
@@ -101,11 +89,7 @@ def probe_igh():
     if len(devices)!=1:
         return fail("COUNT", f"{len(devices)}台を検出しました。", "スキャン結果は個体別に記録します。実機試験はMaster 0に1台だけ接続してください。")
     device = devices[0]
-    try:
-        profile = load_profile()
-    except (OSError, ValueError) as exc:
-        return fail("PROFILE", str(exc), "MOTORLAB_DEVICE_PROFILEのパス・読み取り権限・JSONを確認してください。")
-    result["expected"] = expected = {k:int(str(profile[k]),0) for k in IDENTITY}
+    expected=IDENTITY
     try:
         mismatch = [k for k in expected if int(device[k],0) != expected[k]]
     except ValueError:

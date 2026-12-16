@@ -1,6 +1,15 @@
 """Current-run checks for the first small positive CSP move."""
 import math
 
+# Position/velocity-integral agreement for 02B: 100 pulse or 1% of the
+# command, whichever is larger (606Ch is an instantaneous, quantized value).
+MATCH_PULSES=100
+MATCH_RATIO=0.01
+
+
+def match_tolerance(target,scale):
+    return max(1,scale/2,MATCH_PULSES,abs(target)*MATCH_RATIO)
+
 
 def first_change(rows,issue,noise):
     """Measure from the first recorded command change, excluding stop frames."""
@@ -91,9 +100,11 @@ def assess(rows,signal,encoder,noise,issue,complete):
         return result("正方向の変位が検出分解能未満")
     if low<-noise:
         return result("逆方向の変位を検出。方向設定と波形を確認してください")
-    if delta<floor or delta>target+noise+1:
+    tolerance=match_tolerance(target,scale)
+    if delta<floor or delta>target+max(noise+1,tolerance):
         return result("正方向の1カウント相当の応答を確認できません")
-    if area<=0 or abs(area-delta)>max(1,scale/2):
-        return result("6064h位置差と606Ch速度積分が一致しません")
+    data["match_tolerance_pulse"]=tolerance
+    if area<=0 or abs(area-delta)>tolerance:
+        return result(f"6064h位置差と606Ch速度積分が一致しません（許容 {tolerance:g} pulse）")
     data["passed"]=True
     return result("正方向の応答・速度積分・終端静止を確認")

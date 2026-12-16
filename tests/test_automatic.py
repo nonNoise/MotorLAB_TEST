@@ -702,3 +702,21 @@ def test_drive_diagnostics():
     assert report([],issue,14,4000)["state"]=="NO_FAULT"
     assert report([],dict(issue,statusword=0x208),70,4000)["state"]=="FAULT"
     assert report([],dict(issue,valid=0),14,4000)["state"]=="UNKNOWN"
+
+
+def test_large_move_integral_tolerance():
+    # Real 10-revolution run: position 99997, 606Ch integral about 100213.
+    from motorlab.coarse import assess, match_tolerance
+    assert match_tolerance(6,2.5)==100 and match_tolerance(100000,2.5)==1000
+    signal=dict(resolution=10000,pre=1000,duration=2000,post=1000,amplitude=100000)
+    def rows(extra):
+        out=[]
+        for i in range(4000):
+            u=min(1,max(0,(i-1000)/2000))
+            pos=round(99997*u)
+            v=round(99997*1000/2000*(1+extra)) if 1000<i<3000 else 0
+            out.append((i,i*1000000,round(100000*u),pos,v,0x1237,8,0,3,0))
+        return out
+    assert assess(rows(.002),signal,4000,0,None,True)["passed"]
+    failed=assess(rows(.05),signal,4000,0,None,True)
+    assert not failed["passed"] and "許容 1000" in failed["reason"]

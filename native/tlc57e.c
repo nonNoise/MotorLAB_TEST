@@ -4,6 +4,7 @@
 #define MODEL_PDO_TABLES
 #include "model_config.h"
 #include "engine.h"
+#include "startup.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -61,6 +62,13 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
         (kind==2 ? !delta : delta!=0)) return 64;
     signal(SIGTERM,cancel); signal(SIGINT,cancel); signal(SIGPIPE,SIG_IGN);
 
+    if (kind==0) {
+        // Before 01: reset the slave's EtherCAT state (INIT -> PREOP) and
+        // continue even if it does not settle. The drive fault is reset below.
+        static volatile sig_atomic_t no_quit;
+        diagnostic("[RESET] EtherCAT スレーブ状態リセット INIT → PREOP");
+        diagnostic("%s",slave_reset(&no_quit) ? "[RESET] 復帰未確認 ／ 続行" : "[RESET] PREOP 復帰");
+    }
     diagnostic("[INIT] ecrt_request_master(0)");
     ec_master_t *m=ecrt_request_master(0);
     if (!m) {diagnostic("[ERROR] master 0 取得失敗 / 権限・他プロセスの使用状況を確認");return 66;}
@@ -174,7 +182,7 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
         switch(state) {
         case WAIT:
             if (good) cmd=base=actual;
-            if (kind && good) control=fault_reset_control(status,previous_cw);
+            if (good) control=fault_reset_control(status,previous_cw);
             if (kind==1) stable=hold_rest(&start_rest,idle,status,actual,previous_cw);
             else stable=idle ? stable+1 : 0;
             if (stable>=100) {

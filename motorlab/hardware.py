@@ -457,7 +457,9 @@ class Hardware:
         if proc is None:
             return
         now = time.monotonic()
-        if now-r.last_seen>1 or now-self.started>20+(self.target_count/1000 if self.series or self.profile.get("turn_rise_ms") else 0):
+        # 01 first resets the slave's EtherCAT state (INIT -> PREOP, up to ~16 s).
+        budget=20+(self.target_count/1000 if self.series or self.profile.get("turn_rise_ms") else 0)+(20 if self.kind==0 else 0)
+        if now-r.last_seen>1 or now-self.started>budget:
             self.request_stop()
         if self.exit_code is None:
             self.exit_code = proc.poll()

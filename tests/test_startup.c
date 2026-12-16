@@ -65,5 +65,18 @@ int main(void) {
     check(4,1,6,0,1); // persistent error
     check(4,1,7,0,1); // interrupted
     check(4,1,8,0,0); // revision mismatch
-    puts("startup: 15 scenarios passed");
+    // slave_reset before 01: always INIT then PREOP, healthy or not.
+    for (unsigned al=1;al<=8;al*=2)
+        for (unsigned flag=0;flag<=1;flag++) {
+            axis=(ec_slave_info_t){42,VENDOR,PRODUCT,1,al,flag};
+            mode=0;
+            locks=releases=reads=calls=quit=0;
+            assert(slave_reset(&quit)==0);
+            assert(releases==1 && locks==1 && reads==1 && calls==2);
+            assert(axis.al_state==2 && !axis.error_flag);
+        }
+    axis=(ec_slave_info_t){42,VENDOR,PRODUCT,1,2,0};
+    mode=5; locks=releases=reads=calls=quit=0;
+    assert(slave_reset(&quit)==-1 && releases==1); // rejected command
+    puts("startup: 15 scenarios + slave_reset passed");
 }

@@ -19,3 +19,6 @@ static inline int can_request(int step,unsigned al,unsigned error) {
     return startup_plan(al,error)==RECOVER || (al==4 && !error);
 }
 int startup(const volatile sig_atomic_t *quit);
+// Before 01: always cycle the slave INIT -> PREOP (EtherCAT state reset).
+// Best effort: returns 0 when PREOP is reached, -1 otherwise.
+int slave_reset(const volatile sig_atomic_t *quit);

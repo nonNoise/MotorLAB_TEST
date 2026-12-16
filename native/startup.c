@@ -94,6 +94,50 @@ static int prepare(ec_master_t *m, const volatile sig_atomic_t *quit) {
     return 0;
 }
 
+// Wait until the slave reports the given AL state without error, 3 polls in a row.
+static int settle(ec_master_t *m,const volatile sig_atomic_t *quit,uint32_t serial,unsigned state) {
+    ec_slave_info_t s;
+    int stable=0;
+    for (int j=0;j<100 && !*quit;j++) {
+        usleep(50000);
+        if (inspect(m,&s) || s.serial_number!=serial) return -1;
+        if ((unsigned)s.al_state==state && !s.error_flag) stable++;
+        else stable=0;
+        if (stable>=3) return 0;
+    }
+    return -1;
+}
+
+static int cycle(ec_master_t *m,const volatile sig_atomic_t *quit) {
+    ec_slave_info_t s;
+    if (inspect(m,&s)) return -1;
+    report(&s);
+    uint32_t serial=s.serial_number;
+    fprintf(stderr,"[RESET] AL Status Code (0x0134) before reset:\n");
+    if (command(NULL)) fprintf(stderr,"[RESET] AL Status Code 読取失敗\n");
+    if (ecrt_master_reserve(m)) {
+        fprintf(stderr,"[RESET] Master 0 を確保できません。\n");
+        return -1;
+    }
+    // INIT may be left immediately by the master; continue to PREOP either way.
+    fprintf(stderr,"[RESET] request INIT\n");
+    if (command("INIT") || settle(m,quit,serial,EC_AL_STATE_INIT))
+        fprintf(stderr,"[RESET] INIT 未確認。PREOPへ進みます\n");
+    if (*quit) return -1;
+    fprintf(stderr,"[RESET] request PREOP\n");
+    int rc=(command("PREOP") || settle(m,quit,serial,EC_AL_STATE_PREOP)) ? -1 : 0;
+    if (!inspect(m,&s)) report(&s);
+    return rc;
+}
+
+int slave_reset(const volatile sig_atomic_t *quit) {
+    ec_master_t *m=ecrt_open_master(0);
+    if (!m) return -1;
+    int rc=cycle(m,quit);
+    ecrt_release_master(m);
+    return rc;
+}
+
 int startup(const volatile sig_atomic_t *quit) {
     fprintf(stderr,"[BOOT] " PROFILE_ID " 通信初期化 / 自動励磁なし\n");
     ec_master_t *m=ecrt_open_master(0);

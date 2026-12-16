@@ -204,6 +204,24 @@ def test_slow_enable_gets_a_longer_preroll(rig):
     assert abs(batch.summaries["scale"]["pulses_per_rev_measured"] - 10000) <= 3
 
 
+def test_run_progress_in_view(rig):
+    b = rig
+    b.start(tests=["scale", "accel"])
+    seen = []
+    while b.r.automatic.active:
+        v = b.r.automatic.view()
+        if v["key"] in ("scale", "accel"):
+            seen.append((v["key"], v["runs_in_test"], v["runs_planned"], v["runs_exact"], v["batch_planned"]))
+        b.tick()
+    scale = [x for x in seen if x[0] == "scale"]
+    assert scale[0][1:4] == (0, 2, True)
+    accel = [x for x in seen if x[0] == "accel"]
+    assert accel[0][1:4] == (0, 2 * 3 * len(sequence.ACCEL_RISES_MS), False)
+    assert all(x[1] <= x[2] for x in seen)
+    v = b.r.automatic.view()
+    assert v["batch_runs"] == v["batch_planned"] == len(b.r.automatic.history) - 2
+
+
 def test_validation_is_skipped_without_a_model(rig):
     b = rig
     b.start(tests=["validate"])

@@ -462,7 +462,9 @@ function renderHardware(s){
         ${a.active?'<button class="button danger full" id="auto-stop">■　計測を停止</button>':''}
         <p id="drive-status"></p>
         ${failed?'<div class="auto-failure" role="alert">'+esc([a.failure_class,a.message].filter(Boolean).join(" ／ "))+'</div>':'<h2>'+esc(a.message)+'</h2>'}
-        <progress value="${done}" max="${a.route.length}"></progress> ${done} / ${a.route.length} 試験
+        <div class="auto-progress"><span>試験</span><progress value="${done}" max="${a.route.length}"></progress><b>${done} / ${a.route.length}</b></div>
+        ${a.active&&a.runs_planned?`<div class="auto-progress"><span>走行</span><progress value="${a.runs_in_test}" max="${a.runs_planned}"></progress><b>${a.runs_in_test} / ${a.runs_exact?'':'最大 '}${a.runs_planned}</b></div>`:''}
+        ${a.batch_planned?`<div class="auto-progress"><span>全体</span><progress value="${a.batch_runs}" max="${a.batch_planned}"></progress><b>${a.batch_runs} / ${a.batch_planned} 走</b></div>`:''}
         ${a.active?`<p><strong>${esc(a.label)}</strong><br>${esc(params)}</p>`:''}
         <p>最低 ${rpm(a.min_rpm_pps)} ／ 最高 ${rpm(a.max_rpm_pps)}</p>
         ${a.failures.length?`<p>不合格・中断の走行 ${a.failures.length} 件（記録して続行）</p>`:''}

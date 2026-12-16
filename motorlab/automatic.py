@@ -140,6 +140,18 @@ class Batch:
         r.events = [self.approval]
 
     # ------------------------------------------------------------ view / save
+    def _run_progress(self):
+        """Runs done / planned, in the current test and over the whole batch."""
+        if not self.ctx:
+            return dict(runs_in_test=0, runs_planned=0, runs_exact=True, batch_runs=0, batch_planned=0)
+        here, exact = (sequence.planned_runs(self.key, self.ctx, self.records.get(self.key, []))
+                       if self.key in sequence.KEYS else (0, True))
+        done = sum(len(self.records.get(k, [])) for k in self.tests)
+        planned = sum(len(self.records.get(k, [])) if self.status.get(k) in ("done", "failed", "skipped")
+                      else sequence.planned_runs(k, self.ctx, self.records.get(k, []))[0] for k in self.tests)
+        return dict(runs_in_test=len(self.records.get(self.key, [])), runs_planned=here, runs_exact=exact,
+                    batch_runs=done, batch_planned=planned)
+
     def view(self):
         return dict(id=self.id, active=self.active, completed=self.completed, message=self.message,
                     label=self.label, key=self.key, step=self.step, route=self.route, tests=list(self.tests),
@@ -151,7 +163,7 @@ class Batch:
                     fixture=self.plan.get("fixture"), min_rpm_pps=self.plan.get("min_rpm_pps"),
                     max_rpm_pps=self.plan.get("max_rpm_pps"),
                     pulses_per_rev=(self.plan.get("motion") or {}).get("pulses_per_rev"),
-                    runs_in_test=len(self.records.get(self.key, [])),
+                    **self._run_progress(),
                     system_model=self.system_model())
 
     def system_model(self):

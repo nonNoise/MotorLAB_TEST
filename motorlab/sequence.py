@@ -211,6 +211,24 @@ def plan_static(key, c):
     return []
 
 
+def planned_runs(key, c, done):
+    """(runs in this test, exact). 08 stops early at each speed, so its
+    count is the most it can still take."""
+    if key == "ident":
+        return 0, True
+    if key == "validate" and not c.get("model"):
+        return 2, False
+    if key != "accel":
+        return len(plan_static(key, c)), True
+    total = 0
+    for v in accel_speeds(c):
+        trials = [x for x in done if x["spec"]["tag"]["speed"] == v]
+        pairs = [trials[i:i + 2] for i in range(0, len(trials), 2)]
+        failed = any(len(p) == 2 and not all(x["metrics"].get("accel_ok") for x in p) for p in pairs)
+        total += len(trials) if failed else 2 * len(ACCEL_RISES_MS)
+    return total, False
+
+
 def plan_next(key, c, done):
     """Next trajectory for this test, or None when the test is complete."""
     if key != "accel":

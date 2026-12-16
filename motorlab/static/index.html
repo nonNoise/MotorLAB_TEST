@@ -40,12 +40,12 @@
           <p>取付部を含む設備の許容値です。停止時の速度や手回しのピークからは決められません。</p>
         </div>
       </div>
-      <label><input type="checkbox" id="one-rev" checked> 02B を実機の1回転分から開始（解除で微小移動から）</label>
+      <label><input type="checkbox" id="one-rev" checked> 02B を実機の10回転分から開始（解除で微小移動から）</label>
       <div class="backend-controls"><button id="discover" class="button secondary">停止を確認してスキャン</button></div>
       </div>
       <section id="auto-plan" class="hold-baseline" hidden>
         <h2 id="auto-title">おまかせ計測</h2><p id="motor-velocity"></p><div id="auto-range"></div>
-        <p id="turn-approval" hidden><label><input type="checkbox" id="turn-ok"> 初回1回転と同方向の追加移動、全工程の位置・速度・加減速範囲を設備と照合し、今回の探索を承認します</label></p>
+        <p id="turn-approval" hidden><label><input type="checkbox" id="turn-ok"> 初回10回転と同方向の追加移動（リミッタ解除・ステータス異常でも停止しない）を承認します</label></p>
         <p id="physical-row"><label><input type="checkbox" id="physical-ok"> 負荷・取付・固定と独立した非常停止を現物で確認しました</label></p>
         <p id="isolation-row"><label><input type="checkbox" id="isolation-ok"> 停止・電源隔離のうえ治具を取り付け、作業完了と退避を確認しました</label></p>
         <p id="feedback-row" hidden><label><input type="checkbox" id="feedback-ok"> 表示した瞬時速度上限を設備の許容範囲と照合し、今回の試験に限って承認します</label></p>

@@ -121,8 +121,9 @@ def arguments(kind, p):
         raise Conflict(" ／ ".join(problems))
     limits = [p[key] for key in names]
     delta = p.get("move_pulses") if kind==2 else 0
-    if type(delta) is not int or (kind==2 and not delta) or abs(delta)>=limits[0] or 2*abs(delta)>limits[1]:
-        raise Conflict("移動量と位置・速度の上限を確認してください。")
+    # Limiter removed: the move size is not bounded by travel or velocity.
+    if type(delta) is not int or (kind==2 and not delta):
+        raise Conflict("移動量を確認してください。")
     return [kind,delta,*limits]
 
 
@@ -232,11 +233,9 @@ class Hardware:
         noise=max(self.rest_reference["span"],h["span"])
         step=max(noise+1,(rev+enc-1)//enc)
         travel,velocity,following=h["limits"]
-        if travel<=step or velocity<2*step:
-            return dict(error="可検出な移動量が工程02の監視範囲に収まりません。上限と分解能を確認してください。")
         center=h["position"]
         values=dict(move_pulses=step,max_travel_pulses=travel,max_velocity_pps=velocity,
-                    max_following_pulses=min(following,travel-step,step+noise),
+                    max_following_pulses=max(1,min(following,travel-step,step+noise)),
                     min_position_pulses=max(-2147483647,center-travel),
                     max_position_pulses=min(2147483647,center+travel),
                     max_acceleration_pps2=6*step)
@@ -261,20 +260,15 @@ class Hardware:
         p.update(model=PROFILE_ID,**IDENTITY,pulses_per_rev=candidate["rev"],serial=serial,
                  allow_enable=True,allow_motion=True,allow_characterization=values.get("allow_characterization") is True)
         self.check_scan(p)
-        _,delta,travel,speed,following=arguments(2,p)
-        caps=candidate["limits"]
+        delta=arguments(2,p)[1]
         if turn is not None:
             # The one-turn sequence has a separate scan-bound approval.
-            if not 0<delta<=candidate["rev"] or p["max_acceleration_pps2"]>turn["max_acceleration_pps2"]:
-                raise Conflict("1回転の移動・加速度条件が承認範囲外です。")
             p["turn_rise_ms"]=turn_rise_ms(delta)
-            caps=(turn["max_travel_pulses"],turn["max_velocity_pps"],caps[2])
-        if any(p[k]>cap for k,cap in zip(LIMIT_KEYS,caps)):
-            raise Conflict("工程02で確認した上限を超えています。自動で拡大できません。")
-        pos=candidate["center"]
-        if (abs(delta)+following>travel or min(pos,pos+delta)-following<p["min_position_pulses"] or
-                max(pos,pos+delta)+following>p["max_position_pulses"] or p["max_acceleration_pps2"]<6*abs(delta)):
-            raise Conflict("移動と許容偏差が位置範囲を超えるか、指令加速度が上限を超えます。")
+        # Limiter removed: no cap, position-range or acceleration rejection.
+        if p["min_position_pulses"]>=p["max_position_pulses"]:
+            p["min_position_pulses"],p["max_position_pulses"]=-2147483647,2147483647
+        if p["max_acceleration_pps2"]<6*abs(delta):
+            p["max_acceleration_pps2"]=min(2147483647,6*abs(delta))
         if not self.session_motion:
             self.hold_profile=self.profile.copy()
         self.profile=p
@@ -511,9 +505,6 @@ class Hardware:
             self.meta["coarse"]=dict(assess(self.rows,self.meta["signal"],
                 self.scanned["resolution"]["encoder_per_rev"]["value"],
                 self.meta["motion_candidate"]["noise"],issue,ok),run_id=self.run_id)
-            if ok and (self.meta["coarse"]["peak_pps"]>=self.meta["effective_limits"]["max_velocity_pps"] or
-                       any(abs(row[2]-row[3])>=self.meta["effective_limits"]["max_following_pulses"] for row in self.rows)):
-                self.meta["coarse"].update(passed=False,reason="速度または偏差が監視上限に到達")
         self.meta.update(failure_class=failure_class(code,ok),status="MEASURED" if ok else "ABORTED",exit_code=code,
                          stop=self.stop,message=self.message,count=len(self.rows))
         if self.rows:

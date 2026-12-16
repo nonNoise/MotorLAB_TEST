@@ -26,7 +26,7 @@ int main(void) {
     for (int i=0;i<100;i++) assert(idle_sample(0,0x0231,1,8,0,0));
     assert(!idle_sample(0,0x0231,0,8,0,0));
     assert(!idle_sample(0,0x0231,1,1,0,0));
-    assert(!idle_sample(0,0x0231,1,8,1,0));
+    assert(idle_sample(0,0x0231,1,8,1,0)); // 603Fh no longer blocks
     assert(!idle_sample(0,0x0231,1,8,0,-1));
     // Hold test: stationary Ready to switch on, then delayed drive feedback.
     struct rest_window start={0},stop={0};

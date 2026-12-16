@@ -100,8 +100,6 @@ class Adaptive:
                        else self.minimum.get("stable"))
                 if self.sweep:
                     points=speed_rates(start,self.sweep["peak"],self.sweep["top"])
-                    if len(points)>self.sweep["stages"]:
-                        raise Conflict("承認済みの段数を超えるため探索できません。")
                 else:
                     points=speed_rates(start,h.profile["max_velocity_pps"])
                 if len(points)<2:
@@ -214,11 +212,8 @@ class Adaptive:
             return
         key=s["recipe"]
         m=s["results"][-1]
-        if not m["timing_valid"]:
-            raise Conflict("周期精度不足。追加励磁を禁止しました。")
+        # Limiter removed: cycle timing and following error are recorded only.
         error=m["peak_error_pulse"]
-        if error>=h.profile["max_following_pulses"]:
-            raise Conflict("追従偏差が監視上限に到達しました。")
         if len(s["results"])>1:
             prev=s["results"][-2]
             if ((prev["rotation_detected"] is True and m["rotation_detected"] is False and

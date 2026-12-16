@@ -356,7 +356,7 @@ function renderCommissioning(s){
     $('motor-velocity').textContent=v?.pps!=null?
       `今回の実機設定　${v.sdo} 最大速度 ${v.value} ${v.unit}（${v.pps} pulse/s）。${m?(v.applied?'設備との照合・承認後に移動中の瞬時監視へ反映します。':'設備側の低い上限を優先します。'):''}`:
       `実機の最大速度は未確認です。6080h（最高速度候補）${v?.raw_6080??'未取得'} ／ 607Fh（プロファイル速度）${v?.raw_607f??'未取得'}。生値は監視上限に使いません。${m&&!plan.feedback_peak_pps?'移動中の監視値は分解能から計算した '+m.max_velocity_pps+' pulse/s です。':''}`;
-    const ready=!!(plan.characterize&&m&&plan.feedback_peak_pps);
+    const ready=!!(plan.characterize&&m);
     $('turn-approval').hidden=!ready||!plan.turn;
     $('physical-row').hidden=$('auto-start').hidden=!ready;
     $('auto-title').textContent=ready?'02B · 移動前の確認':'02B · 開始条件を確認してください';
@@ -366,25 +366,25 @@ function renderCommissioning(s){
       $('turn-ok').checked=$('physical-ok').checked=$('isolation-ok').checked=$('feedback-ok').checked=$('sweep-ok').checked=false;
     }
     $('sweep-row').hidden=!ready||!plan.sweep;
-    $('feedback-row').hidden=!ready;
+    $('feedback-row').hidden=true; // limiter removed: no feedback ceiling
     $('isolation-row').hidden=!ready||!plan.fixture;
     $('auto-start').disabled=$('setup-confirm').disabled||!!s.auto_offer?.turn&&!$('turn-ok').checked||!$('physical-ok').checked||!!s.auto_offer?.fixture&&!$('isolation-ok').checked||!!s.auto_offer?.feedback_peak_pps&&!$('feedback-ok').checked||!!s.auto_offer?.sweep&&!$('sweep-ok').checked;
-    const peak=plan.feedback_peak_pps??m?.max_velocity_pps;
+    const peak=plan.sweep_peak_pps??m?.max_velocity_pps;
     const sweep=plan.sweep;
     $('auto-range').innerHTML=ready?`
       <div class="spec-strip">
         <div>02B 初回指令<strong>+${plan.probe_steps?.[0]??plan.probe_pulses} pulse</strong></div>
-        <div>微小試験の移動上限<strong>${m.max_travel_pulses} pulse</strong></div>
-        <div>通常の指令速度上限<strong>${m.max_velocity_pps} pulse/s</strong></div>
-        <div>追従偏差上限<strong>${m.max_following_pulses} pulse</strong>${plan.following_caps?esc(Object.entries(plan.following_caps).map(([k,v])=>k+' '+v).join(' ／ ')):''}</div>
+        <div>リミッタ<strong>解除</strong></div>
+        <div>EtherCAT・ドライブ異常<strong>記録のみ（停止しない）</strong></div>
       </div>
-      ${plan.turn?`<p><strong>初回 +1回転（360°）、移動 ${plan.turn_rise_ms/1000} 秒、指令ピーク ${(90000/plan.turn_rise_ms).toFixed(2)} rpm。</strong>各走行で停止し、同方向に約2回転分の指令を出します。1回転探索の監視枠は移動 ${plan.turn.max_travel_pulses} pulse、指令速度 ${plan.turn.max_velocity_pps} pulse/s、加減速 ${plan.turn.max_acceleration_pps2} pulse/s²。</p>`:''}
+      <p><strong>位置・移動量・速度・加速度・追従偏差の監視とステータス異常による停止は無効です。</strong>停止は画面の停止ボタン（または画面との通信断）と独立した非常停止で行ってください。</p>
+      ${plan.turn?`<p><strong>初回 +${plan.turn_revs}回転、移動 ${plan.turn_rise_ms/1000} 秒、指令ピーク ${(90000*plan.turn_revs/plan.turn_rise_ms).toFixed(2)} rpm。</strong>各走行で停止し、半分ずつに減らしながら同方向に約${2*plan.turn_revs}回転分の指令を出します。</p>`:''}
       ${plan.probe_steps?`<p>02B 正方向の指令候補（最後の中間点は低応答時のみ）　${plan.probe_steps.join(' → ')} pulse</p>`:''}
       <p>スキャン位置 ${m.center} pulse から ±${m.budget} pulse（±${(360*m.budget/m.pulses_per_rev).toFixed(3)}°）。微小試験の指令加速度上限 ${m.max_acceleration_pps2} pulse/s²。</p>
-      <p>606Ch 瞬時監視　保持試験 ${m.max_velocity_pps} pulse/s ／ 移動中 ${peak} pulse/s（${(peak*60/m.pulses_per_rev).toFixed(5)} rpm）</p>
+      <p>速度探索の上端目安 ${peak} pulse/s（${(peak*60/m.pulses_per_rev).toFixed(1)} rpm）。工程00の回転数入力で変更できます。</p>
       <p>定速試験の指令上限 ${plan.speed_ceiling_rpm.toFixed(5)} rpm、各段階2走。</p>
       ${sweep?`<p>02B 定速試験専用　指令上限 ${sweep.top} pulse/s ／ 移動上限 ${sweep.travel} pulse/走 ／ 加減速上限 ${sweep.accel} pulse/s² ／ 最大${sweep.stages}段階 ／ ±${(m.budget/m.pulses_per_rev).toFixed(4)} 回転。前後静止区間は通常指令上限と各段階の指令速度の大きい方で監視。制約　${esc(sweep.constraint)}</p>`:''}
-      <p>01 通信 → 02 保持 → 02B ${plan.upper_first?'1回転 → 最高安定速度探索（上端から各2走） → 微小動作・起動・安定速度 → 加減速':'移動・起動・安定速度・段階昇速・加減速'} → 03 本計測 → 同定・独立検証</p>
+      <p>01 通信 → 02 保持 → 02B ${plan.upper_first?plan.turn_revs+'回転 → 最高安定速度探索（上端から各2走） → 微小動作・起動・安定速度 → 加減速':'移動・起動・安定速度・段階昇速・加減速'} → 03 本計測 → 同定・独立検証</p>
       <p><strong>正逆に動き、励磁と停止を繰り返します。</strong> 設備の許容範囲を確認できない場合は開始しないでください。画面を開いたまま監視してください。</p>`:
       esc(plan.characterize?[plan.reason,plan.guidance].filter(Boolean).join(" ／ "):'今回の条件で再スキャンしてください。');
     $('auto-start').textContent='表示範囲を承認して計測開始';

@@ -124,7 +124,7 @@ static int parse_signal(json_t *payload,struct excitation *s,int a[6],json_t *mo
     int64_t total=(int64_t)s->pre+s->duration+s->post;
     if (total<1 || total>MAX_POINTS) return 0;
     if (initial && (s->shape!=STEP || s->amplitude!=a[1] || s->pre!=1000 || s->duration!=2000 ||
-                    s->post!=1000 || s->rise!=1000 || s->accel<6LL*abs(a[1]))) return 0;
+                    s->post!=1000 || s->rise!=1000)) return 0;
     if (motion && (!json_is_integer(json_object_get(motion,"serial")) ||
                    json_integer_value(json_object_get(motion,"serial"))!=s->serial)) return 0;
     json_t *p=json_incref(motion);
@@ -132,7 +132,7 @@ static int parse_signal(json_t *payload,struct excitation *s,int a[6],json_t *mo
     json_t *peak=json_object_get(p,"feedback_peak_pps");
     if (peak) {
         if (!motion || !json_is_true(json_object_get(payload,"feedback_confirmed")) ||
-            !json_is_integer(peak) || json_integer_value(peak)<a[3] || json_integer_value(peak)>INT_MAX) {
+            !json_is_integer(peak) || json_integer_value(peak)<1 || json_integer_value(peak)>INT_MAX) {
             json_decref(p);
             return 0;
         }
@@ -207,8 +207,8 @@ static const char *config_error(json_t *args,int a[6],int session_hold,json_t *p
     }
     json_decref(p);
     if (error) return error;
-    if (motion && (int64_t)abs(a[1])+a[4]>a[2]) return "CONFIG_RANGE";
-    if (abs(a[1])>=a[2] || 2LL*abs(a[1])>a[3] || (a[0]==2 && !a[1])) return "CONFIG_RANGE";
+    // Limiter removed: move size is not bounded by travel/velocity/following.
+    if (a[0]==2 && !a[1]) return "CONFIG_RANGE";
     return NULL;
 }
 

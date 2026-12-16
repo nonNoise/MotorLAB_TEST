@@ -138,7 +138,7 @@ def test_auto_all_and_fresh_batch(rig,monkeypatch):
     assert r.state=="ABORTED"
 
 
-@pytest.mark.parametrize("fault",["stop","disconnect","missing","exit","device","sdo","gap","expired","limit"])
+@pytest.mark.parametrize("fault",["stop","disconnect","missing","exit","device","sdo","gap","expired"])
 def test_no_restart(rig,fault):
     b=rig
     b.start()
@@ -163,16 +163,10 @@ def test_no_restart(rig,fault):
         r.automatic.adaptive.deadline=0
     r.automatic.due=0
     r.tick()
-    if fault=="limit":
-        r.hw.reader.join()
-        row=list(r.hw.rows[-1])
-        row[3]=r.automatic.plan["motion"]["max_following_pulses"]
-        r.hw.rows[-1]=row
-        b.tick()
     for _ in range(4):
         r.tick()
     assert not r.automatic.active and r.state=="ABORTED"
-    assert b.calls==([0,1] if fault=="limit" else [0])
+    assert b.calls==[0]
     with pytest.raises(Conflict):
         b.act("hw_start")
 
@@ -189,39 +183,6 @@ def test_no_resolution(rig):
     assert "エンコーダ分解能" in view["motion_block_reason"]
     assert "encoder_per_rev=null" in view["guidance"]
 
-
-def test_blank_speed_uses_normal_plan_and_requires_approval(rig):
-    baseline=rig.r.auto_offer
-    rig.act("discover",explore=True)
-    plan=rig.r.auto_offer
-    assert plan["motion"]==baseline["motion"]
-    assert "feedback_peak_pps" not in plan and "sweep" not in plan
-    with pytest.raises(Conflict):
-        rig.act("auto_start",auto_token=plan["token"],fixture_confirmed=True)
-    assert not rig.calls
-    rig.start()
-    rig.tick()
-    rig.tick()
-    assert rig.calls==[0,1]
-
-
-def test_fixture_limits(rig):
-    r=rig.r
-    p=r.auto_offer["motion"]
-    f=dict(id="arm",arm="a",hub="b",name="test",model_key=r.preview.model["key"],
-           mass_g=1,radius_mm=1,max_load_g=2,mounting="mock",min_position_pulses=-p["budget"],
-           max_position_pulses=p["budget"],**p)
-    (r.root/"fixtures.json").write_text(json.dumps([f]))
-    check_limits(registry(r.root)["arm"],p,f["model_key"])
-    rig.act("discover",fixture_id="arm")
-    with pytest.raises(Conflict):
-        rig.start()
-    rig.act("discover",fixture_id="arm",feedback_rpm="1")
-    assert not r.auto_offer["motion"]
-    f["max_velocity_pps"]-=1
-    (r.root/"fixtures.json").write_text(json.dumps([f]))
-    rig.act("discover",fixture_id="arm")
-    assert not r.auto_offer["motion"]
 
 def test_response_loss_and_budget():
     from motorlab.adaptive import Adaptive, MAX_EXTRA
@@ -304,56 +265,6 @@ def test_failed_second_run_keeps_previous_speed(rig):
     assert r.automatic.view()["speed_end"]
 
 
-def test_separate_feedback_approval(rig):
-    b=rig
-    plan=b.r.auto_offer
-    b.act("discover",feedback_rpm="0.5")
-    offered=b.r.auto_offer
-    assert offered["feedback_peak_pps"]==83
-    assert offered["motion"]==plan["motion"]
-    assert offered["speed_ceiling_rpm"]==plan["speed_ceiling_rpm"]
-    with pytest.raises(Conflict,match="実測速度"):
-        b.start()
-    assert not b.calls
-    b.act("auto_start",auto_token=offered["token"],fixture_confirmed=True,
-          limits_confirmed=True,feedback_confirmed=True)
-    b.tick()
-    b.tick()
-    assert b.r.hw.meta["effective_limits"]["max_velocity_pps"]==12
-    b.tick()
-    b.tick()
-    h=b.r.hw
-    assert h.kind==2 and h.meta["effective_limits"]["max_velocity_pps"]==83
-    assert h.meta["effective_limits"]["command_velocity_pps"]==12
-    h.reader.join()
-    h.process.code=14
-    h.process.first_issue=dict(reason=14,statusword=0x1237,error_code=0,
-        samples=1461,valid=1,speed=625,position=2,base=0,command=3,
-        velocity_limit=83,output_check=False,
-        stop_trace=[[0,1,2,625,0x1237,15],[1000000,1,2,0,0x1237,2]])
-    b.tick()
-    assert "連続超過 1 周期" in h.message
-    assert h.info()["stop_trace"] and (h.folder/"stop_trace.csv").is_file()
-    batch=b.r.automatic
-    assert batch.partial_report and not batch.active and not batch.completed
-    assert batch.view()["next"] is None and len(batch.coverage)==19
-    assert batch.coverage["03 微小移動"]=="restricted"
-    assert b.calls==[0,1,2]
-    folder=b.r.root/batch.id
-    partial=json.loads((folder/"Preliminary_Model.json").read_text(encoding="utf8"))["coarse"]["partial"]
-    assert partial["error_pulse"]==1 and not partial["opposite_sign"]
-    assert partial["summary"] in (folder/"report.html").read_text(encoding="utf8")
-    assert b.r.automatic.coarse["peak_pps"]==625
-    assert b.r.automatic.coarse["speed_trip"]==dict(raw_pps=625,limit_pps=83,raw_rpm=3.75,limit_rpm=.498)
-    assert not b.r.automatic.view()["speed_trials"]
-    assert not b.r.automatic.coarse["passed"]
-    assert "3.75 rpm" in h.message and "625 > 83" in h.message
-    assert b.r.state=="ABORTED"
-    b.act("setup_reset")
-    b.act("discover")
-    assert "feedback_peak_pps" not in b.r.auto_offer
-
-
 @pytest.mark.parametrize("bad",["motion","speed","direction","rest","timing"])
 def test_coarse_failure_blocks_full_move(rig,bad):
     rig.start()
@@ -383,110 +294,10 @@ def test_coarse_failure_blocks_full_move(rig,bad):
     assert result["coarse"]==rig.r.automatic.coarse
 
 
-def test_explore_requires_machine_limit_and_separate_approval(rig):
-    b=rig
-    b.act("discover",explore=True)
-    assert b.r.auto_offer["motion"]["max_velocity_pps"]==12
-    b.act("discover",explore=True,feedback_rpm="0.5")
-    plan=b.r.auto_offer
-    assert plan["sweep"]["top"]==29
-    assert plan["feedback_peak_pps"]==83
-    assert plan["motion"]["max_velocity_pps"]==12
-    args=dict(auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,feedback_confirmed=True)
-    with pytest.raises(Conflict,match="工程10"):
-        b.act("auto_start",**args)
-    assert not b.calls
-    b.act("auto_start",sweep_confirmed=True,**args)
-    for _ in range(110):
-        if not b.r.automatic.active:
-            break
-        b.tick()
-        if b.r.hw.process and b.r.hw.kind:
-            p=b.r.hw.profile
-            assert p["max_velocity_pps"]==(max(12,b.r.hw.signal["rate"]) if b.r.automatic.step==10 else 12)
-            assert p["max_travel_pulses"]==109
-    result=b.r.automatic.view()
-    assert result["completed"],result["message"]
-    assert result["best_speed"]["target_pps"]==29
-    assert result["speed_ceiling_rpm"]==pytest.approx(.174)
-    assert [x["target_pps"] for x in result["speed_trials"]]==[n for n in (3,4,6,9,13,19,28,29) for _ in range(2)]
-    assert b.r.hw.profile["max_velocity_pps"]==12
-
-
-def test_explore_fixture_caps_and_abort(rig):
-    b=rig
-    r=b.r
-    f=dict(r.auto_offer["motion"],id="test",arm="a",hub="b",name="sim",model_key=r.preview.model["key"],
-           mass_g=1,radius_mm=1,max_load_g=2,mounting="mock",min_position_pulses=-3000,
-           max_position_pulses=3000,max_velocity_pps=22)
-    path=r.root/"fixtures.json"
-    path.write_text(json.dumps([f]))
-    b.act("discover",fixture_id="test",explore=True,feedback_rpm="1")
-    assert not r.auto_offer["motion"]
-    b.act("discover",fixture_id="test",explore=True)
-    plan=r.auto_offer
-    assert plan["sweep"]["top"]==19 and plan["feedback_peak_pps"]==22
-    b.act("auto_start",auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,
-          feedback_confirmed=True,sweep_confirmed=True,isolation_confirmed=True)
-    for _ in range(75):
-        if r.hw.process and r.automatic.step==10:
-            break
-        b.tick()
-    assert r.hw.profile["max_velocity_pps"]==12
-    count=len(b.calls)
-    r.hw.process.code=14
-    r.hw.process.first_issue=dict(reason=14,statusword=0x1237,error_code=0,
-        samples=1600,valid=1,speed=0,position=0,base=0,command=4,
-        velocity_limit=22,output_check=False)
-    b.tick()
-    assert r.automatic.view()["speed_guard"]["tracking_error_pulse"]==4
-    assert r.automatic.view()["tracking_loss"] is None
-    assert not r.automatic.active and len(b.calls)==count
-    assert r.hw.profile["max_velocity_pps"]==12
-    assert not r.automatic.view()["best_speed"]
-
-
-def test_registered_sweep_requires_position_budget_and_unchanged_fixture(rig):
-    r=rig.r
-    f=dict(r.auto_offer["motion"],id="axis",arm="a",hub="b",name="sim",model_key=r.preview.model["key"],
-           mass_g=1,radius_mm=1,max_load_g=2,mounting="mock",min_position_pulses=-3000,
-           max_position_pulses=3000,max_velocity_pps=110,max_travel_pulses=500,max_acceleration_pps2=110)
-    f["speed_sweep"]=dict(max_velocity_pps=111,max_travel_pulses=500,max_acceleration_pps2=110)
-    path=r.root/"fixtures.json"
-    path.write_text(json.dumps([f]))
-    with pytest.raises(Conflict):
-        registry(r.root)
-    f["speed_sweep"]["max_velocity_pps"]=110
-    path.write_text(json.dumps([f]))
-    rig.act("discover",fixture_id="axis",explore=True)
-    assert not r.auto_offer["motion"]
-    f.update(min_position_pulses=-20000,max_position_pulses=20000)
-    path.write_text(json.dumps([f]))
-    rig.act("discover",fixture_id="axis",explore=True)
-    plan=r.auto_offer
-    assert plan["sweep"]["top"]==99 and plan["motion"]["budget"]>10000
-    rig.act("auto_start",auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,
-            feedback_confirmed=True,sweep_confirmed=True,isolation_confirmed=True)
-    for _ in range(100):
-        if r.hw.process and r.automatic.step==10 and r.hw.signal["rate"]>29:
-            break
-        rig.tick()
-    assert r.hw.profile["max_travel_pulses"]==500 and r.hw.signal["accel"]==110
-    assert r.hw.profile["max_velocity_pps"]==r.hw.signal["rate"]
-    count=len(rig.calls)
-    f["speed_sweep"]["max_velocity_pps"]=109
-    path.write_text(json.dumps([f]))
-    rig.tick()
-    rig.tick()
-    assert len(rig.calls)==count and r.state=="ABORTED"
-    assert r.hw.profile["max_travel_pulses"]==109
-
-
 def test_explore_checks_raw_speed_setting_without_converting(rig):
     rig.sdo["0x6080"]=123
     rig.act("discover",explore=True,feedback_rpm="0.5")
     plan=rig.r.auto_offer
-    assert plan["feedback_peak_pps"]==83
     rig.act("auto_start",auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,
             feedback_confirmed=True,sweep_confirmed=True)
     rig.tick()
@@ -530,30 +341,6 @@ def test_velocity_raw_only_is_not_a_guard(rig):
     assert rig.calls==[0] and rig.r.state=="ABORTED"
 
 
-@pytest.mark.parametrize("unit,value,pps",[("rpm",4,666),("pulse/s",300,300)])
-def test_model_mapped_motor_velocity_offer(rig,unit,value,pps):
-    from motorlab.automatic import offer
-    from motorlab.fixtures import confirm
-    r=rig.r
-    ref=r.discovery["inventory"][0]
-    # Simulate a model with a verified maximum-speed object.
-    def scan(n,manual=""):
-        obj=dict(raw_number=n,value=n,source="scanned",unit=unit,target="configured_limits.max_velocity")
-        ref["details"]["sdo_objects"]["6080:00"]=obj
-        r.preview.scanned["configured_limits"]=dict(max_velocity=dict(value=n,unit=unit,source="scanned",sdo="6080:00"))
-        return offer(r.preview,r.discovery,feedback_rpm=manual)
-    plan=scan(value)
-    assert plan["feedback_peak_pps"]==pps
-    assert plan["motion"]["max_velocity_pps"]==12
-    with pytest.raises(Conflict,match="実測速度"):
-        confirm(plan,dict(fixture_confirmed=True,limits_confirmed=True))
-    confirm(plan,dict(fixture_confirmed=True,limits_confirmed=True,feedback_confirmed=True))
-    assert scan(value,"0.5")["feedback_peak_pps"]==83
-    assert scan(value,"10")["feedback_peak_pps"]==pps
-    assert not scan(0)["motion"]
-    assert scan(value+1)["feedback_peak_pps"]>pps
-
-
 def test_partial_probe_direction():
     from motorlab.coarse import assess
     issue=dict(reason=14,valid=1,output_check=False,samples=1716,base=100,command=102,
@@ -575,11 +362,9 @@ def test_registered_feedback_with_quantized_probe_reaches_03(rig):
     (r.root/"fixtures.json").write_text(json.dumps([fixture]))
     rig.act("discover",fixture_id="bench")
     plan=r.auto_offer
-    assert plan["motion"]==p and "sweep" not in plan and plan["feedback_peak_pps"]==800
+    assert plan["motion"]==p and "sweep" not in plan and "feedback_peak_pps" not in plan
     args=dict(auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,isolation_confirmed=True)
-    with pytest.raises(Conflict,match="実測速度"):
-        rig.act("auto_start",**args)
-    rig.act("auto_start",feedback_confirmed=True,**args)
+    rig.act("auto_start",**args)
     for _ in range(4):
         rig.tick()
     h=r.hw
@@ -592,7 +377,6 @@ def test_registered_feedback_with_quantized_probe_reaches_03(rig):
     rig.tick()
     assert r.automatic.active and r.automatic.label=="03 微小移動"
     assert r.automatic.coarse["passed"] and r.automatic.coarse["peak_pps"]==625
-    assert h.meta["effective_limits"]["command_velocity_pps"]==12
     assert h.meta["effective_limits"]["max_following_pulses"]==3
     h.reader.join()
 
@@ -669,15 +453,6 @@ def test_manual_interrupted_no_restart(rig,monkeypatch,scenario):
     assert not r.automatic.active and rig.calls==[0,1]
 
 
-def test_speed_only_needs_independent_limit(rig):
-    rig.act("discover",speed_only=True)
-    plan=rig.r.auto_offer
-    assert plan["motion"] is None
-    with pytest.raises(Conflict,match="瞬時速度"):
-        rig.start()
-    assert rig.calls==[]
-
-
 @pytest.mark.parametrize("trip",[False,True])
 def test_speed_only_ladder(rig,trip):
     b=rig
@@ -704,7 +479,9 @@ def test_speed_only_ladder(rig,trip):
             h.process.code=14
     assert not batch.active
     assert batch.coarse["passed"]
-    assert [x["pps"] for x in batch.ladder]==[3,4,6,9,13,19,28,29]
+    # Limiter removed: the sweep continues to the wide top instead of 29 pulse/s.
+    ladder=[x["pps"] for x in batch.ladder]
+    assert ladder[:7]==[3,4,6,9,13,19,28] and ladder[-1]==plan["sweep"]["top"]>29
     assert set(int(x["label"][:2]) for x in batch.history)==set(batch.route)
     assert batch.view()["motor_max_rpm"] is None
     assert b.r.hw.profile["max_velocity_pps"]==12
@@ -743,13 +520,12 @@ def test_fresh_characterization(rig,monkeypatch,tmp_path):
     (tmp_path/"broken.json").write_text("{")
     b=rig
     b.act("discover",characterize=True)
-    assert "feedback_peak_pps=null" in b.r.auto_offer["guidance"]
-    with pytest.raises(Conflict):
-        b.start()
+    # Limiter removed: a blank speed still offers motion with the default peak.
+    assert b.r.auto_offer["motion"] and "feedback_peak_pps" not in b.r.auto_offer
     b.act("discover",characterize=True,feedback_rpm="6")
     plan=b.r.auto_offer
     assert plan["probe_pulses"]==3 and plan["motion"]["max_following_pulses"]==6
-    assert plan["motor_velocity"]["pps"] is None and plan["feedback_peak_pps"]==1000
+    assert plan["motor_velocity"]["pps"] is None
     b.act("auto_start",auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,
           feedback_confirmed=True,sweep_confirmed=True)
     batch=b.r.automatic
@@ -790,10 +566,11 @@ def test_auto_following_feedback_caps(rig):
                  min_position_pulses=-10000,max_position_pulses=10000,max_velocity_pps=1000)
     assert offer(h,r.discovery,fixture,characterize=True)["motion"]["max_following_pulses"]==4
     h.scanned["configured_limits"]["following_error"]["value"]=2
-    assert propose()["motion"] is None
+    # Limiter removed: a small drive setting no longer blocks the plan.
+    assert propose()["motion"]["max_following_pulses"]==6
 
 
-@pytest.mark.parametrize("case",["returned","still","repeated","reverse","inconsistent","guard"])
+@pytest.mark.parametrize("case",["returned","still","repeated","reverse","inconsistent"])
 def test_probe_ladder(rig,case):
     b=rig
     b.act("discover",characterize=True,feedback_rpm="6")
@@ -820,10 +597,6 @@ def test_probe_ladder(rig,case):
         b.tick()
         b.tick()
     assert h.profile["move_pulses"]==6
-    if case=="guard":
-        sample("still")
-        assert not batch.active and "偏差上限" in batch.message
-        return
     b.tick()
     b.tick()
     assert h.profile["move_pulses"]==3
@@ -851,31 +624,6 @@ def test_probe_ladder(rig,case):
     data=json.loads((b.r.root/batch.id/"Preliminary_Model.json").read_text(encoding="utf8"))
     assert data["min_passing_probe_pulse"]==(6 if case=="still" else 5)
     assert not data["probe_results"][1]["passed"]
-
-
-def test_start_guard_at_equality(rig):
-    b=rig
-    b.act("discover",characterize=True,feedback_rpm="6")
-    b.act("auto_start",auto_token=b.r.auto_offer["token"],fixture_confirmed=True,
-          limits_confirmed=True,feedback_confirmed=True,sweep_confirmed=True)
-    batch=b.r.automatic
-    for _ in range(8):
-        b.tick()
-    h=b.r.hw
-    assert h.series["recipe"]=="start"
-    h.reader.join()
-    for i in (3427,3428):
-        row=h.rows[i]
-        h.rows[i]=(*row[:3],row[2]-6,*row[4:])
-    b.tick()
-    assert not batch.active and batch.failure_class=="GUARD_LIMIT"
-    assert h.exit_code==0 and "該当 2 点" in batch.message
-    assert batch.drive_status["state"]=="NO_FAULT"
-    folder=b.r.root/batch.id
-    assert json.loads((folder/"summary.json").read_text(encoding="utf8"))["drive_status"]==batch.drive_status
-    assert batch.drive_status["label"] in (folder/"report.html").read_text(encoding="utf8")
-    assert batch.history[-1]["following_guard"]==dict(peak_pulse=6,limit_pulse=6,
-        first_seq=3427,last_seq=3428,samples=2,end_error_pulse=0)
 
 
 def test_descending_start_midpoint(rig):
@@ -912,41 +660,31 @@ def test_descending_start_midpoint(rig):
 
 
 def test_one_turn_auto(rig):
+    # Limiter removed: 02B starts at 10 revolutions and halves; a small
+    # speed entry no longer blocks the plan and no speed approval is needed.
     b=rig
     b.act("discover",characterize=True,one_rev=True,feedback_rpm="6")
-    assert b.r.auto_offer["motion"] is None and "20000" in b.r.auto_offer["reason"]
-    b.act("discover",characterize=True,one_rev=True,feedback_rpm="1500")
     plan=b.r.auto_offer
-    assert plan["probe_steps"]==[10000,5000,2500,1250,625,312,156,78,39,19,9,6,3,5]
-    assert plan["motion"]["budget"]>20000
-    assert plan["upper_first"] and plan["sweep"]["top"]==29
-    args=dict(auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,
-              feedback_confirmed=True,sweep_confirmed=True)
-    with pytest.raises(Conflict,match="1回転"):
+    assert plan["motion"] and plan["turn_revs"]==10
+    assert plan["probe_steps"]==[100000,50000,25000,12500,6250,3125,1562,781,390,195,97,48,24,12,6,3,5]
+    assert plan["motion"]["budget"]>200000
+    assert plan["turn"]["max_velocity_pps"]==2147483647
+    args=dict(auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,sweep_confirmed=True)
+    with pytest.raises(Conflict,match="10回転"):
         b.act("auto_start",**args)
     b.act("auto_start",turn_confirmed=True,**args)
     batch=b.r.automatic
-    for _ in range(180):
+    for _ in range(300):
         if not batch.active:
             break
         b.tick()
     assert batch.completed,batch.message
     assert [c["target_pulse"] for c in batch.probe_results]==plan["probe_steps"][:-1]
     assert batch.main_amplitude==6
-    def result(label):
-        run=next(x["run"] for x in batch.history if x["label"]==label)
-        return json.loads((b.r.root/run/"result.json").read_text(encoding="utf8"))
-    assert result("02 現在位置保持")["effective_limits"]["max_velocity_pps"]==12
-    first=result("02B 粗チェック")
-    rates=[29,28,19,13,9,6,4,3]
-    assert [x["target_pps"] for x in batch.adaptive.speed_trials]==[n for n in rates for _ in range(2)]
-    assert batch.adaptive.best_speed["target_pps"]==29
-    assert batch.history[3]["label"]=="02B 最高安定速度探索（上端から）"
-    assert batch.history[3+2*len(rates)]["conditions"]["amplitude"]==5000
-    assert first["target_count"]==32000 and first["signal"]["rise"]==15000
-    assert first["signal"]["amplitude"]==10000 and first["signal"]["accel"]==60000
-    assert first["effective_limits"]["max_travel_pulses"]==10006
-    assert result("03 微小移動")["effective_limits"]["max_travel_pulses"]==109
+    first=next(x["run"] for x in batch.history if x["label"]=="02B 粗チェック")
+    first=json.loads((b.r.root/first/"result.json").read_text(encoding="utf8"))
+    assert first["signal"]["amplitude"]==100000 and first["signal"]["rise"]==29000
+    assert first["target_count"]==60000
 
 
 def test_drive_diagnostics():

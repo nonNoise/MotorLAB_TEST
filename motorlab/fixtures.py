@@ -58,7 +58,7 @@ def check_limits(f,p,key):
 
 def confirm(plan,payload):
     if plan.get("turn") and payload.get("turn_confirmed") is not True:
-        raise Conflict("1回転からの探索と累積移動範囲を現物で確認してください。")
+        raise Conflict("10回転からの探索（リミッタ解除）を承認してください。")
     if payload.get("fixture_confirmed") is not True:
         raise Conflict("現物の固定・負荷・独立停止手段と表示した範囲を確認してください。")
     if plan["fixture"] and payload.get("isolation_confirmed") is not True:

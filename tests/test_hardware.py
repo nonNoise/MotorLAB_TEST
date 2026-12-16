@@ -12,11 +12,16 @@ PROFILE = dict(model="TLC57E", vendor_id="0xa79", product_code="0x3000", revisio
 
 
 @pytest.mark.parametrize("change", [dict(allow_enable=False),dict(move_pulses=0),
-                                    dict(move_pulses=60),dict(max_velocity_pps=19),
                                     dict(max_following_pulses=None),dict(pulses_per_rev=True)])
 def test_motion_rejects_invalid_profile(change):
     with pytest.raises(Conflict):
         hardware.arguments(2,PROFILE|change)
+
+
+@pytest.mark.parametrize("change", [dict(move_pulses=60),dict(move_pulses=1000000),dict(max_velocity_pps=19)])
+def test_motion_limits_removed(change):
+    # Limiter removed: move size is not bounded by travel or velocity.
+    assert hardware.arguments(2,PROFILE|change)[1]==(PROFILE|change)["move_pulses"]
 
 
 class FakeEngine:

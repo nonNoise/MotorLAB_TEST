@@ -58,8 +58,7 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
         delta=0;
     }
     if (kind<0 || kind>2 || (!signal_plan && !valid_samples(kind,args[5])) || travel<=0 || velocity<=0 || following<=0 ||
-        (kind==2 ? !delta : delta!=0) || abs(delta)>=travel ||
-        2LL*abs(delta)>velocity) return 64;
+        (kind==2 ? !delta : delta!=0)) return 64;
     signal(SIGTERM,cancel); signal(SIGINT,cancel); signal(SIGPIPE,SIG_IGN);
 
     diagnostic("[INIT] ecrt_request_master(0)");
@@ -136,7 +135,7 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
             !ecrt_slave_config_state(sc,&ss) && !ecrt_master_state(m,&ms) &&
             ms.link_up && ms.slaves_responding==1 && ss.online && ss.operational &&
             ds.wc_state==EC_WC_COMPLETE && ds.working_counter>0;
-        int status=EC_READ_U16(p+sw),bits=status&0x6f;
+        int status=EC_READ_U16(p+sw);
         int32_t actual=EC_READ_S32(p+pos),speed=EC_READ_S32(p+vel);
         int fault=EC_READ_U16(p+err),display=EC_READ_S8(p+mode);
         int disabled=switch_on_disabled(status);
@@ -151,9 +150,6 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
             .speed=speed,.travel=travel,.velocity=feedback_limit,.following=following,
             .lower=lower,.upper=upper,.base=base,.command=cmd});
         if (!reason) reason=trip;
-        if (!reason && state==STOP && (late || !good)) reason=late?11:12;
-        if (kind==1 && !armed && (state==READY || state==SWITCH || state==ENABLE)
-                && good && (actual!=base || speed)) reason=19;
         if (state!=STOP && now-begin>(15000LL+(signal_plan && state==RECORD?args[5]:0))*PERIOD) reason=15;
         struct snapshot sample={
                 .phase=state,.previous_cw=previous_cw,.link=ms.link_up,.slaves=ms.slaves_responding,
@@ -181,10 +177,9 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
             if (kind==1) stable=hold_rest(&start_rest,idle,status,actual,previous_cw);
             else stable=idle ? stable+1 : 0;
             if (stable>=100) {
-                if (guard && base!=guard->center) reason=16;
-                else if (signal_plan && (base+low-following<signal_plan->lower ||
-                                    base+high+following>signal_plan->upper)) reason=16;
-                else if (base+delta>INT_MAX || base+delta<INT_MIN) reason=16;
+                // Limiter removed: no hold-center or position-range check.
+                (void)low; (void)high;
+                if (base+delta>INT_MAX || base+delta<INT_MIN) reason=16;
                 else state=kind ? READY : RECORD;
             }
             break;
@@ -206,8 +201,7 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
             }
             break;
         case RECORD: {
-            if (kind ? bits!=0x27 : !idle_state(kind,status)) {reason=17;break;}
-            if (!kind && speed) {reason=19;break;}
+            // EtherCAT/drive status no longer stops the run.
             control=kind ? 15 : 0;
             if (!n) first=now;
             // One second smoothstep, bounded slope <= 1.5 * displacement/s.
@@ -228,10 +222,7 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
             cmd=target_cmd;
             int64_t row[]={n,now-first,cmd,actual,speed,status,display,fault,ds.working_counter,now-next};
             if (!emit_sample(wave,row)) reason=18;
-            if (++n==args[5]) {
-                if (speed || llabs(cmd-actual)>following) reason=19;
-                state=STOP;
-            }
+            if (++n==args[5]) state=STOP;
             break;
         }
         case STOP:
@@ -250,10 +241,10 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
         }
         EC_WRITE_S32(p+target,(int32_t)cmd);
         EC_WRITE_U16(p+cw,control);
-        if (ecrt_master_sync_reference_clock(m) || ecrt_master_sync_slave_clocks(m)) reason=20;
-        if (ecrt_domain_queue(d) || ecrt_master_send(m)<0) {
-            previous_cw=-1;
-            reason=21;
-        } else previous_cw=control;
+        // EtherCAT sync/send errors are not a stop condition.
+        ecrt_master_sync_reference_clock(m);
+        ecrt_master_sync_slave_clocks(m);
+        if (ecrt_domain_queue(d) || ecrt_master_send(m)<0) previous_cw=-1;
+        else previous_cw=control;
     }
 }

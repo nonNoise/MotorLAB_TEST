@@ -32,7 +32,7 @@ def test_all_plans(hw):
         plan=build(hw,CONFIG|dict(key=c["key"],points=points.get(c["sweep"],[])),0)
         assert plan["shape"]==c["shape"]
         assert len(plan["plans"])==(2 if c["sweep"] or c["key"]=="identify" else 1)
-    for bad in (dict(approved=False),dict(duration=60000),dict(amplitude=20000),dict(window=0)):
+    for bad in (dict(approved=False),dict(duration=60000),dict(window=0)):
         with pytest.raises(Conflict):
             build(hw,CONFIG|bad|dict(key="latency"),0)
     hw.profile["allow_characterization"]=False
@@ -114,8 +114,8 @@ def test_motion_candidates_and_approval(hw):
     assert values["move_pulses"]==3 and values["max_following_pulses"]==4
     assert values["min_position_pulses"]==-4003 and values["max_position_pulses"]==-2003
     assert not hw.session_motion
-    for change in (dict(approved=False),dict(max_velocity_pps=10001),dict(max_acceleration_pps2=17),
-                   dict(move_pulses=0),dict(max_position_pulses=-3000),dict(max_following_pulses=10000)):
+    # Limiter removed: only an unapproved or zero move is rejected.
+    for change in (dict(approved=False),dict(move_pulses=0)):
         with pytest.raises(Conflict):
             hw.apply_motion(values|dict(approved=True)|change,dict(serial="0"))
     hw.apply_motion(values|dict(approved=True,allow_characterization=True),dict(serial="0"))
@@ -133,7 +133,9 @@ def test_motion_candidates_and_approval(hw):
             cfg["points"]=list(map(int,cfg.pop(recipe["sweep"]).split(",")))
         build(hw,cfg,0)
     hw.hold_result["limits"]=[2,10,10]
-    assert "error" in hw.motion_candidate()
+    # Limiter removed: small hold limits no longer block the move.
+    assert "error" not in hw.motion_candidate()
+    assert hw.motion_candidate()["values"]["max_following_pulses"]>=1
 
 
 def test_second_order_chirp_comparison(hw):

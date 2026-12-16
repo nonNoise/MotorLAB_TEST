@@ -25,8 +25,10 @@ static inline int ready_to_switch_on(unsigned sw) {
 static inline int idle_state(int kind,unsigned sw) {
     return switch_on_disabled(sw) || ((kind==0 || kind==1) && ready_to_switch_on(sw));
 }
+// 603Fh (fault) is recorded but no longer blocks start or stop confirmation.
 static inline int idle_sample(int kind,unsigned sw,int good,int mode,int fault,int speed) {
-    return good && mode==8 && !fault && !speed && idle_state(kind,sw);
+    (void)fault;
+    return good && mode==8 && !speed && idle_state(kind,sw);
 }
 
 // A hold must start from rest. After a hold, count only feedback following

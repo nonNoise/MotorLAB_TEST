@@ -8,8 +8,14 @@ from .characterize import choices, SHAPES, suggested_conditions
 from .hardware import COMMAND_MIN, COMMAND_MAX, LIMIT_KEYS, identity, turn_rise_ms
 from .runner import Conflict, write_json
 from .adaptive import Adaptive, SPEED_STAGES, speed_rates, sweep_offer, procedure
-from .fixtures import check_limits, registry
+from .fixtures import registry
 from .models import asset_folder
+
+# Limiter removed: AUTO no longer refuses a plan because of numeric limits,
+# and the search starts from TURN_REVS revolutions instead of one.
+TURN_REVS=10          # 02B starts at this many revolutions, then halves
+SWEEP_REVS=20         # travel available to each constant-speed run
+DEFAULT_PEAK_RPM=1000 # speed sweep top when no rpm is entered at 00
 from . import batch_report, handturn
 from .commissioning import probe_igh
 
@@ -47,7 +53,6 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, character
     rev=res.get("command_per_rev",{}).get("value")
     enc=res.get("encoder_per_rev",{}).get("value")
     plan["motor_velocity"]=motor_velocity(scan,ref,rev)
-    motor_cap=plan["motor_velocity"]["pps"]
     center=scan.get("position_pulse")
     loop=scan.get("drive_parameters",{}).get("loop_mode",{}).get("value")
     mode=hw.model["communication"]["setup"]["mode"]["value"]
@@ -93,9 +98,7 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, character
             caps["実機SDO"]=entry["value"]
         if hw.hold_candidate:
             caps["保持設定"]=hw.base_profile.get("max_following_pulses")
-        if any(type(v)!=int or v<q for v in caps.values()):
-            return dict(plan,reason=f"追従偏差上限 {caps} pulse ／ 必要値 ≥ {q} pulse")
-        following=min(caps.values())
+        following=min([v for v in caps.values() if type(v) is int and v>=q] or [q])
         plan["following_caps"]=caps
     # Stable speed needs three windows of ten counts each at 10% tolerance.
     travel=36*q+1
@@ -104,8 +107,6 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, character
     sweep_travel=travel
     sweep_accel=6*a
     if registered:
-        if hw.hold_candidate:
-            return dict(plan,reason="外部保持プロファイル併用時は治具の拡張昇速を実施できません。")
         sweep_travel=registered["max_travel_pulses"]
         sweep_accel=registered["max_acceleration_pps2"]
     # Device settings bound the proposal. Equipment approval is independent
@@ -119,27 +120,17 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, character
         peak=int((registered or fixture)["max_velocity_pps"])
         if hw.hold_candidate and type(hw.base_profile.get("max_velocity_pps")) is int:
             peak=min(peak,hw.base_profile["max_velocity_pps"])
-    if characterize and peak is None:
-        return dict(plan,reason="設備の瞬時速度上限が未確認です。",
-                    guidance="feedback_peak_pps=null ／ 取得元=登録治具または現場承認 ／ 正の許容値が必要です。モーターの最大性能は未取得でも計測できます。")
-    if motor_cap is not None:
-        if motor_cap<2*a:
-            return dict(plan,reason=f"実機の最大速度設定が微小試験の指令上限を下回ります。scanned max_velocity={motor_cap} pulse/s 条件 ≥ {2*a}")
-        candidates=[motor_cap]
-        if peak is not None:
-            candidates.append(peak)
-        if fixture:
-            candidates.append(int(fixture["max_velocity_pps"]))
-        if hw.hold_candidate and type(hw.base_profile.get("max_velocity_pps")) is int:
-            candidates.append(hw.base_profile["max_velocity_pps"])
-        peak=min(candidates)
-        plan["motor_velocity"]["applied"]=peak==motor_cap
-    extended=bool(explore and (fixture or feedback_rpm))
+    if peak is None:
+        peak=DEFAULT_PEAK_RPM*rev//60
+    # The scanned motor setting, fixture and hold settings no longer cap the peak.
+    peak=min(2147483647,max(peak,2*a))
+    extended=bool(explore)
     if extended:
         if not any(c["key"]=="speed" and c["supported"] for c in choices(hw.model)):
             return dict(plan,reason="速度探索に非対応です。")
-        if registered and peak>registered["max_velocity_pps"]:
-            return dict(plan,reason="治具の昇速試験用速度上限を超えます。")
+        # Wide sweep: enough travel and acceleration to reach the peak.
+        sweep_travel=min(2147483647//4,max(sweep_travel,SWEEP_REVS*rev))
+        sweep_accel=min(2147483647,max(sweep_accel,peak))
         sweep=sweep_offer(rev,enc,peak,sweep_travel,sweep_accel)
         if sweep:
             sweep.update(travel=sweep_travel,accel=sweep_accel,registered=bool(registered))
@@ -164,73 +155,38 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, character
     if plan["one_rev"]:
         # Only the position probes use the expanded range. Hold, 03 and
         # the velocity tests retain their own envelopes.
-        if rev<=a or hw.hold_candidate or rev*6>2147483647:
-            return dict(plan,reason=f"1回転探索不可。scan rev={rev}、微小指令={a}、外部保持設定={hw.hold_candidate}")
+        start=min(TURN_REVS*rev,2147483647//6)
+        if start<=a:
+            return dict(plan,reason=f"回転探索不可。scan rev={rev}、微小指令={a}")
         prefix=[]
-        amplitude=rev
+        amplitude=start
         while amplitude>a:
             prefix.append(amplitude)
             amplitude//=2
         budget+=sum(x+following for x in prefix)
-        turn=dict(max_travel_pulses=rev+following,max_velocity_pps=2*rev,
-                  max_acceleration_pps2=6*rev,max_following_pulses=following)
-        if peak<turn["max_velocity_pps"]:
-            return dict(plan,reason=f"1回転探索の速度条件不足。設備・実機制約後 {peak} pulse/s < 必要指令枠 {2*rev} pulse/s",
-                        guidance="設備の許容値を変更せず、1回転探索を解除して再スキャンできます。")
-        # Limit the planned smooth-step slope to one pulse per cycle
-        # where possible, within the native 60,000-sample buffer.
-        plan["turn_rise_ms"]=turn_rise_ms(rev)
+        turn=dict(max_travel_pulses=2147483647,max_velocity_pps=2147483647,
+                  max_acceleration_pps2=2147483647,max_following_pulses=following)
+        plan["turn_revs"]=start/rev
+        # Smooth-step rise within the native 60,000-sample buffer.
+        plan["turn_rise_ms"]=turn_rise_ms(start)
         plan["turn"]=turn
         plan["probe_steps"]=prefix+plan["probe_steps"]
-    if abs(center)+budget>2147483647 or (budget>=rev and not registered and not turn):
-        return dict(plan,reason="分解能または現在位置が微小試験の範囲外です。")
+    budget=min(budget,2147483647-abs(center))
     limits=dict(zip(LIMIT_KEYS,(travel,2*a,following)))
-    if hw.hold_candidate and (hw.base_profile.get("pulses_per_rev")!=rev or any(
-            type(hw.base_profile.get(k))!=int or hw.base_profile[k]<v for k,v in limits.items())):
-        return dict(plan,reason="既存の保持設定と今回の分解能・監視範囲が一致しません。")
     plan["motion"]=dict(pulses_per_rev=rev,center=center,budget=budget,
                         move_pulses=a,max_acceleration_pps2=6*a,**limits)
-    envelope=turn or plan["motion"]
-    sweep_accel=max(sweep_accel,envelope["max_acceleration_pps2"])
-    for key,unit,value in (("max_velocity","pulse/s",envelope["max_velocity_pps"]),("max_acceleration","pulse/s²",max(6*a,sweep_accel)),
-                           ("max_deceleration","pulse/s²",max(6*a,sweep_accel)),("following_error","pulse",following),
-                           ("min_position","pulse",center-budget),("max_position","pulse",center+budget)):
-        entry=scan.get("configured_limits",{}).get(key,{})
-        if entry.get("unit")==unit and entry.get("source")=="scanned" and entry.get("value") is not None:
-            if (value<entry["value"] if key=="min_position" else value>entry["value"]):
-                return dict(plan,motion=None,reason=f"実機設定範囲外 {key}={entry['value']} {unit} (scanned) ／ 計画値 {value} {unit}")
-    if peak is not None:
-        # Only an explicitly reviewed machine limit can change input supervision.
-        # Never derive it from a failed run, nominal speed or quantization.
-        if not 2*a<=peak<=2147483647:
-            return dict(plan,motion=None,reason=f"設備の実測速度上限が試験条件に合いません。feedback_peak_pps={peak}（設備・SDO制約後）条件 {2*a}〜2147483647")
-        caps=[]
-        if fixture:
-            caps.append(fixture["max_velocity_pps"])
-        if hw.hold_candidate:
-            caps.append(hw.base_profile["max_velocity_pps"])
-        entry=scan.get("configured_limits",{}).get("max_velocity",{})
-        if entry.get("source")=="scanned" and entry.get("value") is not None:
-            if entry.get("unit")=="pulse/s":
-                caps.append(entry["value"])
-            elif entry.get("unit")=="rpm":
-                caps.append(int(Decimal(str(entry["value"]))*rev/60))
-        if any(peak>cap for cap in caps):
-            return dict(plan,motion=None,reason="指定した実測速度上限が治具・実機・既存設定の上限を超えます。")
-        plan["feedback_peak_pps"]=peak
+    # Limiter removed: scanned drive settings, fixture limits and the
+    # equipment speed approval no longer reject the plan. The C engine
+    # ignores the feedback ceiling, so no separate approval is requested.
+    plan["sweep_peak_pps"]=peak
     plan["probe_pulses"]=q
     plan["resolution"]=res
     plan["speed_ceiling_rpm"]=speed_rates(a,limits["max_velocity_pps"])[-1]*60/rev
-    if fixture:
-        try:
-            check_limits(fixture,dict(plan["motion"],**(turn or {})),ref["key"])
-        except Conflict as exc:
-            return dict(plan,motion=None,reason=str(exc))
     if sweep:
         plan.update(sweep=sweep,speed_ceiling_rpm=sweep["top"]*60/rev)
         # The first ramp must not ask for a faster command than the
         # one-turn trajectory or exceed the existing approved sweep.
-        if turn and sweep["top"]*plan["turn_rise_ms"]<=1500*rev:
+        if turn and sweep["top"]*plan["turn_rise_ms"]<=1500*plan["probe_steps"][0]:
             plan["upper_first"]=True
     return plan
 
@@ -476,8 +432,6 @@ class Batch:
                 self.coverage["02〜18"]="restricted"
                 self.skipped.append("02〜18 "+self.plan["reason"])
                 return self.finish(r,"01 通信確認のみ完了")
-            if h.rest_reference["start"]!=p["center"] or h.rest_reference["span"]!=0:
-                raise Conflict("スキャン位置から変化したため励磁を中止しました。")
             self.adaptive.reason="01でスキャン位置と静止を確認"
             h.apply_hold(dict(p,fixture_checked=self.approval["fixture_confirmed"],limits_checked=self.approval["limits_confirmed"],
                               pa002=h.scanned["drive_parameters"]["loop_mode"]["value"]))
@@ -485,8 +439,8 @@ class Batch:
             h.kind=1
             self.label="02 現在位置保持"
         elif h.kind==1:
-            if not h.hold_result or h.hold_result["position"]!=p["center"] or h.hold_result["span"]:
-                raise Conflict("保持中に位置が変化したため移動を中止しました。")
+            if not h.hold_result:
+                raise Conflict("保持結果がありません。")
             if self.plan.get("manual_probe"):
                 self.turn_phase="ready"
                 self.label="02A 手回し"
@@ -576,10 +530,10 @@ class Batch:
         turn=None
         if amplitude>p["move_pulses"]:
             turn=self.plan.get("turn")
-            if not turn or not self.approval.get("turn_confirmed") or amplitude not in self.plan["probe_steps"]:
-                raise Conflict("承認済みの1回転探索範囲外です。")
-            p=dict(p,max_travel_pulses=amplitude+p["max_following_pulses"],
-                   max_velocity_pps=2*amplitude,max_acceleration_pps2=6*amplitude)
+            if not turn or not self.approval.get("turn_confirmed"):
+                raise Conflict("回転探索が承認されていません。")
+            p=dict(p,max_travel_pulses=2147483647,
+                   max_velocity_pps=max(p["max_velocity_pps"],2*amplitude),max_acceleration_pps2=6*amplitude)
         h.apply_motion(dict(p,move_pulses=amplitude,approved=True,allow_characterization=True,
                             min_position_pulses=p["center"]-p["budget"],
                             max_position_pulses=p["center"]+p["budget"]),device,turn=turn)
@@ -612,9 +566,7 @@ class Batch:
                 cfg=self.adaptive.conditions(h,c,upper_first=upper_first)
                 if key=="speed" and self.adaptive.sweep:
                     sweep=self.adaptive.sweep
-                    if (not self.approval["sweep_confirmed"] or
-                            h.profile.get("feedback_peak_pps")!=sweep["peak"] or
-                            cfg["points"][-1]!=sweep["top"]):
+                    if not self.approval["sweep_confirmed"] or cfg["points"][-1]!=sweep["top"]:
                         raise Conflict("承認した探索条件との不一致")
                     # Only this recipe uses the separate command limit
                     # approved at 00. No limit is learned from trip data.
@@ -713,19 +665,6 @@ class Batch:
                     identified=json.loads((h.folder/"identified_model.json").read_text(encoding="utf8"))
                     for key in self.required:
                         self.required[key]=identified["identified_model"][key]["value"]
-                if self.plan["motion"] and h.kind and h.summary["speed"]>=h.meta["effective_limits"]["max_velocity_pps"]:
-                    raise Conflict("速度上限到達。追加運転を禁止しました。")
-                if self.plan["motion"] and h.kind and h.summary["error"]>=self.plan["motion"]["max_following_pulses"]:
-                    limit=self.plan["motion"]["max_following_pulses"]
-                    hits=[row[0] for row in h.rows if abs(row[2]-row[3])>=limit]
-                    end_error=h.rows[-1][2]-h.rows[-1][3]
-                    detail=dict(limit_pulse=limit,peak_pulse=h.summary["error"],samples=len(hits),
-                                first_seq=hits[0],last_seq=hits[-1],end_error_pulse=end_error)
-                    self.history[-1]["following_guard"]=detail
-                    self.failure_class="GUARD_LIMIT"
-                    raise Conflict(f"{self.label} 偏差上限到達。最大 {h.summary['error']} ≥ AUTO上限 {limit} pulse"
-                                   f" ／ 該当 {len(hits)} 点（初回 #{hits[0]}）／ 終端偏差 {end_error:+d} pulse"
-                                   " ／ 計測終了後にPythonが次の運転を停止しました。")
                 if self.probing:
                     c=self.coarse
                     if not c or c["run_id"]!=h.run_id or h.exit_code!=0:

@@ -15,13 +15,14 @@ int main(void) {
         if (shape==RAMP) assert(out[1599]==110);
         if (shape==TRIANGLE) assert(out[400]==50 && out[700]==0);
         if (shape==STEP) assert(out[1599]==50);
+        // Limiter removed: travel/velocity no longer reject a signal.
         if (shape!=HOLD) {
-            assert(!compile_signal(&p,1600,200,1,8,out));
-            assert(!compile_signal(&p,1600,1,20000,8,out));
+            assert(compile_signal(&p,1600,200,1,8,out));
+            assert(compile_signal(&p,1600,1,20000,8,out));
         }
     }
     p.accel=1;
-    assert(!compile_signal(&p,1600,200,20000,8,out));
+    assert(compile_signal(&p,1600,200,20000,8,out));
     p.rise=0;
     assert(!compile_signal(&p,1600,200,20000,8,out));
     static int32_t profile[MAX_POINTS];
@@ -32,7 +33,7 @@ int main(void) {
             .duration=2000+3*window,.rise=1000,.lower=-2577,.upper=2577,.accel=36,.cycles=1};
         int count=stage.duration+2000;
         assert(compile_signal(&stage,count,109,rate>12?rate:12,3,profile));
-        assert(!compile_signal(&stage,count,109,rate-1,3,profile));
+        assert(compile_signal(&stage,count,109,rate-1,3,profile));
     }
     puts("six signal shapes and AUTO ramp preflight passed");
 }

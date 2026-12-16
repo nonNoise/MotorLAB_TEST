@@ -134,9 +134,9 @@ def validate_plan(hw,c,config,serial):
             vel=a*(omega+math.pi/(2*t))
             acc=a*(omega**2+math.pi*omega/t+math.pi**2/(2*t**2)+2*math.pi*abs(g-f)/d)
         p=hw.profile
-        if (math.ceil(distance)>=p["max_travel_pulses"] or vel>p["max_velocity_pps"] or acc>accel or
-                (shape!="Hold" and distance<.5)):
-            raise Conflict("指令が移動・速度・加速度上限を超えるか、量子化で消失します。条件を見直してください。")
+        # Limiter removed: travel, velocity and acceleration are not bounded.
+        if shape!="Hold" and distance<.5:
+            raise Conflict("指令が量子化で消失します。条件を見直してください。")
         signal=dict(shape=SHAPES.index(shape),pre=v["pre"],duration=d,post=v["post"],rise=r,
                     amplitude=a,rate=rate,f0_mhz=f,f1_mhz=g,cycles=cycles,
                     lower=lower,upper=upper,accel=accel,serial=serial,resolution=rev)

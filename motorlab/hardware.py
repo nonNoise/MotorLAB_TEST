@@ -41,6 +41,46 @@ def failure_class(code,ok):
             19:"STANDSTILL_ERROR"}.get(code,"INCOMPLETE")
 
 
+def drive_report(rows,issue,code,expected):
+    """Describe observed drive diagnostics independently of the test verdict."""
+    fault=warning=last=None
+    valid=True
+    def observe(sw,err):
+        nonlocal fault,warning,last,valid
+        if any(type(x) is not int or not 0<=x<=65535 for x in (sw,err)):
+            valid=False
+            return
+        last=(sw,err)
+        if sw&8 or err:
+            fault=fault or last
+        if sw&128:
+            warning=warning or last
+    for i,row in enumerate(rows):
+        if row[0]!=i or row[8]<=0:
+            valid=False
+            continue
+        observe(row[5],row[7])
+    if issue and issue.get("valid")==1:
+        observe(issue.get("statusword"),issue.get("error_code"))
+    if fault or code==13:
+        state,label="FAULT","異常検出"
+        pair=fault
+    elif not valid or not last or code not in (0,14,16,19) or (
+            code==0 and len(rows)!=expected) or (code and not (issue and issue.get("valid")==1)):
+        state,label="UNKNOWN","判定不能"
+        pair=None
+    else:
+        state,label="NO_FAULT","記録中に異常なし"
+        pair=warning or last
+    if warning:
+        label+="（警告あり）"
+    sw,err=pair or (None,None)
+    if pair:
+        label+=f" ／ 6041h=0x{sw:04X}・603Fh=0x{err:04X}"
+    return dict(state=state,label=label,statusword=sw,error_code=err,
+                warning=True if warning else None if state=="UNKNOWN" else False)
+
+
 def identity(check):
     device = check["devices"][0]
     return tuple(device.get(key) for key in ("master","position","vendor_id","product_code","revision","serial"))
@@ -466,6 +506,7 @@ class Hardware:
                 if sw&8:
                     detail+=" ／ 6041 bit3 Fault。ドライブ本体のアラーム表示・履歴を確認してください。"
             self.message=detail+f" ／ exit={code}"+(" "+self.message if reason!=code else "")
+        self.meta["drive_status"]=drive_report(self.rows,self.meta.get("first_issue"),code,self.target_count)
         if self.meta.get("probe"):
             self.meta["coarse"]=dict(assess(self.rows,self.meta["signal"],
                 self.scanned["resolution"]["encoder_per_rev"]["value"],

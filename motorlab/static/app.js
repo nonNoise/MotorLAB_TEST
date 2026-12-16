@@ -477,7 +477,8 @@ function renderHardware(s){
           <button id="manual-rescan" class="button secondary full">退避・復旧確認 → 00で再スキャン</button></div>`:''}
         ${partial?`<div role="status"><h2>02Bで運転停止 · 途中解析完了</h2><p>${esc(a.coarse.partial.summary)}</p>
           <p>${esc(a.skipped[0])}</p><a class="button secondary" href="/api/runs/${a.id}/report.html" target="_blank" rel="noopener">途中結果を見る ↗</a></div>`:''}
-        ${failed?'<div class="auto-failure" role="alert">'+esc([a.failure_class,a.message].filter(Boolean).join(" ／ "))+'</div>':'<h2>'+esc(a.message)+'</h2>'}
+        <p id="drive-status"></p>
+        ${failed?'<div class="auto-failure" role="alert">MotorLab　'+esc([a.failure_class,a.message].filter(Boolean).join(" ／ "))+'</div>':'<h2>'+esc(a.message)+'</h2>'}
         ${limited?`<div class="hold-baseline communication-only" role="status"><strong>02〜18を実行しなかった理由</strong>
           <p>${esc(a.motion_block_reason)}</p><p>${esc(a.guidance||'工程00で条件を確認し、停止を確認してから再スキャンしてください。')}</p>
           <button class="button secondary" id="review-setup">工程00に戻って設定を確認</button></div>`:
@@ -543,6 +544,18 @@ function renderHardware(s){
         $('auto-stop').onclick=()=>action('auto_stop');
       }
     }
+    let diagnostic=a.drive_status?.label??'未取得';
+    if(running){
+      const frame=h.last;
+      diagnostic='有効なPDO待ち';
+      if(online&&frame&&frame[8]>0){
+        const sw=frame[5],err=frame[7];
+        const hex=n=>'0x'+n.toString(16).toUpperCase().padStart(4,'0');
+        diagnostic=((sw&8)||err?'異常検出':'最新サンプルに異常なし')+((sw&128)?'（警告あり）':'')+
+          ' ／ 6041h='+hex(sw)+'・603Fh='+hex(err);
+      }
+    }
+    $('drive-status').textContent='スレーブ診断　'+diagnostic;
     if(a.turn_phase||a.manual_result){
       const live=a.manual_live;
       const graph=$('manual-graph');

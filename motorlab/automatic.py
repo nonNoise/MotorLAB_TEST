@@ -246,6 +246,7 @@ class Batch:
         self.coverage={}
         self.termination=None
         self.failure_class=None
+        self.drive_status=None
         self.message="自動計測中"
         self.speed_only=plan.get("speed_only",False)
         self.queue=[dict(test,number=i) for i,test in enumerate(choices(r.hw.model),4)
@@ -318,7 +319,7 @@ class Batch:
                     turn_phase=self.turn_phase,manual_result=self.manual_result,
                     manual_live=self.trace.live() if self.trace else None,
                     id=self.id,active=self.active,message=self.message,label=self.label,coarse=self.coarse,
-                    coverage=self.coverage.copy(),termination=self.termination,failure_class=self.failure_class,
+                    coverage=self.coverage.copy(),drive_status=self.drive_status,termination=self.termination,failure_class=self.failure_class,
                     motion_block_reason=self.plan.get("reason") if not self.plan["motion"] else None,
                     guidance=self.plan.get("guidance"),
                     step=self.step,completed=self.completed,partial_report=self.partial_report,conditions=self.conditions,
@@ -450,6 +451,7 @@ class Batch:
                 # Tighten the command and standstill guard for each lower step.
                 cap=max(self.normal_profile["max_velocity_pps"],h.signal["rate"])
                 h.profile=dict(h.profile,max_velocity_pps=cap)
+            self.drive_status=None
             self.step=int(self.label[:2])
             self.coverage[self.label]="running"
             self.conditions=(h.signal.copy() if h.series else h.move_signal() if h.kind==2 else
@@ -676,6 +678,7 @@ class Batch:
                 h.tick(r)
                 if h.process:
                     return
+                self.drive_status=h.meta.get("drive_status")
                 if self.probing:
                     self.coarse=h.meta.get("coarse")
                     if self.coarse:
@@ -705,7 +708,7 @@ class Batch:
                 self.status=h.meta["identification_status"]
                 self.history.append(dict(label=self.label,run=h.run_id,analysis=h.analysis,
                                          conditions=self.conditions,reason=self.adaptive.reason,
-                                         summary=h.summary,metrics=h.meta.get("metrics")))
+                                         summary=h.summary,drive_status=self.drive_status,metrics=h.meta.get("metrics")))
                 if self.status=="VALIDATED":
                     identified=json.loads((h.folder/"identified_model.json").read_text(encoding="utf8"))
                     for key in self.required:

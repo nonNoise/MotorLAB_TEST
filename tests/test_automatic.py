@@ -870,6 +870,10 @@ def test_start_guard_at_equality(rig):
     b.tick()
     assert not batch.active and batch.failure_class=="GUARD_LIMIT"
     assert h.exit_code==0 and "該当 2 点" in batch.message
+    assert batch.drive_status["state"]=="NO_FAULT"
+    folder=b.r.root/batch.id
+    assert json.loads((folder/"summary.json").read_text(encoding="utf8"))["drive_status"]==batch.drive_status
+    assert batch.drive_status["label"] in (folder/"report.html").read_text(encoding="utf8")
     assert batch.history[-1]["following_guard"]==dict(peak_pulse=6,limit_pulse=6,
         first_seq=3427,last_seq=3428,samples=2,end_error_pulse=0)
 
@@ -943,3 +947,20 @@ def test_one_turn_auto(rig):
     assert first["signal"]["amplitude"]==10000 and first["signal"]["accel"]==60000
     assert first["effective_limits"]["max_travel_pulses"]==10006
     assert result("03 微小移動")["effective_limits"]["max_travel_pulses"]==109
+
+
+def test_drive_diagnostics():
+    def row(i,sw=0x1237,err=0,wkc=3):
+        return (i,i*1000000,0,0,0,sw,8,err,wkc,0)
+    report=hardware.drive_report
+    assert report([row(0,0x208),row(1)],None,0,2)["state"]=="FAULT"
+    assert report([row(0,err=42)],None,0,1)["error_code"]==42
+    warning=report([row(0,0x12b7),row(1)],None,0,2)
+    assert warning["state"]=="NO_FAULT" and warning["warning"]
+    assert report([row(0,wkc=0)],None,0,1)["state"]=="UNKNOWN"
+    assert report([row(0)],None,0,2)["state"]=="UNKNOWN"
+    assert report([row(0)],None,12,1)["state"]=="UNKNOWN"
+    issue=dict(valid=1,statusword=0x1237,error_code=0)
+    assert report([],issue,14,4000)["state"]=="NO_FAULT"
+    assert report([],dict(issue,statusword=0x208),70,4000)["state"]=="FAULT"
+    assert report([],dict(issue,valid=0),14,4000)["state"]=="UNKNOWN"

@@ -76,6 +76,7 @@ def finish(root,folder,data):
         base="/api/runs/"+x["run"]+"/"
         rows.append(f'<tr><td>{i}</td><td>{escape(x["label"])}</td><td>{x["summary"]["span"]}</td>'
                     f'<td>{x["summary"]["speed"]}</td><td>{x["summary"]["error"]}</td>'
+                    f'<td>{escape((x.get("drive_status") or {}).get("label","未取得"))}</td>'
                     f'<td>{escape(x["analysis"])}</td><td><a href="{base}samples.csv">CSV</a> · '
                     f'<a href="{base}result.json">JSON</a></td></tr>')
     partial=(data["coarse"] or {}).get("partial")
@@ -137,11 +138,12 @@ td,th{{padding:9px;border-bottom:1px solid #dbe4de;text-align:left}}tr{{break-in
 @media print{{body{{font-size:10px}}div{{overflow:visible}}}}</style>
 <header>MotorLab　/　EtherCAT　·　{escape(data["id"])}<h1>計測レポート</h1>
 {escape(data["model_ref"]["asset"])}　／　{escape((data["fixture"] or dict(name="無負荷"))["name"])}
-<p>{escape(data.get("failure_class") or "")} {escape(data["message"])}</p><b>最高安定速度　{rpm}</b>　／　モデル検証　{escape(data["identification"])}
+<p>最終試行のスレーブ診断　{escape((data.get("drive_status") or {}).get("label","未取得"))}</p>
+<p>MotorLab　{escape(data.get("failure_class") or "")} {escape(data["message"])}</p><b>最高安定速度　{rpm}</b>　／　モデル検証　{escape(data["identification"])}
 <p>{escape(data["speed_end"] or "速度探索の完了記録なし")}</p></header>
 {diagnostic}<h2>閉ループ位置応答</h2><table>{''.join(stats)}</table>
 <h2>計測結果</h2><div><table><thead><tr><th>走</th><th>工程</th><th>位置幅<br>pulse</th>
-<th>速度ピーク<br>pulse/s</th><th>最大偏差<br>pulse</th><th>判定</th><th>記録</th></tr></thead>
+<th>速度ピーク<br>pulse/s</th><th>最大偏差<br>pulse</th><th>スレーブ診断</th><th>計測判定</th><th>記録</th></tr></thead>
 <tbody>{''.join(rows)}</tbody></table></div><ul>{skipped}</ul>
 <p>速度ピークは瞬時値です。モーターの物理的な限界は未確定です。</p>
 <p>ブラウザの印刷からPDFに保存できます。</p></html>"""

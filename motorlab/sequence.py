@@ -51,10 +51,29 @@ def validation_r2():
         return .9
 
 
+# The C engine sends 0x0F at the start of the pre-roll and ends the run with
+# exit 17 if the drive has not reported Operation Enabled (0x27) before the
+# pre-roll is over. A closed-loop stepper can take several hundred ms to
+# enable, so every run gets at least this much pre-roll, doubled on an
+# enable timeout up to ENABLE_PRE_MAX_MS.
+ENABLE_PRE_MS = 1000
+ENABLE_PRE_MAX_MS = 8000
+MAX_POINTS = 60000  # native MAX_POINTS: one run is at most 60 s
+
+
 def context(rev, enc, noise, min_pps, max_pps):
     q = rev / enc
     return dict(rev=rev, enc=enc, q=q, qi=math.ceil(q), noise=noise,
-                min_pps=min_pps, max_pps=max_pps, r2=validation_r2(), model=None)
+                min_pps=min_pps, max_pps=max_pps, r2=validation_r2(), model=None, pre=ENABLE_PRE_MS)
+
+
+def with_preroll(s, c):
+    """The run as launched: pre-roll long enough for the drive to enable."""
+    pre = max(s["pre"], c.get("pre", ENABLE_PRE_MS))
+    total = pre + s["duration"] + s["post"]
+    if total > MAX_POINTS:
+        pre = max(s["pre"], pre - (total - MAX_POINTS))
+    return dict(s, pre=pre)
 
 
 # ---------------------------------------------------------------- trajectories

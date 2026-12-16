@@ -22,7 +22,7 @@ def rig(monkeypatch, tmp_path):
     sdo = {"0x6064": 0, "0x6502": 165, "0x230C": 4000, "0x2301": 2, "0x2302": 10000}
     device = dict(master=0, position=0, name="TLC57-E", vendor_id="0xa79", product_code="0x3000",
                   revision="1", serial="1", flag="+", state="PREOP", dc=True)
-    state = SimpleNamespace(position=0, alarm=None, fail01=False)
+    state = SimpleNamespace(position=0, alarm=None, fail01=False, enable_ms=0)
 
     def read(args, **kw):
         assert args[1] in ("pdos", "upload")
@@ -49,6 +49,12 @@ def rig(monkeypatch, tmp_path):
 
         def read(self, rows):
             s = self.signal
+            if s and s["pre"] < state.enable_ms:
+                # Still Switched On (0x0233) when the pre-roll ends: exit 17.
+                for i in range(s["pre"]):
+                    rows.append((i, i * 1000000, state.position, state.position, 0, 0x0233, 8, 0, 3, 5))
+                self.code = 17
+                return
             x = sequence.command(s) if s else np.zeros(self.total)
             y = sequence.simulate(PLANT, x) if s else x
             q = 10000 / 4000
@@ -180,6 +186,22 @@ def test_alarm_is_recorded_and_the_batch_continues(rig):
     assert all(x["max_ok_pps2"] == x["speed_pps"] * 1000 / 125 for x in acc["speeds"])
     assert any("0x2310" in f["reason"] for f in batch.failures)
     assert batch.status["step"] == "done"
+
+
+def test_slow_enable_gets_a_longer_preroll(rig):
+    b = rig
+    # The drive needs 1.5 s from 0x0F to Operation Enabled.
+    b.state.enable_ms = 1500
+    b.start(tests=["scale", "step"])
+    batch = b.run()
+    assert batch.completed, batch.message
+    assert batch.status["scale"] == "done" and batch.status["step"] == "done"
+    assert not batch.failures
+    assert batch.ctx["pre"] == 2000
+    assert len([x for x in batch.history if not x["ok"]]) == 1
+    assert any("励磁待ち" in x for x in batch.skipped)
+    assert all(x["spec"]["pre"] >= 2000 for k in ("scale", "step") for x in batch.records[k])
+    assert abs(batch.summaries["scale"]["pulses_per_rev_measured"] - 10000) <= 3
 
 
 def test_validation_is_skipped_without_a_model(rig):

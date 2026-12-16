@@ -258,6 +258,8 @@ class Batch:
                     if not ok:
                         return self.finish(r, f"{self.label} 失敗 ／ {h.message}", True)
                     self.status[self.key] = "done"
+                elif not ok and self._enable_timeout(r):
+                    pass
                 else:
                     self._record(r, ok)
                 r.state = "RESULT"
@@ -280,6 +282,19 @@ class Batch:
             self.skipped.append(f"{self.label} ／ {exc} ／ 次の試験へ")
             r.state = "RESULT"
             self._next_test(r)
+
+    def _enable_timeout(self, r):
+        """exit 17 before any motion: the drive did not reach Operation Enabled
+        within the pre-roll. Run the same step again with a longer pre-roll."""
+        h = r.hw
+        pre = self.current["pre"]
+        if h.exit_code != 17 or len(h.rows) > pre or self.ctx["pre"] >= sequence.ENABLE_PRE_MAX_MS:
+            return False
+        self.ctx["pre"] = min(sequence.ENABLE_PRE_MAX_MS, max(self.ctx["pre"], pre) * 2)
+        self.history[-1]["ok"] = False
+        self.skipped.append(f'{self.label} ／ 励磁待ち {pre} ms で運転可（0x27）にならず ／ '
+                            f'励磁待ちを {self.ctx["pre"]} ms にして再実行')
+        return True
 
     def _record(self, r, ok):
         h = r.hw
@@ -359,6 +374,8 @@ class Batch:
         h = r.hw
         done = self.records[self.key]
         spec = sequence.plan_next(self.key, self.ctx, done)
+        if spec is not None:
+            spec = sequence.with_preroll(spec, self.ctx)
         if spec is None:
             summary = sequence.summarize(self.key, done, self.ctx, self.summaries)
             self.summaries[self.key] = summary

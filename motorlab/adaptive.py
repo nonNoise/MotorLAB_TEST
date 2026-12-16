@@ -9,8 +9,9 @@ from .characterize import build, choices, validate_plan
 from .runner import Conflict
 
 SEARCH={"step":"rotation_detected","start":"rotation_detected","stable":"stable"}
-MAX_EXTRA=5
-MAX_SECONDS=1200
+# No budget: extra points and total time are unlimited.
+MAX_EXTRA=math.inf
+MAX_SECONDS=math.inf
 SPEED_STAGES=5
 
 

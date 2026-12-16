@@ -167,6 +167,52 @@ def read_details(tool,device,model,deadline,only=None,*,use_native=True):
     return details
 
 
+SDO_ENTRY=re.compile(r'\s*0x([0-9a-fA-F]{4}):([0-9a-fA-F]{2}),\s*([rw-]{6}),\s*([^,]+),\s*(\d+)\s*bit,\s*"(.*)"')
+
+
+def parse_sdos(text):
+    """Entries of `ethercat sdos` (SDO Info). Object headers are skipped."""
+    entries=[]
+    for line in text.splitlines():
+        if m:=SDO_ENTRY.match(line):
+            entries.append(dict(address=f"{m[1].upper()}:{m[2].upper()}",access=m[3],
+                                datatype=m[4].strip(),bits=int(m[5]),name=m[6]))
+    return entries
+
+
+def dump_dictionary(tool,device,budget=120):
+    """Read every object the slave lists through SDO Info. Read only."""
+    deadline=time.monotonic()+budget
+    errors=[]
+    def read(*args):
+        remaining=deadline-time.monotonic()
+        if remaining<=0:
+            return None
+        try:
+            proc=subprocess.run([tool,*args[:1],"-m",str(device["master"]),"-p",str(device["position"]),*args[1:]],
+                                capture_output=True,timeout=min(2,remaining),env={**os.environ,"LC_ALL":"C"})
+        except (OSError,subprocess.TimeoutExpired) as exc:
+            errors.append(f"{' '.join(args)}: {exc}")
+            return None
+        if proc.returncode:
+            errors.append(f"{' '.join(args)}: "+proc.stderr.decode(errors="replace")[:200])
+            return None
+        return proc.stdout
+    listing=read("sdos")
+    entries=parse_sdos(listing.decode(errors="replace")) if listing else []
+    for e in entries:
+        index,sub=e["address"].split(":")
+        data=read("upload","0x"+index,"0x"+sub)
+        e.update(raw=data.hex() if data is not None else None,
+                 text=data.decode(errors="replace").strip() if data is not None else None)
+        number=re.fullmatch(r"(?:0x[0-9a-fA-F]+\s+)?(-?\d+)",e["text"] or "")
+        e["value"]=int(number[1]) if number else e["text"]
+    count=sum(e["raw"] is not None for e in entries)
+    return dict(total=len(entries),count=count,complete=bool(entries) and count==len(entries),
+                status="読取完了" if entries else "SDO Infoの一覧を取得できません",
+                read_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),entries=entries,errors=errors[:50])
+
+
 def inventory(root,report,label="",*,verify=None):
     refs=[]
     deadline=time.monotonic()+12

@@ -1,17 +1,43 @@
 import uuid
 import time
+import threading
 from .hardware import Hardware, NAMES, HOLD_COUNTS, identity
 from datetime import datetime, timezone
 
 from .commissioning import probe_demo, probe_igh, igh_availability
 from .runner import DemoRunner, Conflict
-from .inventory import inventory
+from .inventory import inventory, dump_dictionary
+from .models import asset_folder
+from .runner import write_json
 from . import handturn
 from .automatic import Batch, offer
 from .fixtures import registry, confirm
 
 
 class WorkbenchRunner(DemoRunner):
+    def read_dictionary(self):
+        """Read the whole object dictionary in the background and save it
+        next to the scan. The summary is shared with the AUTO batch."""
+        refs=self.discovery.get("inventory") or []
+        tool=self.discovery.get("executable")
+        if self.backend!="igh" or not self.discovery.get("ok") or len(refs)!=1 or not tool:
+            return
+        ref=refs[0]
+        info=ref["object_dictionary"]=dict(status="読取中",count=None,total=None,file=None)
+        device=self.discovery["devices"][0]
+        root=self.root
+        def work():
+            try:
+                data=dump_dictionary(tool,device)
+                path=asset_folder(root,ref)/"scans"/(ref["scan"]+".dictionary.json")
+                write_json(path,dict(scan=ref["scan"],device={k:device.get(k) for k in ("vendor_id","product_code","revision","serial")},**data))
+                info.update(status=data["status"],count=data["count"],total=data["total"],
+                            complete=data["complete"],file=str(path.relative_to(root)))
+            except Exception as exc:  # recorded, never stops the scan
+                info.update(status=f"読取失敗 {exc}")
+        threading.Thread(target=work,daemon=True,name="object-dictionary").start()
+
+
     def __init__(self, root):
         self.preview = None
         self.hw = None
@@ -171,6 +197,7 @@ class WorkbenchRunner(DemoRunner):
                     else:
                         try:
                             self.discovery["inventory"]=inventory(self.root,self.discovery,payload.get("asset_id",""))
+                            self.read_dictionary()
                         except OSError as exc:
                             self.discovery.update(ok=False,code="SAVE",message=f"スキャン保存失敗 {exc}")
                 self.revision = uuid.uuid4().hex

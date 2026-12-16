@@ -16,7 +16,7 @@ from .models import asset_folder
 TURN_REVS=10          # 02B starts at this many revolutions, then halves
 SWEEP_REVS=20         # travel available to each constant-speed run
 DEFAULT_PEAK_RPM=1000 # speed sweep top when no rpm is entered at 00
-from . import batch_report, handturn
+from . import batch_report, handturn, system_model
 from .commissioning import probe_igh
 
 
@@ -199,6 +199,11 @@ class Batch:
         self.cancelled=False
         self.history=[]
         self.skipped=[]
+        self.failures=[]
+        self.root=r.root
+        inv=(r.discovery or {}).get("inventory") or [{}]
+        self.sdo_objects=(inv[0].get("details") or {}).get("sdo_objects",{})
+        self.object_dictionary=inv[0].get("object_dictionary")
         self.coverage={}
         self.termination=None
         self.failure_class=None
@@ -291,7 +296,12 @@ class Batch:
                     measured_peaks=self.adaptive.observed.copy(),extra=self.adaptive.extra,
                     required=self.required,missing=self.missing(),
                     fixture=self.plan["fixture"],
-                    history=self.history.copy(),skipped=self.skipped.copy(),identification=self.status)
+                    history=self.history.copy(),skipped=self.skipped.copy(),identification=self.status,
+                    failures=[x.copy() for x in self.failures],system_model=self.system_model())
+
+    def system_model(self):
+        rev=(self.plan.get("motion") or {}).get("pulses_per_rev")
+        return system_model.derive(self,self.root,self.sdo_objects,rev,self.object_dictionary)
 
     def save(self,r):
         folder=r.root/self.id
@@ -304,6 +314,8 @@ class Batch:
         if self.active and (self.step>=12 or (self.plan.get("characterize") and self.step==3)) and not (folder/"Preliminary_Model.json").exists():
             batch_report.preliminary(folder,data)
         if not self.active:
+            write_json(folder/"System_Model.json",dict(batch=self.id,model_ref=r.hw.ref,
+                       termination=self.termination,items=data["system_model"],failures=data["failures"]))
             batch_report.finish(r.root,folder,data)
             archive=asset_folder(r.root,r.hw.ref)/"automatic"
             archive.mkdir(exist_ok=True)
@@ -553,10 +565,6 @@ class Batch:
                 name+="・減速・速度ステップ応答（加速度制限付き）"
             if self.preliminary:
                 name="02B "+name[3:]
-            if self.preliminary and key in ("start","stable","speed") and key not in h.suggestions:
-                raise Conflict(name+" ／ suggestions."+key+"=null（今回の波形・許容範囲で生成不可）")
-            if self.speed_only and key not in h.suggestions:
-                raise Conflict(name+" の対応条件がありません。段階昇速を中止しました。")
             if key not in h.suggestions:
                 self.coverage[name]="restricted" if c["supported"] else "unsupported"
                 self.skipped.append(name+(" ／ 承認範囲内で条件を生成できません" if c["supported"] else " ／ 非対応"))
@@ -596,8 +604,6 @@ class Batch:
                 if key=="speed":
                     self.ladder=[dict(pps=n,rpm=n*60/p["pulses_per_rev"]) for n in cfg["points"]]
             except Conflict as exc:
-                if self.speed_only or self.preliminary:
-                    raise
                 self.restore_profile(h)
                 self.coverage[name]="restricted"
                 self.skipped.append(name+" ／ 条件制約 "+str(exc))
@@ -608,7 +614,9 @@ class Batch:
         else:
             if self.preliminary:
                 if not self.adaptive.best_speed:
-                    raise Conflict("best_speed=null ／ 今回の02Bで2走の安定速度確認が必要です。")
+                    self.skipped.append("02B 安定速度の2走確認なし ／ 続行")
+                if self.main_amplitude is None:
+                    self.main_amplitude=p["move_pulses"]
                 self.preliminary_peaks=self.adaptive.observed.copy()
                 self.preliminary=False
                 self.label="03 微小移動"
@@ -618,7 +626,7 @@ class Batch:
             if self.speed_only:
                 best=self.adaptive.best_speed
                 if not best or best["target_pps"]!=self.plan["sweep"]["top"]:
-                    raise Conflict("承認範囲上端の安定回転を確認できませんでした。")
+                    return self.finish(r,"段階昇速終了 ／ 上端までの安定回転は未確認。確認済みの最高値を記録しました。")
                 return self.finish(r,"段階昇速終了 ／ 承認範囲の上端まで2走確認。モーターの限界は未確定です。")
             return self.finish(r,"自動計測終了")
         self.start(r)
@@ -659,6 +667,7 @@ class Batch:
                 self.coverage[self.label]="measured"
                 self.status=h.meta["identification_status"]
                 self.history.append(dict(label=self.label,run=h.run_id,analysis=h.analysis,
+                                         recipe=h.series["recipe"] if h.series else None,
                                          conditions=self.conditions,reason=self.adaptive.reason,
                                          summary=h.summary,drive_status=self.drive_status,metrics=h.meta.get("metrics")))
                 if self.status=="VALIDATED":
@@ -709,5 +718,71 @@ class Batch:
         except (Conflict,OSError,ValueError,KeyError,TypeError) as exc:
             if h.process:
                 self.cancel(r)
-            else:
+                return
+            try:
+                if self.recover(r,exc):
+                    return
+            except (Conflict,OSError,ValueError,KeyError,TypeError) as again:
+                exc=again
+            if self.active:
                 self.finish(r,f"自動計測中断 ／ {exc}",True)
+
+    def recover(self,r,exc):
+        """A failed test is recorded and the batch continues with the next one.
+        Only a stop request, a lost screen, the hand turn and 01/02 end it."""
+        h=r.hw
+        p=self.plan["motion"]
+        if (not self.active or self.cancelled or h.cancelled or self.turn_phase or not p or
+                h.kind<2 or h.exit_code==10 or len(self.failures)>=500):
+            return False
+        device=r.discovery["devices"][0]
+        self.failures.append(dict(label=self.label,run=h.run_id,reason=str(exc)))
+        self.coverage[self.label]="failed"
+        self.skipped.append(f"{self.label} ／ 不合格のため次へ ／ {exc}")
+        if (self.step==10 or (h.series and h.series["recipe"]=="speed")) and not self.adaptive.speed_end:
+            self.adaptive.speed_end=f"{self.label} ／ {exc}"
+        self.restore_profile(h)
+        h.passed=max(h.passed,2)
+        r.state="RESULT"
+        series=h.series
+        if series and series.get("upper_first") and self.next_probe:
+            # The top-down speed sweep ended early. Resume halving the move.
+            h.series=None
+            target,self.next_probe=self.next_probe,None
+            self.probing=True
+            self.label=f"02B 最小動作探索 +{target} pulse"
+            self.prepare_move(h,p,device,target)
+            self.start(r)
+            return True
+        if self.probing:
+            current=h.profile.get("move_pulses")
+            if not self.probe_results or self.probe_results[-1].get("run_id")!=h.run_id:
+                self.probe_results.append(dict(run_id=h.run_id,target_pulse=current,passed=False,reason=str(exc)))
+            if len(self.probe_results)==1:
+                self.plan["upper_first"]=False
+            steps=(self.plan.get("probe_steps") or []) if self.preliminary else []
+            n=len(self.probe_results)
+            if n<len(steps):
+                target=steps[n]
+                self.next_probe=None
+                self.label=f"02B 最小動作探索 +{target} pulse"
+                self.prepare_move(h,p,device,target)
+                self.start(r)
+                return True
+            self.probing=False
+            self.next_probe=None
+            if self.coarse_profile is None:
+                self.main_amplitude=p["move_pulses"]
+                self.prepare_move(h,p,device,p["move_pulses"])
+                self.coarse_profile=h.profile.copy()
+            else:
+                h.profile=self.coarse_profile.copy()
+            if not self.preliminary:
+                self.label="03 微小移動"
+                self.start(r)
+                return True
+        h.series=None
+        if not h.suggestions:
+            h.suggestions=suggested_conditions(h)
+        self.next_recipe(r,h,device,p)
+        return True

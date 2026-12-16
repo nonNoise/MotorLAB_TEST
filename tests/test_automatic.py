@@ -232,7 +232,7 @@ def test_confirm_refreshes_and_invalidates_changed_settings(rig,address,value):
         assert rig.r.auto_offer["motion"]["center"]==value
 
 
-def test_insufficient_plateau_stops_before_second_run(rig):
+def test_insufficient_plateau_records_failure_and_continues(rig):
     rig.start()
     r=rig.r
     for _ in range(75):
@@ -243,7 +243,9 @@ def test_insufficient_plateau_stops_before_second_run(rig):
     r.automatic.adaptive.stable_increment=10
     count=len(rig.calls)
     rig.tick()
-    assert r.state=="ABORTED" and len(rig.calls)==count
+    # No extra stop: the speed sweep ends, the failure is recorded and the next test starts.
+    assert r.automatic.active and len(rig.calls)==count+1
+    assert r.automatic.failures[-1]["label"].startswith("10")
     trial,=r.automatic.view()["speed_trials"]
     assert trial["observation_s"]<trial["required_s"] and not trial["confirmed"]
     assert not r.automatic.view()["best_speed"]
@@ -260,13 +262,13 @@ def test_failed_second_run_keeps_previous_speed(rig):
     r.hw.reader.join()
     r.hw.rows[:]=[row[:3]+(0,)+row[4:] for row in r.hw.rows]
     rig.tick()
-    assert r.state=="ABORTED" and not r.automatic.active
+    assert r.automatic.active and r.automatic.failures
     assert r.automatic.view()["best_speed"]["target_pps"]==3
     assert r.automatic.view()["speed_end"]
 
 
 @pytest.mark.parametrize("bad",["motion","speed","direction","rest","timing"])
-def test_coarse_failure_blocks_full_move(rig,bad):
+def test_coarse_failure_is_recorded_and_continues(rig,bad):
     rig.start()
     for _ in range(4):
         rig.tick()
@@ -288,10 +290,11 @@ def test_coarse_failure_blocks_full_move(rig,bad):
         h.rows[i]=tuple(row)
     rig.tick()
     rig.tick()
-    assert rig.r.state=="ABORTED" and not rig.r.automatic.active
-    assert not rig.r.automatic.coarse["passed"] and rig.calls==[0,1,2]
-    result=json.loads((h.folder/"result.json").read_text(encoding="utf8"))
-    assert result["coarse"]==rig.r.automatic.coarse
+    batch=rig.r.automatic
+    assert batch.active and batch.failures and batch.label=="03 微小移動"
+    assert not batch.coarse["passed"] and rig.calls==[0,1,2,2]
+    result=json.loads((rig.r.root/batch.failures[-1]["run"]/"result.json").read_text(encoding="utf8"))
+    assert result["coarse"]==batch.coarse
 
 
 def test_explore_checks_raw_speed_setting_without_converting(rig):
@@ -602,12 +605,13 @@ def test_probe_ladder(rig,case):
     assert h.profile["move_pulses"]==3
     sample(case)
     if case in ("reverse","inconsistent"):
-        assert not batch.active and b.calls==[0,1,2,2]
+        # Recorded as a failed probe; the batch moves on to the next candidate.
+        assert batch.active and batch.failures and b.calls==[0,1,2,2,2]
         return
     assert batch.active and h.profile["move_pulses"]==5,batch.message
     if case=="repeated":
         sample(case)
-        assert not batch.active and "逆方向" in batch.message
+        assert batch.active and "逆方向" in batch.failures[-1]["reason"]
         return
     if case=="still":
         sample("still")
@@ -720,3 +724,27 @@ def test_large_move_integral_tolerance():
     assert assess(rows(.002),signal,4000,0,None,True)["passed"]
     failed=assess(rows(.05),signal,4000,0,None,True)
     assert not failed["passed"] and "許容 1000" in failed["reason"]
+
+
+def test_system_model_combines_ethercat_and_measured(rig):
+    b=rig
+    b.act("discover",characterize=True,feedback_rpm="6")
+    plan=b.r.auto_offer
+    b.act("auto_start",auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,sweep_confirmed=True)
+    batch=b.r.automatic
+    for _ in range(300):
+        if not batch.active:
+            break
+        b.tick()
+    assert batch.completed,batch.message
+    data=json.loads((b.r.root/batch.id/"System_Model.json").read_text(encoding="utf8"))
+    items={x["key"]:x for x in data["items"]}
+    import os
+    if os.environ.get("SHOW_MODEL"):
+        for x in data["items"]:
+            print(x["source"],"|",x["name"],"|",str(x["value"])[:60],x["unit"],"|",x["detail"])
+    assert items["sdo:2302:00"]["source"]=="ethercat" and items["sdo:2302:00"]["value"]==10000
+    assert items["min_move_pulse"]["value"] is not None
+    assert items["max_practical_speed"]["source"]=="measured"
+    assert items["inertia"]["source"]=="not_derivable"
+    assert "システムモデル" in (b.r.root/batch.id/"report.html").read_text(encoding="utf8")

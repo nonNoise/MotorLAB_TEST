@@ -71,6 +71,21 @@ def finish(root,folder,data):
         stats.append(f"<tr><td>{label}</td><td>{value}</td></tr>")
     for name,score in ((validation or {}).get("value") or {}).get("comparison",{}).items():
         stats.append(f'<tr><td>{escape(name)}</td><td>R² {score["r2"]:.5f} ／ RMSE {score["rmse"]:.4g} pulse</td></tr>')
+    labels={"ethercat":"EtherCAT","measured":"計測","derived":"計測から導出","identified":"同定・検証済",
+            "candidate":"同定候補（未検証）","unknown":"未取得","not_derivable":"算出不可"}
+    def shown(v):
+        if v is None:
+            return "未取得"
+        if isinstance(v,float):
+            return f"{v:.6g}"
+        if isinstance(v,(dict,list)):
+            text=json.dumps(v,ensure_ascii=False)
+            return text if len(text)<=160 else text[:157]+"…"
+        return str(v)
+    system=[f'<tr><td>{escape(x["name"])}</td><td>{escape(shown(x["value"]))} {escape(x["unit"] or "")}</td>'
+            f'<td>{labels.get(x["source"],x["source"])}</td><td>{escape(x["detail"] or "")}</td></tr>'
+            for x in data.get("system_model") or []]
+    failures=''.join(f'<li>{escape(f["label"])} ／ {escape(f["reason"])}</li>' for f in data.get("failures") or [])
     rows=[]
     for i,x in enumerate(data["history"],1):
         base="/api/runs/"+x["run"]+"/"
@@ -142,6 +157,9 @@ td,th{{padding:9px;border-bottom:1px solid #dbe4de;text-align:left}}tr{{break-in
 <p>MotorLab　{escape(data.get("failure_class") or "")} {escape(data["message"])}</p><b>最高安定速度　{rpm}</b>　／　モデル検証　{escape(data["identification"])}
 <p>{escape(data["speed_end"] or "速度探索の完了記録なし")}</p></header>
 {diagnostic}<h2>閉ループ位置応答</h2><table>{''.join(stats)}</table>
+<h2>システムモデル（EtherCAT取得値＋計測からの導出）</h2><div><table><thead><tr><th>項目</th><th>値</th><th>取得元</th><th>根拠</th></tr></thead>
+<tbody>{''.join(system)}</tbody></table></div>
+{('<h2>不合格で次へ進んだ試験</h2><ul>'+failures+'</ul>') if failures else ''}
 <h2>計測結果</h2><div><table><thead><tr><th>走</th><th>工程</th><th>位置幅<br>pulse</th>
 <th>速度ピーク<br>pulse/s</th><th>最大偏差<br>pulse</th><th>スレーブ診断</th><th>計測判定</th><th>記録</th></tr></thead>
 <tbody>{''.join(rows)}</tbody></table></div><ul>{skipped}</ul>

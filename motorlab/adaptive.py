@@ -140,6 +140,22 @@ class Adaptive:
         h.rows=[]
         return True
 
+    def tune_start(self,h,p):
+        # Ramp distance = rate * (duration - rise). Shorten the cruise only:
+        # preserve acceleration and at least three complete analysis windows.
+        s=h.series
+        rate=p["point"]
+        rise=p["signal"]["rise"]
+        window=s["config"]["window"]
+        minimum=2*rise+3*window
+        duration=max(minimum,rise+1000*s["probe_distance"]//rate)
+        if duration>=p["signal"]["duration"]:
+            return
+        recipe=next(c for c in choices(h.model) if c["key"]=="start")
+        cfg=dict(s["config"],duration=duration,rate=rate,points=[])
+        tuned=validate_plan(h,dict(recipe,sweep=None),cfg,p["signal"]["serial"])
+        p.update(tuned["plans"][0],point=rate)
+
     def tune(self,h):
         s=h.series
         if s["recipe"] in ("stable","speed"):
@@ -270,6 +286,8 @@ class Adaptive:
             mid=(value+max(lower))//2
             cfg=dict(s["config"],points=[mid,value])
             trial=build(h,cfg,trial["signal"]["serial"])["plans"][0]
+            if key=="start" and "probe_distance" in s:
+                self.tune_start(h,trial)
             s["refined"]=True
             self.reason="未検出点と検出点の中間を詳細探索"
             s["plans"].insert(s["index"]+1,deepcopy(s["plans"][s["index"]]))

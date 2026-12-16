@@ -333,7 +333,7 @@ class Batch:
             self.adaptive.speed_end=message
         if failed:
             self.failure_class=("TRACKING_LIMIT" if self.adaptive.tracking_loss else
-                                getattr(r.hw,"meta",{}).get("failure_class") or "INTERRUPTED")
+                                getattr(r.hw,"meta",{}).get("failure_class") or self.failure_class or "INTERRUPTED")
             self.coverage[self.label]="interrupted"
         self.termination="interrupted" if failed else "communication_only" if not self.plan["motion"] else (
             "validated" if self.status=="VALIDATED" and not self.missing()
@@ -544,7 +544,7 @@ class Batch:
             try:
                 cfg=self.adaptive.conditions(h,c)
                 if self.preliminary and key=="start":
-                    self.adaptive.reason="02Bで確認した変位と今回の分解能から指令を生成"
+                    self.adaptive.reason="02Bで確認した指令量を目安に、加減速と判定窓3個を残して定速時間を短縮"
                 if key=="speed" and self.adaptive.sweep:
                     sweep=self.adaptive.sweep
                     if (not self.approval["sweep_confirmed"] or
@@ -557,6 +557,10 @@ class Batch:
                     h.profile=dict(h.profile,max_velocity_pps=sweep["top"],
                                    max_travel_pulses=sweep["travel"],max_acceleration_pps2=sweep["accel"])
                 h.prepare_experiment(cfg,device)
+                if self.preliminary and key=="start":
+                    h.series["probe_distance"]=self.main_amplitude
+                    for trial in h.series["plans"]:
+                        self.adaptive.tune_start(h,trial)
                 self.adaptive.tune(h)
                 if key=="speed":
                     self.ladder=[dict(pps=n,rpm=n*60/p["pulses_per_rev"]) for n in cfg["points"]]
@@ -632,7 +636,16 @@ class Batch:
                 if self.plan["motion"] and h.kind and h.summary["speed"]>=h.meta["effective_limits"]["max_velocity_pps"]:
                     raise Conflict("速度上限到達。追加運転を禁止しました。")
                 if self.plan["motion"] and h.kind and h.summary["error"]>=self.plan["motion"]["max_following_pulses"]:
-                    raise Conflict("偏差上限到達。追加運転を禁止しました。")
+                    limit=self.plan["motion"]["max_following_pulses"]
+                    hits=[row[0] for row in h.rows if abs(row[2]-row[3])>=limit]
+                    end_error=h.rows[-1][2]-h.rows[-1][3]
+                    detail=dict(limit_pulse=limit,peak_pulse=h.summary["error"],samples=len(hits),
+                                first_seq=hits[0],last_seq=hits[-1],end_error_pulse=end_error)
+                    self.history[-1]["following_guard"]=detail
+                    self.failure_class="GUARD_LIMIT"
+                    raise Conflict(f"{self.label} 偏差上限到達。最大 {h.summary['error']} ≥ AUTO上限 {limit} pulse"
+                                   f" ／ 該当 {len(hits)} 点（初回 #{hits[0]}）／ 終端偏差 {end_error:+d} pulse"
+                                   " ／ 計測終了後にPythonが次の運転を停止しました。")
                 if self.probing and (not self.coarse or not self.coarse["passed"]):
                     c=self.coarse
                     if not (self.preliminary and self.main_amplitude is None and c and

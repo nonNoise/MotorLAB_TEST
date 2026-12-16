@@ -759,6 +759,9 @@ def test_fresh_characterization(rig,monkeypatch,tmp_path):
         b.tick()
     assert batch.completed,batch.message
     assert len(batch.probe_results)==2 and batch.main_amplitude==6
+    starts=[x["conditions"] for x in batch.history if x["label"]=="02B 最小起動速度探索"]
+    assert len(starts)==2
+    assert all((s["rate"],s["rise"],s["duration"])==(3,1000,3000) for s in starts)
     labels=[x["label"] for x in batch.history]
     before=labels[:labels.index("03 微小移動")]
     assert any("段階昇速" in x for x in before) and any("加減速" in x for x in before)
@@ -841,3 +844,24 @@ def test_probe_ladder(rig,case):
     data=json.loads((b.r.root/batch.id/"Preliminary_Model.json").read_text(encoding="utf8"))
     assert data["min_passing_probe_pulse"]==batch.main_amplitude
     assert not data["probe_results"][0]["passed"]
+
+
+def test_start_guard_at_equality(rig):
+    b=rig
+    b.act("discover",characterize=True,feedback_rpm="6")
+    b.act("auto_start",auto_token=b.r.auto_offer["token"],fixture_confirmed=True,
+          limits_confirmed=True,feedback_confirmed=True,sweep_confirmed=True)
+    batch=b.r.automatic
+    for _ in range(8):
+        b.tick()
+    h=b.r.hw
+    assert h.series["recipe"]=="start"
+    h.reader.join()
+    for i in (3427,3428):
+        row=h.rows[i]
+        h.rows[i]=(*row[:3],row[2]-6,*row[4:])
+    b.tick()
+    assert not batch.active and batch.failure_class=="GUARD_LIMIT"
+    assert h.exit_code==0 and "該当 2 点" in batch.message
+    assert batch.history[-1]["following_guard"]==dict(peak_pulse=6,limit_pulse=6,
+        first_seq=3427,last_seq=3428,samples=2,end_error_pulse=0)

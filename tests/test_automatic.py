@@ -748,6 +748,7 @@ def test_fresh_characterization(rig,monkeypatch,tmp_path):
         b.start()
     b.act("discover",characterize=True,feedback_rpm="6")
     plan=b.r.auto_offer
+    assert plan["probe_pulses"]==3 and plan["motion"]["max_following_pulses"]==6
     assert plan["motor_velocity"]["pps"] is None and plan["feedback_peak_pps"]==1000
     b.act("auto_start",auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,
           feedback_confirmed=True,sweep_confirmed=True)
@@ -768,3 +769,19 @@ def test_fresh_characterization(rig,monkeypatch,tmp_path):
     assert batch.adaptive.best_speed["target_pps"]==plan["sweep"]["top"]
     assert batch.view()["motor_max_rpm"] is None
     assert "TRACKING_LIMIT" not in (folder/"summary.json").read_text(encoding="utf8")
+
+
+def test_auto_following_feedback_caps(rig):
+    from motorlab.automatic import offer
+    r=rig.r
+    rig.act("discover",characterize=True,feedback_rpm="6")
+    h=r.preview
+    h.scanned.setdefault("configured_limits",{})["following_error"]=dict(source="scanned",unit="pulse",value=5)
+    def propose():
+        return offer(h,r.discovery,feedback_rpm="6",characterize=True)
+    assert propose()["motion"]["max_following_pulses"]==5
+    fixture=dict(r.auto_offer["motion"],max_following_pulses=4,model_key=h.model["key"],
+                 min_position_pulses=-10000,max_position_pulses=10000,max_velocity_pps=1000)
+    assert offer(h,r.discovery,fixture,characterize=True)["motion"]["max_following_pulses"]==4
+    h.scanned["configured_limits"]["following_error"]["value"]=2
+    assert propose()["motion"] is None

@@ -375,7 +375,7 @@ function renderCommissioning(s){
         <div>02B 初回 → 移動指令上限<strong>+${plan.probe_pulses} → +${m.move_pulses} pulse</strong></div>
         <div>1走の移動上限<strong>${m.max_travel_pulses} pulse</strong></div>
         <div>通常の指令速度上限<strong>${m.max_velocity_pps} pulse/s</strong></div>
-        <div>追従偏差上限<strong>${m.max_following_pulses} pulse</strong></div>
+        <div>追従偏差上限<strong>${m.max_following_pulses} pulse</strong>${plan.following_caps?esc(Object.entries(plan.following_caps).map(([k,v])=>k+' '+v).join(' ／ ')):''}</div>
       </div>
       <p>スキャン位置 ${m.center} pulse から ±${m.budget} pulse（±${(360*m.budget/m.pulses_per_rev).toFixed(3)}°）。指令加速度上限 ${m.max_acceleration_pps2} pulse/s²。</p>
       <p>606Ch 瞬時監視　保持試験 ${m.max_velocity_pps} pulse/s ／ 移動中 ${peak} pulse/s（${(peak*60/m.pulses_per_rev).toFixed(5)} rpm）</p>

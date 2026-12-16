@@ -81,6 +81,22 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, character
     # conditions, never a measured capability or inferred fixture rating.
     q=(rev+enc-1)//enc
     a=2*q
+    # AUTO reserves a quantization increment on each side of the comparison.
+    # Do not change the displacement threshold used to detect motion.
+    following=q
+    if characterize:
+        caps={"AUTO":2*q}
+        if fixture:
+            caps["治具"]=fixture["max_following_pulses"]
+        entry=scan.get("configured_limits",{}).get("following_error",{})
+        if entry.get("source")=="scanned" and entry.get("unit")=="pulse" and entry.get("value") is not None:
+            caps["実機SDO"]=entry["value"]
+        if hw.hold_candidate:
+            caps["保持設定"]=hw.base_profile.get("max_following_pulses")
+        if any(type(v)!=int or v<q for v in caps.values()):
+            return dict(plan,reason=f"追従偏差上限 {caps} pulse ／ 必要値 ≥ {q} pulse")
+        following=min(caps.values())
+        plan["following_caps"]=caps
     # Stable speed needs three windows of ten counts each at 10% tolerance.
     travel=36*q+1
     sweep=None
@@ -132,7 +148,7 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, character
     # Reserve cumulative displacement for each non-returning trajectory.
     budget=travel+a+4*travel+7*q*4+2*q  # 02B command plus tracking margin
     if characterize:
-        budget+=a+q  # additional, separately stopped displacement probe
+        budget+=a+q+3*(following-q)  # both probes and 03
     for c in choices(hw.model):
         if c["key"]=="speed" and c["supported"]:
             # Reserve both runs at each stage before presenting the approval.
@@ -143,14 +159,14 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, character
             budget+=a*(3 if c["sweep"] else 1)
     if abs(center)+budget>2147483647 or (budget>=rev and not registered):
         return dict(plan,reason="分解能または現在位置が微小試験の範囲外です。")
-    limits=dict(zip(LIMIT_KEYS,(travel,2*a,q)))
+    limits=dict(zip(LIMIT_KEYS,(travel,2*a,following)))
     if hw.hold_candidate and (hw.base_profile.get("pulses_per_rev")!=rev or any(
             type(hw.base_profile.get(k))!=int or hw.base_profile[k]<v for k,v in limits.items())):
         return dict(plan,reason="既存の保持設定と今回の分解能・監視範囲が一致しません。")
     plan["motion"]=dict(pulses_per_rev=rev,center=center,budget=budget,
                         move_pulses=a,max_acceleration_pps2=6*a,**limits)
     for key,unit,value in (("max_velocity","pulse/s",2*a),("max_acceleration","pulse/s²",max(6*a,sweep_accel)),
-                           ("max_deceleration","pulse/s²",max(6*a,sweep_accel)),("following_error","pulse",q),
+                           ("max_deceleration","pulse/s²",max(6*a,sweep_accel)),("following_error","pulse",following),
                            ("min_position","pulse",center-budget),("max_position","pulse",center+budget)):
         entry=scan.get("configured_limits",{}).get(key,{})
         if entry.get("unit")==unit and entry.get("source")=="scanned" and entry.get("value") is not None:
@@ -459,7 +475,7 @@ class Batch:
             self.label="03 微小移動"
         else:
             if not h.series:
-                if h.rows[-1][3]-h.rows[0][3]<p["max_following_pulses"]:
+                if h.rows[-1][3]-h.rows[0][3]<self.plan["probe_pulses"]:
                     raise Conflict("03で正方向の移動を確認できません。")
                 if h.experiment_problem():
                     raise Conflict(h.experiment_problem())

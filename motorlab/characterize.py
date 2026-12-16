@@ -259,10 +259,10 @@ def evaluate(meta, rows, result, series):
     key=series["recipe"]
     if key in ("step","start","stable"):
         flag="stable" if key=="stable" else "rotation_detected"
-        valid=next((r for r in series["results"] if r[flag] is True),None)
+        valid=min((r for r in series["results"] if r[flag] is True),key=lambda r:r["point"],default=None)
         metrics["minimum_confirmed"]=valid["point"] if valid else None
         metrics["minimum_unit"]="pulse" if key=="step" else "pulse/s"
-        metrics["lower_points_resolved"]=bool(valid and all(r[flag] is False for r in series["results"]
+        metrics["lower_points_resolved"]=bool(valid and not any(p["point"]<valid["point"] for p in series["plans"][series["index"]+1:]) and all(r[flag] is False for r in series["results"]
                                                           if r["point"]<valid["point"]))
     if key!="identify":
         return "計測完了・性能モデル未検証"

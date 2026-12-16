@@ -372,12 +372,12 @@ function renderCommissioning(s){
     const sweep=plan.sweep;
     $('auto-range').innerHTML=ready?`
       <div class="spec-strip">
-        <div>02B 初回 → 移動指令上限<strong>+${plan.probe_pulses} → +${m.move_pulses} pulse</strong></div>
+        <div>02B 初回指令<strong>+${plan.probe_steps?.[0]??plan.probe_pulses} pulse</strong></div>
         <div>1走の移動上限<strong>${m.max_travel_pulses} pulse</strong></div>
         <div>通常の指令速度上限<strong>${m.max_velocity_pps} pulse/s</strong></div>
         <div>追従偏差上限<strong>${m.max_following_pulses} pulse</strong>${plan.following_caps?esc(Object.entries(plan.following_caps).map(([k,v])=>k+' '+v).join(' ／ ')):''}</div>
       </div>
-      ${plan.probe_steps?`<p>02B 未応答時の指令候補　${plan.probe_steps.join(' → ')} pulse ／ 逆方向への変動が繰り返された場合は中断</p>`:''}
+      ${plan.probe_steps?`<p>02B 大きい側から探索　${plan.probe_steps.slice(0,2).join(' → ')} pulse${plan.probe_steps.length>2?' ／ 小さい側が未検出なら '+plan.probe_steps[2]+' pulse を確認':''} ／ 逆方向への変動が繰り返された場合は中断</p>`:''}
       <p>スキャン位置 ${m.center} pulse から ±${m.budget} pulse（±${(360*m.budget/m.pulses_per_rev).toFixed(3)}°）。指令加速度上限 ${m.max_acceleration_pps2} pulse/s²。</p>
       <p>606Ch 瞬時監視　保持試験 ${m.max_velocity_pps} pulse/s ／ 移動中 ${peak} pulse/s（${(peak*60/m.pulses_per_rev).toFixed(5)} rpm）</p>
       <p>段階昇速の指令上限 ${plan.speed_ceiling_rpm.toFixed(5)} rpm、各段階2走。</p>

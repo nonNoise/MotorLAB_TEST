@@ -760,8 +760,11 @@ def test_fresh_characterization(rig,monkeypatch,tmp_path):
     assert batch.completed,batch.message
     assert len(batch.probe_results)==2 and batch.main_amplitude==6
     starts=[x["conditions"] for x in batch.history if x["label"]=="02B 最小起動速度探索"]
-    assert len(starts)==2
-    assert all((s["rate"],s["rise"],s["duration"])==(3,1000,3000) for s in starts)
+    assert [c["target_pulse"] for c in batch.probe_results]==[6,3]
+    assert [(s["rate"],s["rise"],s["duration"]) for s in starts]==[(6,1000,2300),(3,1000,3000),(3,1000,3000)]
+    stable=[x["conditions"]["rate"] for x in batch.history if "最小安定" in x["label"]]
+    assert stable==[6,3,3]
+    assert batch.adaptive.minimum["start"]==batch.adaptive.minimum["stable"]==3
     labels=[x["label"] for x in batch.history]
     before=labels[:labels.index("03 微小移動")]
     assert any("段階昇速" in x for x in before) and any("加減速" in x for x in before)
@@ -795,7 +798,7 @@ def test_probe_ladder(rig,case):
     b=rig
     b.act("discover",characterize=True,feedback_rpm="6")
     plan=b.r.auto_offer
-    assert plan["probe_steps"]==[3,5,6]
+    assert plan["probe_steps"]==[6,3,5]
     b.act("auto_start",auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,
           feedback_confirmed=True,sweep_confirmed=True)
     for _ in range(4):
@@ -816,34 +819,38 @@ def test_probe_ladder(rig,case):
             h.rows[i]=(*row[:2],cmd,x,v,*row[5:])
         b.tick()
         b.tick()
+    assert h.profile["move_pulses"]==6
+    if case=="guard":
+        sample("still")
+        assert not batch.active and "偏差上限" in batch.message
+        return
+    b.tick()
+    b.tick()
+    assert h.profile["move_pulses"]==3
     sample(case)
     if case in ("reverse","inconsistent"):
-        assert not batch.active and b.calls==[0,1,2]
+        assert not batch.active and b.calls==[0,1,2,2]
         return
     assert batch.active and h.profile["move_pulses"]==5,batch.message
     if case=="repeated":
         sample(case)
         assert not batch.active and "逆方向" in batch.message
         return
-    if case in ("still","guard"):
+    if case=="still":
         sample("still")
-        assert batch.active and h.profile["move_pulses"]==6,batch.message
-        if case=="guard":
-            sample("still")
-            assert not batch.active and "偏差上限" in batch.message
-            return
-    b.tick()
-    b.tick()
+    else:
+        b.tick()
+        b.tick()
     assert batch.active and not batch.probing,batch.message
-    assert batch.main_amplitude==(6 if case=="still" else 5)
+    assert batch.main_amplitude==6
     for _ in range(130):
         if not batch.active:
             break
         b.tick()
     assert batch.completed,batch.message
     data=json.loads((b.r.root/batch.id/"Preliminary_Model.json").read_text(encoding="utf8"))
-    assert data["min_passing_probe_pulse"]==batch.main_amplitude
-    assert not data["probe_results"][0]["passed"]
+    assert data["min_passing_probe_pulse"]==(6 if case=="still" else 5)
+    assert not data["probe_results"][1]["passed"]
 
 
 def test_start_guard_at_equality(rig):
@@ -865,3 +872,36 @@ def test_start_guard_at_equality(rig):
     assert h.exit_code==0 and "該当 2 点" in batch.message
     assert batch.history[-1]["following_guard"]==dict(peak_pulse=6,limit_pulse=6,
         first_seq=3427,last_seq=3428,samples=2,end_error_pulse=0)
+
+
+def test_descending_start_midpoint(rig):
+    b=rig
+    b.act("discover",characterize=True,feedback_rpm="6")
+    b.act("auto_start",auto_token=b.r.auto_offer["token"],fixture_confirmed=True,
+          limits_confirmed=True,feedback_confirmed=True,sweep_confirmed=True)
+    batch=b.r.automatic
+    for _ in range(8):
+        b.tick()
+    h=b.r.hw
+    h.reader.join()
+    # One pulse of following error at the upper point. The lower trial
+    # remains within one feedback increment of that error.
+    for i,row in enumerate(h.rows):
+        h.rows[i]=(*row[:3],max(0,row[2]-1),*row[4:])
+    b.tick()
+    b.tick()
+    assert h.series["recipe"]=="start" and h.signal["rate"]==3
+    h.reader.join()
+    for i,row in enumerate(h.rows):
+        # A 3 pulse/s ramp ending at 6 pulses, response below 3 pulses.
+        cmd=round(6*min(1,max(0,(i-1000)/3000)))
+        h.rows[i]=(*row[:2],cmd,min(2,cmd),*row[4:])
+    for _ in range(6):
+        b.tick()
+    assert batch.active,batch.message
+    h.reader.join()
+    starts=[x for x in batch.history if x["label"]=="02B 最小起動速度探索"]
+    assert [x["conditions"]["rate"] for x in starts]==[6,3,5,5]
+    assert starts[-1]["metrics"]["minimum_confirmed"]==5
+    assert batch.adaptive.minimum["start"]==5
+    assert h.series["recipe"]=="stable" and min(p["point"] for p in h.series["plans"])>=5

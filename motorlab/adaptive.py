@@ -265,6 +265,28 @@ class Adaptive:
         value=m["point"]
         if any(r["point"]==value and r[flag] is True for r in s["results"][:-1]) and m[flag] is not True:
             raise Conflict("同一条件で動作を再現できないため探索を終了しました。")
+        if s.get("descending") and s["index"]+1<len(s["plans"]):
+            self.reason="粗い条件の計測完了。小さい側の応答を確認"
+            return
+        if s.get("descending") and m[flag] is not True:
+            # A lower point may be below the response threshold. Bracket it
+            # with a measured pass; never record a missing point as success.
+            passed=[r["point"] for r in s["results"] if r[flag] is True]
+            if not passed or self.extra>=MAX_EXTRA or time.monotonic()>=self.deadline:
+                raise Conflict("再現確認できる探索点がありません。")
+            upper=min(passed)
+            if key=="start" and not s.get("refined") and upper-value>1 and self.extra+2<=MAX_EXTRA:
+                mid=(upper+value+1)//2
+                trial=build(h,dict(s["config"],points=[mid,upper]),h.signal["serial"])["plans"][0]
+                self.tune_start(h,trial)
+                s["refined"]=True
+                self.reason=f"起動未検出と検出点の中間 {mid} pulse/s を確認"
+            else:
+                trial=deepcopy(next(p for p in s["plans"] if p["point"]==upper))
+                self.reason=f"小さい側は未検出。応答した {upper} pulse/s を再確認"
+            s["plans"].append(trial)
+            self.extra+=1
+            return
         if m[flag] is not True:
             self.reason="正常終了。検出未確定のため次の粗探索点へ"
             return
@@ -282,7 +304,7 @@ class Adaptive:
             return
         trial=deepcopy(s["plans"][s["index"]])
         lower=[r["point"] for r in s["results"] if r[flag] is False and r["point"]<value]
-        if lower and value-max(lower)>1 and key!="stable" and not s.get("refined") and self.extra+2<=MAX_EXTRA:
+        if not s.get("descending") and lower and value-max(lower)>1 and key!="stable" and not s.get("refined") and self.extra+2<=MAX_EXTRA:
             mid=(value+max(lower))//2
             cfg=dict(s["config"],points=[mid,value])
             trial=build(h,cfg,trial["signal"]["serial"])["plans"][0]

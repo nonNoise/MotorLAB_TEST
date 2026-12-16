@@ -57,15 +57,6 @@ def check_limits(f,p,key):
 
 
 def confirm(plan,payload):
-    if plan.get("turn") and payload.get("turn_confirmed") is not True:
-        raise Conflict("10回転からの探索（リミッタ解除）を承認してください。")
-    if payload.get("fixture_confirmed") is not True:
-        raise Conflict("現物の固定・負荷・独立停止手段と表示した範囲を確認してください。")
-    if plan["fixture"] and payload.get("isolation_confirmed") is not True:
-        raise Conflict("治具交換時の停止・隔離と取付完了を確認してください。")
-    if plan.get("sweep") and payload.get("sweep_confirmed") is not True:
-        raise Conflict("今回の段階昇速（工程10相当）の指令速度・移動範囲の承認が必要です。")
-    if plan.get("feedback_peak_pps") and payload.get("feedback_confirmed") is not True:
-        raise Conflict("工程02Bからの実測速度上限の確認が必要です。")
-    if plan["motion"] and payload.get("limits_confirmed") is not True:
-        raise Conflict("試験範囲と設備の許容範囲を照合してください。")
+    """No operator checkboxes: the person running AUTO knows the rig.
+    Pressing start is the only confirmation."""
+    return None

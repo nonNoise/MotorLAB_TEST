@@ -77,10 +77,9 @@ def rig(monkeypatch,tmp_path):
 def test_auto_all_and_fresh_batch(rig,monkeypatch):
     b=rig
     r=b.r
+    # Only a stale token is refused; no confirmation checkboxes are required.
     with pytest.raises(Conflict):
-        b.act("auto_start",auto_token=r.auto_offer["token"])
-    with pytest.raises(Conflict):
-        b.act("auto_start",auto_token="old",fixture_confirmed=True,limits_confirmed=True)
+        b.act("auto_start",auto_token="old")
     assert not b.calls
     b.start()
     with pytest.raises(Conflict):
@@ -673,10 +672,7 @@ def test_one_turn_auto(rig):
     assert plan["probe_steps"]==[100000,50000,25000,12500,6250,3125,1562,781,390,195,97,48,24,12,6,3,5]
     assert plan["motion"]["budget"]>200000
     assert plan["turn"]["max_velocity_pps"]==2147483647
-    args=dict(auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,sweep_confirmed=True)
-    with pytest.raises(Conflict,match="10回転"):
-        b.act("auto_start",**args)
-    b.act("auto_start",turn_confirmed=True,**args)
+    b.act("auto_start",auto_token=plan["token"])
     batch=b.r.automatic
     for _ in range(300):
         if not batch.active:

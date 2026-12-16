@@ -1,7 +1,7 @@
 """Current-run checks for the first small positive CSP move."""
 import math
 
-# Position/velocity-integral agreement for 02B: 100 pulse or 1% of the
+# Position/velocity-integral agreement for a large move: 100 pulse or 1% of the
 # command, whichever is larger (606Ch is an instantaneous, quantized value).
 MATCH_PULSES=100
 MATCH_RATIO=0.01

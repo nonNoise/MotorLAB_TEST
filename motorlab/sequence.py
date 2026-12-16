@@ -1,0 +1,726 @@
+"""AUTO test sequence 03-13 for a closed-loop stepper driven in CSP at 1 ms.
+
+The host sees one closed loop: position command 607Ah -> actual position
+6064h (and 606Ch velocity). Each test is a list of relative trajectories
+(the C engine starts every run from the current actual position) and an
+analysis that turns the recorded rows into numbers. Moving tests return to
+where they started, so nothing accumulates across the batch.
+
+Row layout from the C engine:
+    (index, t_ns, command, position, velocity, statusword, mode, 603Fh, wkc, late_ns)
+"""
+import json
+import math
+
+import numpy as np
+
+from .models import MODELS
+
+DT = .001
+SHAPES = ("Hold", "Step", "Ramp", "Sine", "Chirp", "Triangle")
+
+FIXED = (("comm", "01", "通信確認（スレーブリセット付き）"), ("hold", "02", "励磁・保持"))
+TESTS = (
+    ("scale", "03", "方向・スケール（±1回転往復）"),
+    ("deadband", "04", "分解能・不感帯（微小ステップ正逆）"),
+    ("repeat", "05", "位置決め再現性（両側から5回）"),
+    ("sweep", "06", "速度スイープ（最低〜最高rpm）"),
+    ("rpm", "07", "最低・最高rpmチェック"),
+    ("accel", "08", "加速度限界"),
+    ("step", "09", "ステップ応答（3振幅・正逆）"),
+    ("freq", "10", "周波数応答（対数正弦）"),
+    ("ident", "11", "モデル同定（09・10のデータから）"),
+    ("validate", "12", "独立検証（チャープ・三角波）"),
+    ("drift", "13", "最後にもう一度（変化の確認）"),
+)
+NAMES = {k: f"{n} {name}" for k, n, name in FIXED + TESTS}
+NUMBER = {k: int(n) for k, n, _ in FIXED + TESTS}
+KEYS = [k for k, _, _ in TESTS]
+
+ACCEL_RISES_MS = (1000, 500, 250, 125, 64, 32, 16, 8, 4)
+FREQ_POINTS = 12
+FREQ_RANGE_HZ = (.5, 100.)
+SWEEP_POINTS = 10
+
+
+def validation_r2():
+    try:
+        value = json.loads((MODELS / "procedure.json").read_text(encoding="utf8"))["validation_r2_percent"]
+        return value / 100 if type(value) is int and 1 <= value <= 100 else .9
+    except (OSError, ValueError, KeyError, TypeError):
+        return .9
+
+
+def context(rev, enc, noise, min_pps, max_pps):
+    q = rev / enc
+    return dict(rev=rev, enc=enc, q=q, qi=math.ceil(q), noise=noise,
+                min_pps=min_pps, max_pps=max_pps, r2=validation_r2(), model=None)
+
+
+# ---------------------------------------------------------------- trajectories
+def spec(shape, *, pre=300, duration, post=400, rise, amplitude=0, rate=0, f0=0, f1=None, cycles=1, **tag):
+    return dict(shape=shape, pre=int(pre), duration=int(duration), post=int(post), rise=int(rise),
+                amplitude=int(amplitude), rate=int(rate), f0_mhz=int(f0), f1_mhz=int(f0 if f1 is None else f1),
+                cycles=int(cycles), tag=tag)
+
+
+def signal(s, profile):
+    """C engine signal: relative trajectory plus the run's fixed profile values."""
+    out = {k: s[k] for k in ("pre", "duration", "post", "rise", "amplitude", "rate", "f0_mhz", "f1_mhz", "cycles")}
+    out.update(shape=SHAPES.index(s["shape"]), lower=profile["min_position_pulses"],
+               upper=profile["max_position_pulses"], accel=profile["max_acceleration_pps2"],
+               serial=profile["serial"], resolution=profile["pulses_per_rev"])
+    return out
+
+
+def _ramp_distance(t, d, r):
+    return np.where(t < r, t * t / (2 * r), np.where(t > d - r, d - r - (d - t) ** 2 / (2 * r), t - r / 2))
+
+
+def command(s):
+    """Python copy of native/excitation.h signal_value (relative pulses)."""
+    shape = s["shape"] if isinstance(s["shape"], str) else SHAPES[s["shape"]]
+    tick = np.arange(s["pre"] + s["duration"] + s["post"])
+    d, r = s["duration"] * DT, s["rise"] * DT
+    t = np.clip((tick - s["pre"]) * DT, 0, d)
+    a = s["amplitude"]
+    if shape == "Step":
+        x = np.minimum(t / r, 1)
+        out = a * x * x * (3 - 2 * x)
+    elif shape == "Ramp":
+        out = s["rate"] * _ramp_distance(t, d, r)
+    elif shape == "Triangle":
+        h = d / (2 * s["cycles"])
+        x = np.mod(t, 2 * h)
+        x = np.where(x > h, 2 * h - x, x)
+        out = a * _ramp_distance(x, h, r) / (h - r)
+        out[t >= d] = 0
+    elif shape in ("Sine", "Chirp"):
+        f, k = s["f0_mhz"] * .001, (s["f1_mhz"] - s["f0_mhz"]) * .001 / d
+        edge = np.minimum(t, d - t)
+        window = np.where(edge < r, .5 * (1 - np.cos(np.pi * edge / r)), 1)
+        out = a * window * np.sin(2 * np.pi * t * (f + .5 * k * t))
+        out[t >= d] = 0
+    else:
+        out = np.zeros(len(tick))
+    out[tick <= s["pre"]] = 0
+    return np.rint(out)
+
+
+def ramp(c, rate, *, rise=None, cruise=None, pre=300, post=500, **tag):
+    v = abs(rate)
+    if rise is None:  # reach the top speed in about 1 s
+        rise = min(2000, max(20, round(1000 * v / c["max_pps"])))
+    if cruise is None:  # 30 encoder counts of travel, at least 0.8 s, at most 20 s
+        cruise = min(20000, max(800, math.ceil(30 * c["q"] * 1000 / v)))
+    return spec("Ramp", pre=pre, duration=2 * rise + cruise, post=post, rise=rise, rate=rate,
+                speed=v, dir=1 if rate > 0 else -1, **tag)
+
+
+def sweep_speeds(c):
+    lo, hi = c["min_pps"], c["max_pps"]
+    if lo >= hi:
+        return [hi]
+    return sorted({int(round(x)) for x in np.geomspace(lo, hi, SWEEP_POINTS)})
+
+
+def step_amplitudes(c):
+    rev, qi = c["rev"], c["qi"]
+    return sorted({max(8 * qi, rev // 400), max(8 * qi, rev // 100), max(8 * qi, rev // 20)})
+
+
+def frequencies():
+    return [int(round(1000 * f)) for f in np.geomspace(*FREQ_RANGE_HZ, FREQ_POINTS)]
+
+
+def sine_amplitude(c, f_hz):
+    w = 2 * math.pi * f_hz
+    cap = min(c["rev"] / 20, .5 * c["max_pps"] / w, 500 * c["rev"] / (w * w))
+    return int(max(8 * c["q"], cap))
+
+
+def sine(c, f_mhz):
+    f = f_mhz / 1000
+    rise = max(50, math.ceil(2000 / f))          # two-cycle taper
+    flat = max(1000, math.ceil(5000 / f))        # five full cycles
+    return spec("Sine", duration=2 * rise + flat, post=300, rise=rise, amplitude=sine_amplitude(c, f),
+                f0=f_mhz, frequency_hz=f)
+
+
+def accel_speeds(c):
+    return sorted({max(c["min_pps"], int(c["max_pps"] * k)) for k in (.25, .5, 1)})
+
+
+def plan_static(key, c):
+    rev, qi = c["rev"], c["qi"]
+    if key == "scale":
+        return [spec("Step", pre=500, duration=2500, post=500, rise=1000, amplitude=s * rev, dir=s)
+                for s in (1, -1)]
+    if key == "deadband":
+        sizes, a = [], 1.
+        while not sizes or sizes[-1] < max(8 * qi, 10):
+            n = int(round(a))
+            if not sizes or n > sizes[-1]:
+                sizes.append(n)
+            a *= 1.5
+        return [spec("Step", duration=600, rise=50, amplitude=s * n, size=n, dir=s) for n in sizes for s in (1, -1)]
+    if key == "repeat":
+        size = max(10 * qi, rev // 10)
+        return [spec("Step", pre=200, duration=1000, post=500, rise=300, amplitude=s * size, size=size, dir=s, cycle=i)
+                for i in range(5) for s in (1, -1, -1, 1)]
+    if key == "sweep":
+        return [ramp(c, s * v) for v in sweep_speeds(c) for s in (1, -1)]
+    if key == "rpm":
+        return [ramp(c, s * v, rise=1000, cruise=2000, end=end)
+                for end, v in (("min", c["min_pps"]), ("max", c["max_pps"])) for s in (1, -1)]
+    if key == "step":
+        return [spec("Step", duration=1000, rise=2, amplitude=s * n, size=n, dir=s)
+                for n in step_amplitudes(c) for s in (1, -1)]
+    if key == "freq":
+        return [sine(c, f) for f in frequencies()]
+    if key == "validate":
+        if not c.get("model"):
+            return []
+        chirp = spec("Chirp", duration=8000, post=300, rise=500, amplitude=sine_amplitude(c, 20),
+                     f0=1000, f1=40000, kind="chirp")
+        tri = spec("Triangle", duration=6000, post=300, rise=300, amplitude=max(10 * qi, rev // 10),
+                   cycles=3, kind="triangle")
+        return [chirp, tri]
+    if key == "drift":
+        n = step_amplitudes(c)[0]
+        return [spec("Step", duration=1000, rise=2, amplitude=s * n, size=n, dir=s) for s in (1, -1)]
+    return []
+
+
+def plan_next(key, c, done):
+    """Next trajectory for this test, or None when the test is complete."""
+    if key != "accel":
+        runs = plan_static(key, c)
+        return runs[len(done)] if len(done) < len(runs) else None
+    # Each trial is an out-and-back pair at the same acceleration, so the
+    # axis returns. Raise the acceleration at each speed until a pair fails.
+    for v in accel_speeds(c):
+        trials = [x for x in done if x["spec"]["tag"]["speed"] == v]
+        if len(trials) % 2:
+            back = dict(trials[-1]["spec"], rate=-trials[-1]["spec"]["rate"])
+            back["tag"] = dict(back["tag"], dir=-back["tag"]["dir"])
+            return back
+        if trials and not all(x["metrics"].get("accel_ok") for x in trials[-2:]):
+            continue
+        k = len(trials) // 2
+        if k >= len(ACCEL_RISES_MS):
+            continue
+        rise = ACCEL_RISES_MS[k]
+        return spec("Ramp", pre=200, duration=2 * rise + 300, post=400, rise=rise, rate=v,
+                    speed=v, dir=1, accel_pps2=v * 1000 / rise)
+    return None
+
+
+# ---------------------------------------------------------------- per-run analysis
+def _first(mask, start=0):
+    idx = np.flatnonzero(mask[start:])
+    return int(idx[0] + start) if len(idx) else None
+
+
+def analyze_run(s, rows, c):
+    a = np.asarray(rows, dtype=float).reshape(-1, 10) if len(rows) else np.zeros((0, 10))
+    total = s["pre"] + s["duration"] + s["post"]
+    m = dict(samples=len(a), complete=len(a) == total)
+    if len(a) < 10:
+        return m
+    t = (a[:, 1] - a[0, 1]) * 1e-9
+    u = a[:, 2] - a[0, 2]
+    y = a[:, 3] - a[0, 3]
+    v = a[:, 4]
+    sw = a[:, 5].astype(int)
+    err = a[:, 7].astype(int)
+    fault = np.flatnonzero(((sw & 0x4f) == 0x08) | (err != 0))
+    m["alarm"] = bool(len(fault))
+    if len(fault):
+        i = int(fault[0])
+        m.update(alarm_at_s=float(t[i]), alarm_code=f"0x{err[i]:04X}", alarm_statusword=f"0x{sw[i]:04X}")
+    e = u - y
+    m.update(peak_error_pulse=float(np.max(np.abs(e))), rms_error_pulse=float(np.sqrt(np.mean(e * e))),
+             peak_speed_pps=float(np.max(np.abs(v))))
+    pre = min(s["pre"], len(a) - 1)
+    k = max(1, min(100, s["pre"] // 2, s["post"] // 2))
+    y0 = float(np.mean(y[max(0, pre - k):pre + 1]))
+    if not m["complete"]:
+        return m
+    yend = float(np.mean(y[-k:]))
+    delta = yend - y0
+    m.update(delta_pulse=delta, command_pulse=float(u[-1]), final_error_pulse=delta - float(u[-1]),
+             velocity_integral_pulse=float(np.sum(v) * DT))
+    q, rev = c["q"], c["rev"]
+    shape = s["shape"]
+    if shape == "Step":
+        amp = s["amplitude"]
+        size = abs(amp)
+        sign = 1 if amp > 0 else -1
+        z = sign * (y - y0)
+        m["moved"] = abs(delta) >= max(1, c["noise"])
+        m["tracked"] = sign * delta > 0 and abs(delta - amp) <= max(q, .2 * size)
+        if size >= 4 * q:
+            thr = max(q, c["noise"] + 1)
+            start = pre
+            hit = _first(z >= thr, start)
+            lo, hi = _first(z >= .1 * size, start), _first(z >= .9 * size, start)
+            band = max(q, .02 * size)
+            outside = np.flatnonzero(np.abs(z[start:] - size) > band)
+            settle = None
+            if len(outside) and outside[-1] + start + 1 < len(z):
+                settle = float(t[outside[-1] + start + 1] - t[start])
+            elif not len(outside):
+                settle = 0.
+            peak = int(np.argmax(z[start:]) + start)
+            m.update(delay_s=float(t[hit] - t[start]) if hit is not None else None,
+                     rise_s=float(t[hi] - t[lo]) if lo is not None and hi is not None and hi > lo else None,
+                     overshoot_pct=float(max(0., z[peak] - size) / size * 100),
+                     peak_time_s=float(t[peak] - t[start]),
+                     settling_s=settle, settle_band_pulse=band)
+    elif shape == "Ramp":
+        rate, rise = s["rate"], s["rise"]
+        c0, c1 = pre + rise, pre + s["duration"] - rise
+        trim = (c1 - c0) // 10
+        w = slice(c0 + trim, c1 - trim)
+        if c1 - c0 - 2 * trim >= 20:
+            fit = np.polyfit(t[w], y[w], 1)
+            measured = float(fit[0])
+            ratio = measured / rate
+            ripple = float(100 * np.std(v[w]) / abs(rate))
+            m.update(measured_pps=measured, measured_rpm=measured * 60 / rev, command_rpm=rate * 60 / rev,
+                     speed_ratio=ratio, ripple_pct=ripple,
+                     position_ripple_pulse=float(np.std(y[w] - np.polyval(fit, t[w]))),
+                     stable=bool(abs(ratio - 1) <= .05 and not m["alarm"]))
+        acc_w = slice(pre + max(1, rise // 10), pre + rise - max(1, rise // 10) + 1)
+        if acc_w.stop - acc_w.start >= 4:
+            m["measured_accel_pps2"] = float(np.polyfit(t[acc_w], v[acc_w], 1)[0])
+        m["command_accel_pps2"] = rate / (rise * DT)
+        # Error added by the acceleration, beyond the steady velocity lag.
+        lag = abs(float(np.median(e[w]))) if c1 - c0 - 2 * trim >= 1 else 0.
+        m["velocity_lag_pulse"] = lag
+        m["accel_error_pulse"] = max(0., float(np.max(np.abs(e[pre:c0 + 50]))) - lag)
+        if "accel_pps2" in s["tag"]:
+            limit = max(rev / 50, 10 * q)
+            ok = (not m["alarm"] and m["accel_error_pulse"] <= limit
+                  and abs(m["final_error_pulse"]) <= max(2 * q, rev / 500)
+                  and m.get("speed_ratio") is not None and abs(m["speed_ratio"] - 1) <= .05)
+            m.update(accel_ok=bool(ok), accel_error_limit_pulse=limit)
+    elif shape == "Sine":
+        f = s["f0_mhz"] / 1000
+        w = slice(pre + s["rise"], pre + s["duration"] - s["rise"])
+        tw = t[w] - t[w][0]
+        X = np.column_stack([np.sin(2 * np.pi * f * tw), np.cos(2 * np.pi * f * tw), np.ones(len(tw))])
+        coef, res, *_ = np.linalg.lstsq(X, np.column_stack([u[w], y[w]]), rcond=None)
+        U, Y = complex(coef[0, 0], coef[1, 0]), complex(coef[0, 1], coef[1, 1])
+        if abs(U) > 0 and abs(Y) >= q / 2:
+            H = Y / U
+            resid = y[w] - X @ coef[:, 1]
+            m.update(frequency_hz=f, gain=float(abs(H)), phase_deg=float(np.degrees(np.angle(H))),
+                     amplitude_pulse=float(abs(U)), fit_nrmse=float(np.std(resid) / max(abs(Y), 1e-9)))
+    return m
+
+
+# ---------------------------------------------------------------- identification
+def _expm(M):
+    norm = float(np.max(np.sum(np.abs(M), axis=1)))
+    s = max(0, int(math.ceil(math.log2(norm))) + 1) if norm > 0 else 0
+    X = M / 2 ** s
+    E, term = np.eye(len(M)), np.eye(len(M))
+    for k in range(1, 20):
+        term = term @ X / k
+        E = E + term
+    for _ in range(s):
+        E = E @ E
+    return E
+
+
+def discretize(model):
+    K, order = model["gain"], model["order"]
+    if order == 0:
+        return dict(A=[], B=[], C=[], D=K, delay_samples=int(round(model["delay_s"] / DT)))
+    if order == 1:
+        T = model["time_constant_s"]
+        A, B, C = np.array([[-1 / T]]), np.array([[K / T]]), np.array([[1.]])
+    else:
+        wn, z = model["natural_frequency_rad_s"], model["damping_ratio"]
+        A = np.array([[0, 1], [-wn * wn, -2 * z * wn]])
+        B = np.array([[0], [K * wn * wn]])
+        C = np.array([[1., 0]])
+    n = len(A)
+    M = np.zeros((n + 1, n + 1))
+    M[:n, :n], M[:n, n:] = A * DT, B * DT
+    E = _expm(M)
+    return dict(A=E[:n, :n].tolist(), B=E[:n, n:].ravel().tolist(), C=C.ravel().tolist(), D=0.,
+                delay_samples=int(round(model["delay_s"] / DT)))
+
+
+def simulate(model, u):
+    d = model["discrete"]
+    u = np.asarray(u, float)
+    k = d["delay_samples"]
+    ud = np.r_[np.zeros(k), u[:len(u) - k]] if k else u
+    if not d["A"]:
+        return d["D"] * ud
+    A, B, C = np.array(d["A"]), np.array(d["B"]), np.array(d["C"])
+    x = np.zeros(len(A))
+    out = np.empty(len(u))
+    for i, ui in enumerate(ud):
+        out[i] = C @ x
+        x = A @ x + B * ui
+    return out
+
+
+def r2_score(y, yhat):
+    sst = float(np.sum((y - np.mean(y)) ** 2))
+    return 1 - float(np.sum((y - yhat) ** 2)) / sst if sst > 0 else None
+
+
+def _describe(order, coef, tau):
+    a0 = coef[0]
+    model = dict(order=order, gain=1 / a0, delay_s=float(tau))
+    if order == 1:
+        model["time_constant_s"] = coef[1] / a0
+    if order == 2:
+        a1, a2 = coef[1], coef[2]
+        wn = math.sqrt(a0 / a2)
+        model.update(natural_frequency_rad_s=wn, natural_frequency_hz=wn / (2 * math.pi),
+                     damping_ratio=a1 / (2 * math.sqrt(a0 * a2)))
+    return model
+
+
+def fit_frequency(points):
+    """Fit K e^{-s tau} / P(s), P of order 0, 1 or 2, to measured H(jw)."""
+    if len(points) < 4:
+        return None
+    w = np.array([2 * np.pi * p["frequency_hz"] for p in points])
+    H = np.array([p["gain"] * np.exp(1j * np.radians(p["phase_deg"])) for p in points])
+    s = 1j * w
+    best = {}
+    for order in (0, 1, 2):
+        for tau in np.arange(0, .03, .00025):
+            Hc = H * np.exp(1j * w * tau)
+            cols = [np.ones_like(s), s, s * s][:order + 1]
+            M = np.column_stack(cols) * np.abs(Hc)[:, None]
+            b = (1 / Hc) * np.abs(Hc)
+            coef = np.linalg.lstsq(np.vstack([M.real, M.imag]), np.r_[b.real, b.imag], rcond=None)[0]
+            if np.any(coef <= 0):
+                continue
+            Hm = np.exp(-s * tau) / (np.column_stack(cols) @ coef)
+            error = float(np.mean(np.abs(Hm - H) ** 2 / np.abs(H) ** 2))
+            if order not in best or error < best[order][0]:
+                best[order] = (error, coef, tau)
+    if not best:
+        return None
+    lowest = min(v[0] for v in best.values())
+    order = min(o for o, v in best.items() if v[0] <= 1.2 * lowest + 1e-4)  # simplest adequate model
+    error, coef, tau = best[order]
+    model = _describe(order, coef, tau)
+    model.update(source="周波数応答", fit_error=error)
+    return model
+
+
+def fit_step(step_summary):
+    """Fallback when the frequency response is missing: classic step estimates."""
+    rows = [r for r in step_summary.get("sizes", []) if r.get("delay_s") is not None]
+    if not rows:
+        return None
+    r = rows[0]
+    tau = r["delay_s"]
+    os_ = (r.get("overshoot_pct") or 0) / 100
+    model = dict(order=0, gain=1., delay_s=tau, source="ステップ応答")
+    if os_ > .005 and r.get("peak_time_s"):
+        z = -math.log(os_) / math.sqrt(math.pi ** 2 + math.log(os_) ** 2)
+        wn = math.pi / (max(r["peak_time_s"] - tau, DT) * math.sqrt(1 - z * z))
+        model.update(order=2, damping_ratio=z, natural_frequency_rad_s=wn, natural_frequency_hz=wn / (2 * math.pi))
+    elif r.get("rise_s"):
+        model.update(order=1, time_constant_s=r["rise_s"] / 2.2)
+    return model
+
+
+def transfer_function(m):
+    K, tau = m["gain"], m["delay_s"]
+    delay = f" e^(-{tau:.4g}s)" if tau else ""
+    if m["order"] == 0:
+        return f"{K:.4g}{delay}"
+    if m["order"] == 1:
+        return f"{K:.4g}{delay} / ({m['time_constant_s']:.4g}s + 1)"
+    wn, z = m["natural_frequency_rad_s"], m["damping_ratio"]
+    return f"{K * wn * wn:.4g}{delay} / (s² + {2 * z * wn:.4g}s + {wn * wn:.4g})"
+
+
+# ---------------------------------------------------------------- test summaries
+def _val(recs, key):
+    return [x["metrics"][key] for x in recs if isinstance(x["metrics"].get(key), (int, float))]
+
+
+def _mean(v):
+    return float(np.mean(v)) if v else None
+
+
+def summarize(key, recs, c, summaries):
+    rev, q = c["rev"], c["q"]
+    deg = lambda p: None if p is None else p * 360 / rev
+    if key == "scale":
+        plus = [x["metrics"] for x in recs if x["spec"]["tag"]["dir"] > 0 and "delta_pulse" in x["metrics"]]
+        minus = [x["metrics"] for x in recs if x["spec"]["tag"]["dir"] < 0 and "delta_pulse" in x["metrics"]]
+        if not plus:
+            return dict(ok=False, note="正方向の1回転を記録できませんでした")
+        d1 = plus[0]["delta_pulse"]
+        out = dict(ok=d1 > 0, forward_pulse=d1, direction="正" if d1 > 0 else "逆（設定確認）",
+                   scale=abs(d1) / rev, velocity_integral_ratio=plus[0]["velocity_integral_pulse"] / d1 if d1 else None)
+        if minus:
+            d2 = minus[0]["delta_pulse"]
+            out.update(backward_pulse=d2, pulses_per_rev_measured=(abs(d1) + abs(d2)) / 2,
+                       return_error_pulse=d1 + d2, return_error_deg=deg(d1 + d2))
+        return out
+    if key == "deadband":
+        sizes = {}
+        for x in recs:
+            m = x["metrics"]
+            if "delta_pulse" in m:
+                sizes.setdefault(x["spec"]["tag"]["size"], {})[x["spec"]["tag"]["dir"]] = m
+        table = [dict(size=n, plus=d.get(1, {}).get("delta_pulse"), minus=d.get(-1, {}).get("delta_pulse"),
+                      tracked=all(d.get(s, {}).get("tracked") for s in (1, -1)))
+                 for n, d in sorted(sizes.items())]
+        moved = [r["size"] for r in table if any(abs(r[k] or 0) >= max(1, c["noise"]) for k in ("plus", "minus"))]
+        tracking = None
+        for r in reversed(table):
+            if not r["tracked"]:
+                break
+            tracking = r["size"]
+        lost = [r["size"] - abs(r[k]) for r in table if tracking and r["size"] >= tracking
+                for k in ("plus", "minus") if r[k] is not None]
+        return dict(ok=tracking is not None, sizes=table, first_motion_pulse=min(moved, default=None),
+                    min_tracking_pulse=tracking, min_tracking_deg=deg(tracking),
+                    lost_motion_pulse=float(np.median(lost)) if lost else None, quantization_pulse=q)
+    if key == "repeat":
+        plus = _val([x for x in recs if x["spec"]["tag"]["dir"] > 0], "final_error_pulse")
+        minus = _val([x for x in recs if x["spec"]["tag"]["dir"] < 0], "final_error_pulse")
+        if len(plus) < 2 or len(minus) < 2:
+            return dict(ok=False, note="両方向の記録が不足")
+        rep = max(float(np.ptp(plus)), float(np.ptp(minus)))
+        reversal = float(np.mean(plus) - np.mean(minus))
+        return dict(ok=True, runs=len(plus) + len(minus), repeatability_pulse=rep, repeatability_deg=deg(rep),
+                    reversal_pulse=reversal, reversal_deg=deg(reversal),
+                    mean_error_plus_pulse=float(np.mean(plus)), mean_error_minus_pulse=float(np.mean(minus)))
+    if key in ("sweep", "rpm"):
+        points = {}
+        for x in recs:
+            m = x["metrics"]
+            tag = x["spec"]["tag"]
+            p = points.setdefault(tag["speed"], dict(speed_pps=tag["speed"], rpm=tag["speed"] * 60 / rev,
+                                                    end=tag.get("end")))
+            side = "plus" if tag["dir"] > 0 else "minus"
+            p[side] = dict(measured_rpm=m.get("measured_rpm"), ratio=m.get("speed_ratio"), ripple_pct=m.get("ripple_pct"),
+                           peak_error_pulse=m.get("peak_error_pulse"), stable=m.get("stable"), alarm=m.get("alarm"))
+        table = sorted(points.values(), key=lambda p: p["speed_pps"])
+        for p in table:
+            p["stable"] = all((p.get(s) or {}).get("stable") for s in ("plus", "minus"))
+            ripples = [(p.get(s) or {}).get("ripple_pct") for s in ("plus", "minus")]
+            ripples = [r for r in ripples if r is not None]
+            p["ripple_pct"] = max(ripples) if ripples else None
+        stable = [p["rpm"] for p in table if p["stable"]]
+        out = dict(ok=bool(stable), points=table, min_stable_rpm=min(stable, default=None),
+                   max_stable_rpm=max(stable, default=None))
+        if key == "sweep":
+            ripple = [p["ripple_pct"] for p in table if p["ripple_pct"] is not None]
+            if ripple:
+                # A resonance is a local peak in ripple; low-speed ripple from
+                # command quantization falls monotonically and is not one.
+                limit = max(2., 2 * float(np.median(ripple)))
+                r = [p["ripple_pct"] if p["ripple_pct"] is not None else 0 for p in table]
+                out["resonance_rpm"] = [table[i]["rpm"] for i in range(1, len(r) - 1)
+                                        if r[i] > limit and r[i] > r[i - 1] and r[i] > r[i + 1]]
+                worst = max((p for p in table if p["ripple_pct"] is not None), key=lambda p: p["ripple_pct"])
+                out.update(max_ripple_pct=worst["ripple_pct"], max_ripple_rpm=worst["rpm"])
+        else:
+            for p in table:
+                out[p["end"] + "_check"] = dict(rpm=p["rpm"], stable=p["stable"],
+                                                measured_rpm=[(p.get(s) or {}).get("measured_rpm") for s in ("plus", "minus")])
+        return out
+    if key == "accel":
+        pairs = {}
+        for x in recs:
+            tag = x["spec"]["tag"]
+            pairs.setdefault((tag["speed"], tag["accel_pps2"]), []).append(x["metrics"])
+        speeds = {}
+        for (v, acc), ms in sorted(pairs.items()):
+            s = speeds.setdefault(v, dict(speed_pps=v, rpm=v * 60 / rev, max_ok_pps2=None,
+                                          first_fail_pps2=None, reason=None))
+            if len(ms) == 2 and all(m.get("accel_ok") for m in ms):
+                s["max_ok_pps2"] = max(s["max_ok_pps2"] or 0, acc)
+            elif s["first_fail_pps2"] is None:
+                s["first_fail_pps2"] = acc
+                bad = next((m for m in ms if not m.get("accel_ok")), ms[-1])
+                s["reason"] = ("アラーム " + bad["alarm_code"] if bad.get("alarm") else
+                               "記録不完全" if not bad.get("complete") else
+                               f'加速による追加偏差 {bad.get("accel_error_pulse", 0):.0f} pulse')
+        table = sorted(speeds.values(), key=lambda s: s["speed_pps"])
+        for s in table:
+            s["max_ok_rev_s2"] = s["max_ok_pps2"] / rev if s["max_ok_pps2"] else None
+        ok = [s["max_ok_pps2"] for s in table if s["max_ok_pps2"]]
+        return dict(ok=bool(ok), speeds=table, max_accel_pps2=max(ok, default=None),
+                    max_accel_rev_s2=max(ok) / rev if ok else None)
+    if key in ("step", "drift"):
+        sizes = {}
+        for x in recs:
+            sizes.setdefault(x["spec"]["tag"]["size"], []).append(x["metrics"])
+        table = []
+        for n, ms in sorted(sizes.items()):
+            row = dict(size=n, deg=deg(n))
+            for k in ("delay_s", "rise_s", "overshoot_pct", "settling_s", "final_error_pulse", "peak_time_s"):
+                vals = [m[k] for m in ms if isinstance(m.get(k), (int, float))]
+                row[k] = _mean(vals)
+            row["alarm"] = any(m.get("alarm") for m in ms)
+            table.append(row)
+        out = dict(ok=any(r["rise_s"] is not None for r in table), sizes=table)
+        rises = [r["rise_s"] for r in table if r["rise_s"]]
+        if len(rises) >= 2:
+            out["nonlinearity_rise_ratio"] = rises[-1] / rises[0]
+        if key == "drift":
+            ref = {r["size"]: r for r in (summaries.get("step") or {}).get("sizes", [])}
+            changes = {}
+            for r in table:
+                base = ref.get(r["size"])
+                if base:
+                    for k in ("delay_s", "rise_s", "overshoot_pct", "final_error_pulse"):
+                        if r[k] is not None and base[k] is not None:
+                            changes[k] = r[k] - base[k]
+            out["change_from_09"] = changes or None
+        return out
+    if key == "freq":
+        points = sorted([dict(frequency_hz=m["frequency_hz"], gain=m["gain"], gain_db=20 * math.log10(m["gain"]),
+                              phase_deg=m["phase_deg"], amplitude_pulse=m["amplitude_pulse"], run=x["run"])
+                         for x in recs for m in [x["metrics"]] if m.get("gain")], key=lambda p: p["frequency_hz"])
+        if points:  # unwrap phase along frequency
+            ph = np.degrees(np.unwrap(np.radians([p["phase_deg"] for p in points])))
+            for p, value in zip(points, ph):
+                p["phase_deg"] = float(value)
+        bw = None
+        limit = 1 / math.sqrt(2)
+        for a, b in zip(points, points[1:]):
+            if a["gain"] >= limit > b["gain"]:
+                la, lb = math.log10(a["frequency_hz"]), math.log10(b["frequency_hz"])
+                bw = 10 ** (la + (a["gain"] - limit) / (a["gain"] - b["gain"]) * (lb - la))
+                break
+        peak = max(points, key=lambda p: p["gain"], default=None)
+        res = peak if peak and peak["gain"] > 1.05 else None
+        return dict(ok=len(points) >= 4, points=points, bandwidth_hz=bw,
+                    bandwidth_note=None if bw else ("−3 dBに届かず（帯域は最高試験周波数以上）" if points else "未計測"),
+                    resonance_hz=res and res["frequency_hz"], resonance_db=res and res["gain_db"])
+    if key == "validate":
+        rows = []
+        for x in recs:
+            m = x["metrics"]
+            rows.append(dict(kind=x["spec"]["tag"]["kind"], run=x["run"], r2=m.get("r2"), rmse_pulse=m.get("rmse_pulse")))
+        scores = [r["r2"] for r in rows if r["r2"] is not None]
+        if not c.get("model"):
+            return dict(ok=False, note="11でモデルが得られなかったため検証なし")
+        return dict(ok=bool(scores) and min(scores) >= c["r2"], runs=rows, min_r2=min(scores, default=None),
+                    threshold_r2=c["r2"])
+    return {}
+
+
+def identify(c, summaries, records):
+    """11: fit the closed-loop model and score it on the 09 step runs."""
+    model = fit_frequency((summaries.get("freq") or {}).get("points", []))
+    if model is None and summaries.get("step"):
+        model = fit_step(summaries["step"])
+    if model is None:
+        return dict(ok=False, note="09・10のデータが不足し同定できません"), None
+    model["discrete"] = discretize(model)
+    model["transfer_function"] = transfer_function(model)
+    scores = []
+    for x in records.get("step", []):
+        if x.get("rows") is not None and len(x["rows"]):
+            a = np.asarray(x["rows"], float)
+            u, y = a[:, 2] - a[0, 2], a[:, 3] - a[0, 3]
+            r2 = r2_score(y, simulate(model, u))
+            if r2 is not None:
+                scores.append(r2)
+    model["training_r2"] = min(scores) if scores else None
+    out = dict(ok=True, **{k: v for k, v in model.items() if k != "discrete"}, discrete=model["discrete"])
+    return out, model
+
+
+def score_validation(x, c):
+    """12: predict the run with the identified model."""
+    model = c.get("model")
+    rows = x.get("rows")
+    if not model or rows is None or not len(rows):
+        return
+    a = np.asarray(rows, float)
+    u, y = a[:, 2] - a[0, 2], a[:, 3] - a[0, 3]
+    yhat = simulate(model, u)
+    x["metrics"].update(r2=r2_score(y, yhat), rmse_pulse=float(np.sqrt(np.mean((y - yhat) ** 2))))
+
+
+# ---------------------------------------------------------------- system model rows
+def model_items(summaries, c, item):
+    rev = c["rev"]
+    s = lambda k: summaries.get(k) or {}
+    out = []
+
+    def add(key, name, value, unit, source, detail=None):
+        out.append(item(key, name, value, unit, source if value is not None else "unknown",
+                        detail if value is not None else (detail or "未計測")))
+
+    sc = s("scale")
+    add("pulses_per_rev_measured", "1回転あたりの実移動量", sc.get("pulses_per_rev_measured"), "pulse/rev", "measured",
+        f'方向 {sc.get("direction")} ／ 6064h・606Ch積分比 {sc.get("velocity_integral_ratio") or 0:.4f}')
+    add("return_error", "±1回転の往復差（ロストモーション）", sc.get("return_error_pulse"), "pulse", "measured")
+    db = s("deadband")
+    add("first_motion", "最小動作量（位置が変わる最小指令）", db.get("first_motion_pulse"), "pulse", "measured")
+    add("min_tracking", "最小追従移動量（正逆とも指令どおり）", db.get("min_tracking_pulse"), "pulse", "measured",
+        f'量子化 {c["q"]:.3g} pulse')
+    add("lost_motion", "不感帯・ロストモーション", db.get("lost_motion_pulse"), "pulse", "measured")
+    rp = s("repeat")
+    add("repeatability", "一方向位置決め再現性", rp.get("repeatability_pulse"), "pulse", "measured",
+        f'{rp.get("runs")} 回')
+    add("reversal", "反転差（両方向の平均位置の差）", rp.get("reversal_pulse"), "pulse", "measured")
+    sw = s("sweep")
+    add("min_stable_speed", "最低安定速度（スイープ内）", sw.get("min_stable_rpm"), "rpm", "measured")
+    add("max_stable_speed", "最高安定速度（スイープ内）", sw.get("max_stable_rpm"), "rpm", "measured")
+    add("speed_ripple", "速度リップル最大（606Ch標準偏差）", sw.get("max_ripple_pct"), "%", "measured",
+        f'{sw.get("max_ripple_rpm") or 0:.4g} rpm で最大')
+    add("resonance_speed", "共振候補速度（リップル増大）", sw.get("resonance_rpm") or None, "rpm", "derived")
+    rc = s("rpm")
+    for end, name in (("min", "最低rpmチェック"), ("max", "最高rpmチェック")):
+        chk = rc.get(end + "_check")
+        add("rpm_" + end + "_check", name, chk and chk["rpm"], "rpm", "measured",
+            chk and ("安定" if chk["stable"] else "不安定") + f' ／ 実測 {chk["measured_rpm"]}')
+    ac = s("accel")
+    add("max_acceleration", "最大加速度（全速度で最大）", ac.get("max_accel_rev_s2"), "rev/s²", "measured")
+    add("acceleration_by_speed", "速度ごとの最大加速度",
+        [dict(rpm=x["rpm"], max_rev_s2=x["max_ok_rev_s2"], fail=x["reason"]) for x in ac.get("speeds", [])] or None,
+        "rpm, rev/s²", "measured")
+    st = s("step")
+    first = (st.get("sizes") or [{}])[0]
+    add("step_delay", "初動時間（指令→最初のエンコーダ変化）", first.get("delay_s"), "s", "measured")
+    add("step_rise", "立上り時間 10–90%", first.get("rise_s"), "s", "measured")
+    add("step_overshoot", "オーバーシュート", first.get("overshoot_pct"), "%", "measured")
+    add("step_settling", "整定時間", first.get("settling_s"), "s", "measured")
+    add("step_nonlinearity", "振幅による立上りの変化（大/小）", st.get("nonlinearity_rise_ratio"), "倍", "derived")
+    fr = s("freq")
+    add("frequency_response", "周波数応答（ゲイン・位相）", fr.get("points") or None, "Hz, 1, dB, deg", "measured",
+        f'{len(fr.get("points") or [])} 点')
+    add("bandwidth", "位置制御帯域（−3 dB）", fr.get("bandwidth_hz"), "Hz", "derived", fr.get("bandwidth_note"))
+    add("resonance", "共振周波数（ゲインピーク）", fr.get("resonance_hz"), "Hz", "derived",
+        f'{fr.get("resonance_db") or 0:.2f} dB')
+    idn = s("ident")
+    validated = s("validate").get("ok")
+    src = "identified" if validated else "candidate"
+    add("model_order", "同定モデルの次数", idn.get("order"), "", src, idn.get("source"))
+    add("gain", "応答ゲイン", idn.get("gain"), "1", src)
+    add("delay", "むだ時間（モデル）", idn.get("delay_s"), "s", src)
+    add("time_constant", "時定数", idn.get("time_constant_s"), "s", src)
+    add("damping_ratio", "減衰比", idn.get("damping_ratio"), "1", src)
+    add("natural_frequency", "固有周波数", idn.get("natural_frequency_hz"), "Hz", src)
+    add("transfer_function", "伝達関数", idn.get("transfer_function"), "", src)
+    add("discrete_model", "離散時間モデル（1 ms, ZOH）", idn.get("discrete"), "A,B,C,遅れ", src)
+    add("validation", "独立検証 R²（最小）", s("validate").get("min_r2"), "1", "measured",
+        f'合格基準 {c["r2"]:.2f}')
+    dr = s("drift")
+    add("drift", "試験前後の変化（13−09）", dr.get("change_from_09"), "s, %, pulse", "measured")
+    return out

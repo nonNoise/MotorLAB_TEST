@@ -31,12 +31,12 @@
       <li>CM4でMotorLabを起動し、「停止を確認してスキャン」を押します。結果と試験範囲を確認してからAUTOを開始します。</li>
       </ol><p>詳細：プロジェクトの docs/cm4-setup.md。この工程では励磁しません。実機試験には専用エンジンが必要です。</p></details>
       <div id="scan-options" hidden>
-        <h3 id="scan-target">無負荷 · 02B 予備計測 → 本計測 → 同定</h3>
-        <p>スキャン後、「計測開始」で 02B（10回転から）→ 本計測 → 同定まで自動で進みます。</p>
+        <h3 id="scan-target">無負荷 · 01–13 自動計測</h3>
+        <p>スキャン後、「計測開始」で選んだ試験を 01 から順に自動で実行します。</p>
         <label id="fixture-select" hidden>設備 <select id="fixture-id" autocomplete="off"><option value="">無負荷・アームなし</option></select></label>
         <p id="fixture-guide" hidden></p>
         <div id="speed-settings" hidden>
-          <label>最低rpm <input id="min-rpm" type="text" inputmode="decimal" pattern="[0-9]{1,8}([.][0-9]{1,6})?" autocomplete="off" placeholder="空欄なら実測の最小安定速度"></label>
+          <label>最低rpm <input id="min-rpm" type="text" inputmode="decimal" pattern="[0-9]{1,8}([.][0-9]{1,6})?" autocomplete="off" placeholder="空欄なら1"></label>
           <label>最高rpm <input id="feedback-rpm" type="text" inputmode="decimal" pattern="[0-9]{1,8}([.][0-9]{1,6})?" autocomplete="off" placeholder="空欄なら1000"></label>
         </div>
       </div>
@@ -45,7 +45,7 @@
       <section id="auto-plan" class="hold-baseline" hidden>
         <h2 id="auto-title">おまかせ計測</h2><p id="motor-velocity"></p><div id="auto-range"></div>
         <details id="test-select" open><summary>実施する試験 <span id="test-count"></span></summary>
-          <p class="tiny">01 通信・02 保持・03 微小移動は常に実施します。 <button type="button" id="tests-all" class="button quiet">全部</button><button type="button" id="tests-none" class="button quiet">なし</button></p>
+          <p class="tiny">01 通信・02 保持は常に実施します。11 同定は09・10のデータを使い、12 検証は同定モデルが必要です。 <button type="button" id="tests-all" class="button quiet">全部</button><button type="button" id="tests-none" class="button quiet">なし</button></p>
           <div id="test-boxes" class="test-boxes"></div></details>
         <button id="auto-start" class="button primary"></button>
       </section>

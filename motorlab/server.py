@@ -233,7 +233,7 @@ def scan_file(scan_id: str):
 def saved(run_id: str, filename: str):
     if re.fullmatch(r"AUTO-[0-9a-f]{32}",run_id) and filename in (
             "reference.json","handturn.csv","handturn.json","report.html","summary.json","result.json","Preliminary_Model.json","Fixture_Model.json",
-            "operating_envelope.json","identified_model.json","validation.json"):
+            "operating_envelope.json","identified_model.json","validation.json","System_Model.json"):
         file=runner.root/run_id/filename
         if file.is_file():
             if filename=="report.html":

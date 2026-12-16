@@ -115,7 +115,13 @@ def test_auto_all_and_fresh_batch(rig,monkeypatch):
     assert result["speed_end"]=="試験範囲の上端まで追従。追従限界は未検出"
     assert 0<result["extra"]<=5
     assert result["required"]["discrete_model"] is None
-    assert len({x["label"] for x in result["history"]})==19
+    assert len({x["label"] for x in result["history"]})==20
+    # Min/max rpm check runs once at each end (min = measured stable, max = 00 rpm).
+    checks=result["rpm_checks"]
+    assert [c["target_pps"] for c in checks]==[3,result["max_rpm_pps"]]
+    model={x["key"]:x for x in result["system_model"]}
+    assert model["rpm_min_check"]["value"] is not None and model["rpm_max_check"]["value"] is not None
+    assert model["max_following_error"]["source"]=="measured"
     for item in result["history"]:
         assert (r.root/item["run"]/"samples.csv").is_file()
     assert "prior" not in result and result["measurement_scope"]=="current_batch"
@@ -546,7 +552,7 @@ def test_fresh_characterization(rig,monkeypatch,tmp_path):
     labels=[x["label"] for x in batch.history]
     before=labels[:labels.index("03 微小移動")]
     assert any("段階昇速" in x for x in before) and any("加減速" in x for x in before)
-    assert labels[-1].startswith("18")
+    assert labels[-1].startswith("19")
     folder=b.r.root/batch.id
     assert (folder/"TLC57-E_Model.json").exists()
     assert (folder/"reference.json").exists()
@@ -744,3 +750,30 @@ def test_system_model_combines_ethercat_and_measured(rig):
     assert items["max_practical_speed"]["source"]=="measured"
     assert items["inertia"]["source"]=="not_derivable"
     assert "システムモデル" in (b.r.root/batch.id/"report.html").read_text(encoding="utf8")
+
+
+def test_selected_tests_and_rpm_range(rig):
+    """Operator picks tests at 00 and gives min/max rpm. Only chosen tests run."""
+    b=rig
+    b.act("discover",characterize=True,one_rev=True,feedback_rpm="6",min_rpm="0.03")
+    plan=b.r.auto_offer
+    keys=[o["key"] for o in plan["test_options"]]
+    assert keys[0]=="probe" and "rpm_check" in keys and plan["tests"]==keys
+    assert plan["min_rpm_pps"]==5 and plan["max_rpm_pps"]==1000
+    with pytest.raises(Conflict):
+        b.act("auto_start",auto_token=plan["token"],tests=["nope"])
+    b.act("auto_start",auto_token=plan["token"],tests=["speed","rpm_check"])
+    batch=b.r.automatic
+    for _ in range(300):
+        if not batch.active:
+            break
+        b.tick()
+    assert batch.completed,batch.message
+    labels=[x["label"] for x in batch.history]
+    # No 10-revolution ladder: a single small coarse check.
+    assert [c["target_pulse"] for c in batch.probe_results]==[plan["motion"]["move_pulses"]]
+    assert not any("最小起動" in x or "励磁時" in x or "同定" in x for x in labels)
+    speeds=[x["conditions"]["rate"] for x in batch.history if "段階昇速" in x["label"]]
+    assert speeds and speeds[0]==5  # sweep starts at the given minimum rpm
+    assert [c["target_pps"] for c in batch.adaptive.rpm_checks]==[5,1000]
+    assert batch.view()["tests"]==["speed","rpm_check"]

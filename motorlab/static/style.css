@@ -113,3 +113,6 @@
   #setup-card.has-scan{display:grid;grid-template-columns:minmax(280px,36%) minmax(0,1fr);gap:8px 22px}
   #setup-card.has-scan>details,#setup-card.has-scan>#discovery-result{grid-column:1/-1}
 }
+
+.test-boxes{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 16px;margin:6px 0 12px}
+.test-boxes label{font-size:13px;display:flex;gap:6px;align-items:center}

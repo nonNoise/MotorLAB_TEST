@@ -21,6 +21,7 @@ RECIPES = [
     ("chirp","チャープ追従","Chirp",None),
     ("frequency","周波数応答","Sine","f0_mhz"),
     ("identify","位置応答モデル同定・別試験で検証","Chirp",None),
+    ("rpm_check","最低・最高rpmチェック","Ramp","rate"),
 ]
 SHAPES=("Hold","Step","Ramp","Sine","Chirp","Triangle")
 LABELS=dict(pre="励磁後の静止記録 ms",duration="信号時間 ms",post="終端保持 ms",

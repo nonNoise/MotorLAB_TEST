@@ -174,6 +174,7 @@ int run_engine(const int args[6],int monitor,int wave,const struct excitation *s
         switch(state) {
         case WAIT:
             if (good) cmd=base=actual;
+            if (kind && good) control=fault_reset_control(status,previous_cw);
             if (kind==1) stable=hold_rest(&start_rest,idle,status,actual,previous_cw);
             else stable=idle ? stable+1 : 0;
             if (stable>=100) {

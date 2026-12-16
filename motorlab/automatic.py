@@ -19,6 +19,31 @@ DEFAULT_PEAK_RPM=1000 # speed sweep top when no rpm is entered at 00
 from . import batch_report, handturn, system_model
 from .commissioning import probe_igh
 
+# Tests the operator can switch on or off at 00. 01 通信, 02 保持 and
+# 03 微小移動 always run: later tests take their conditions from them.
+PROBE=("probe","02B 10回転から移動量を半減して最小動作を探索")
+
+
+def test_options(model):
+    return [dict(key=PROBE[0],name=PROBE[1])]+[
+        dict(key=c["key"],name=f'{i:02} '+c["name"]) for i,c in enumerate(choices(model),4) if c["supported"]]
+
+
+def select_tests(model,tests):
+    keys=[o["key"] for o in test_options(model)]
+    if tests is None:
+        return keys
+    if not isinstance(tests,list) or any(t not in keys for t in tests):
+        raise Conflict("試験の選択を確認してください。")
+    return [k for k in keys if k in tests]
+
+
+def rpm_to_pps(text,rev):
+    if not text or not rev:
+        return None
+    pps=int(Decimal(text)*rev/60)
+    return pps if pps>0 else None
+
 
 def motor_velocity(scan,ref,rev):
     """Read only a model-mapped maximum from this scan, never a speed sample."""
@@ -40,13 +65,16 @@ def motor_velocity(scan,ref,rev):
     return info
 
 
-def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, characterize=False, one_rev=False):
+def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, characterize=False, one_rev=False, min_rpm=''):
     refs=report.get("inventory",[])
     if len(refs)!=1 or not refs[0]["known"] or "communication" not in refs[0]["tests"]:
         return None
     ref=refs[0]
     plan=dict(token=uuid.uuid4().hex,characterize=characterize,scan=ref["scan"],motion=None,fixture=fixture,feedback_rpm=feedback_rpm,explore=explore)
     plan["one_rev"]=bool(characterize and one_rev)
+    plan["min_rpm"]=min_rpm
+    plan["test_options"]=test_options(hw.model)
+    plan["tests"]=[o["key"] for o in plan["test_options"]]
     plan["procedure"]=procedure()
     scan=hw.scanned
     res=scan.get("resolution",{})
@@ -179,6 +207,8 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, character
     # equipment speed approval no longer reject the plan. The C engine
     # ignores the feedback ceiling, so no separate approval is requested.
     plan["sweep_peak_pps"]=peak
+    plan["max_rpm_pps"]=peak
+    plan["min_rpm_pps"]=rpm_to_pps(min_rpm,rev)
     plan["probe_pulses"]=q
     plan["resolution"]=res
     plan["speed_ceiling_rpm"]=speed_rates(a,limits["max_velocity_pps"])[-1]*60/rev
@@ -194,7 +224,14 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, character
 class Batch:
     def __init__(self,r,plan):
         self.id="AUTO-"+uuid.uuid4().hex
+        plan=dict(plan)
+        tests=plan.get("tests") or select_tests(r.hw.model,None)
+        if plan.get("characterize") and PROBE[0] not in tests and plan.get("motion"):
+            # No revolution ladder: one small coarse check, then the tests.
+            a=plan["motion"]["move_pulses"]
+            plan.update(turn=None,one_rev=False,upper_first=False,probe_steps=[a])
         self.plan=plan
+        self.tests=tests
         self.active=True
         self.cancelled=False
         self.history=[]
@@ -211,7 +248,7 @@ class Batch:
         self.message="自動計測中"
         self.speed_only=plan.get("speed_only",False)
         self.queue=[dict(test,number=i) for i,test in enumerate(choices(r.hw.model),4)
-                    if not self.speed_only or test["key"] in ("start","stable","speed")]
+                    if (not self.speed_only or test["key"] in ("start","stable","speed")) and test["key"] in tests]
         self.preliminary=plan.get("characterize",False)
         self.probe_results=[]
         self.next_probe=None
@@ -231,6 +268,8 @@ class Batch:
         self.due=0
         self.status="NOT_VALIDATED"
         self.adaptive=Adaptive(plan.get("sweep"),plan.get("procedure"))
+        self.adaptive.min_pps=plan.get("min_rpm_pps")
+        self.adaptive.max_pps=plan.get("max_rpm_pps")
         self.normal_profile=None
         self.turn_phase=None
         self.trace=None
@@ -297,7 +336,9 @@ class Batch:
                     required=self.required,missing=self.missing(),
                     fixture=self.plan["fixture"],
                     history=self.history.copy(),skipped=self.skipped.copy(),identification=self.status,
-                    failures=[x.copy() for x in self.failures],system_model=self.system_model())
+                    failures=[x.copy() for x in self.failures],system_model=self.system_model(),
+                    tests=list(self.tests),rpm_checks=[x.copy() for x in self.adaptive.rpm_checks],
+                    min_rpm_pps=self.plan.get("min_rpm_pps"),max_rpm_pps=self.plan.get("max_rpm_pps"))
 
     def system_model(self):
         rev=(self.plan.get("motion") or {}).get("pulses_per_rev")
@@ -695,7 +736,7 @@ class Batch:
                                 raise Conflict(c["reason"]+" ／ 微小指令で応答未確認のため縮小探索を中止")
                             self.coarse_profile=h.profile.copy()
                             self.main_amplitude=c["target_pulse"]
-                            self.next_probe=steps[n]
+                            self.next_probe=steps[n] if n<len(steps) else None
                         elif not c["passed"]:
                             if not c.get("weak_response"):
                                 raise Conflict(c["reason"])

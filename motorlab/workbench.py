@@ -10,7 +10,7 @@ from .inventory import inventory, dump_dictionary
 from .models import asset_folder
 from .runner import write_json
 from . import handturn
-from .automatic import Batch, offer
+from .automatic import Batch, offer, select_tests
 from .fixtures import registry, confirm
 
 
@@ -79,6 +79,7 @@ class WorkbenchRunner(DemoRunner):
                 if plan.get("characterize") and (payload.get("manual_probe") or not plan["motion"]):
                     raise Conflict(plan.get("reason") or "今回のスキャンと設備条件を確認してください。")
                 confirm(plan,payload)
+                plan=dict(plan,tests=select_tests(self.preview.model,payload.get("tests")))
                 if payload.get("manual_probe"):
                     if plan["fixture"] or not plan["motion"]:
                         raise Conflict("02Aは無負荷で保持可能な場合のみ選択できます。")
@@ -221,7 +222,8 @@ class WorkbenchRunner(DemoRunner):
                         raise Conflict("計測経路の指定が重複しています。")
                     self.auto_offer=offer(self.preview,self.discovery,self.fixtures.get(fid),
                                           payload.get("feedback_rpm",""),characterize or speed_only or payload.get("explore",False),
-                                          characterize=characterize,one_rev=payload.get("one_rev",False))
+                                          characterize=characterize,one_rev=payload.get("one_rev",False),
+                                          min_rpm=payload.get("min_rpm",""))
                     if speed_only and self.auto_offer:
                         self.auto_offer["speed_only"]=True
                         if not self.auto_offer.get("sweep"):

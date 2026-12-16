@@ -279,9 +279,9 @@ function renderCommissioning(s){
   $('setup-confirm').disabled=$('backend').value!==s.backend||locked||s.setup_complete||(s.backend==='igh'&&!s.discovery?.ok);
   $('scan-options').hidden=s.backend==='demo'||s.setup_complete;
   $('fixture-select').hidden=!s.fixtures.length;
-  $('feedback-rpm').disabled=$('discover').disabled;
+  $('feedback-rpm').disabled=$('min-rpm').disabled=$('discover').disabled;
   $('speed-settings').hidden=!s.discovery?.ok||!!fixtures.value;
-  const feedbackDirty=!!s.auto_offer&&($('feedback-rpm').value!==s.auto_offer.feedback_rpm||!s.auto_offer.characterize);
+  const feedbackDirty=!!s.auto_offer&&($('feedback-rpm').value!==s.auto_offer.feedback_rpm||$('min-rpm').value!==(s.auto_offer.min_rpm||'')||!s.auto_offer.characterize);
   fixtures.disabled=$('discover').disabled;
   const f=s.fixtures.find(item=>item.id===fixtures.value);
   $('scan-target').textContent=(f?f.name:'無負荷')+' · 02B 予備計測 → 本計測 → 同定';
@@ -303,7 +303,7 @@ function renderCommissioning(s){
 
   }
   if(!s.discovery&&s.backend==='igh'&&$('scan-options').dataset.reset!=='yes'){
-    fixtures.value=$('feedback-rpm').value='';
+    fixtures.value=$('feedback-rpm').value=$('min-rpm').value='';
     $('scan-options').dataset.reset='yes';
   }
   if(s.discovery)$('scan-options').dataset.reset='';
@@ -362,14 +362,17 @@ function renderCommissioning(s){
     $('auto-range').innerHTML=ready?`
       <div class="spec-strip">
         <div>02B 開始<strong>${plan.turn?plan.turn_revs+' 回転':'+'+(plan.probe_steps?.[0]??plan.probe_pulses)+' pulse'}</strong></div>
-        <div>速度探索の上限<strong>${rpm(peak)}</strong></div>
+        <div>最低rpm<strong>${plan.min_rpm_pps?rpm(plan.min_rpm_pps):'実測から'}</strong></div>
+        <div>最高rpm<strong>${rpm(plan.max_rpm_pps??peak)}</strong></div>
         <div>分解能<strong>${m.pulses_per_rev} pulse/rev</strong></div>
         <div>リミッタ<strong>解除</strong></div>
       </div>
       <p>01 通信 → 02 保持 → 02B ${plan.turn?plan.turn_revs+'回転から半減':'移動'}・起動・安定・最高速度・加減速 → 03 本計測 → 同定。不合格の試験は記録して次へ進みます。停止は画面の停止ボタンか非常停止で。</p>`:
       esc(plan.characterize?[plan.reason,plan.guidance].filter(Boolean).join(" ／ "):'今回の条件で再スキャンしてください。');
     $('auto-start').textContent='計測開始';
-    $('auto-start').onclick=()=>action('auto_start',{auto_token:plan.token});
+    renderTestBoxes(plan);
+    $('test-select').hidden=!ready;
+    $('auto-start').onclick=()=>action('auto_start',{auto_token:plan.token,tests:selectedTests()});
   }
   setupProfile(s,pending||!!s.turn_start);
   if(pending)$('backend-availability').textContent='選択したモードはまだ適用されていません。上の「モードを適用」を押してください。';
@@ -386,9 +389,22 @@ $('fixture-id').onchange=()=>{
   $('feedback-rpm').value='';
   renderCommissioning(state);
 };
-$('feedback-rpm').oninput=()=>renderCommissioning(state);
-$('discover').addEventListener('click',()=>$('feedback-rpm').reportValidity()&&action('discover',{characterize:true,one_rev:true,feedback_rpm:$('feedback-rpm').value,fixture_id:$('fixture-id').value}));
+$('feedback-rpm').oninput=$('min-rpm').oninput=()=>renderCommissioning(state);
+$('discover').addEventListener('click',()=>$('feedback-rpm').reportValidity()&&$('min-rpm').reportValidity()&&action('discover',{characterize:true,one_rev:true,feedback_rpm:$('feedback-rpm').value,min_rpm:$('min-rpm').value,fixture_id:$('fixture-id').value}));
 $('setup-confirm').addEventListener('click',()=>action('setup_confirm'));
+function renderTestBoxes(plan){
+  const box=$('test-boxes');
+  if(box.dataset.token!==plan.token){
+    box.dataset.token=plan.token;
+    box.innerHTML=(plan.test_options||[]).map(o=>`<label><input type="checkbox" value="${esc(o.key)}" ${(plan.tests||[]).includes(o.key)?'checked':''}> ${esc(o.name)}</label>`).join('');
+    box.querySelectorAll('input').forEach(x=>x.onchange=countTests);
+  }
+  countTests();
+}
+function selectedTests(){return [...$('test-boxes').querySelectorAll('input:checked')].map(x=>x.value);}
+function countTests(){$('test-count').textContent=`${selectedTests().length} / ${$('test-boxes').querySelectorAll('input').length}`;}
+$('tests-all').onclick=()=>{$('test-boxes').querySelectorAll('input').forEach(x=>x.checked=true);countTests();};
+$('tests-none').onclick=()=>{$('test-boxes').querySelectorAll('input').forEach(x=>x.checked=false);countTests();};
 $('setup-reset').addEventListener('click',()=>action('setup_reset'));
 
 function renderPage(s){

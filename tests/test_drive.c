@@ -17,6 +17,11 @@ int main(void) {
     assert(hold_limit(2147483647,4000)==2147483647);
     assert(drive_fault(0x0208));
     assert(!drive_fault(0x0231));
+    // Fault reset: rising edge on bit 7, then release, then edge again.
+    assert(fault_reset_control(0x0208,0)==0x80);
+    assert(fault_reset_control(0x0208,0x80)==0);
+    assert(fault_reset_control(0x0208,-1)==0x80);
+    assert(fault_reset_control(0x0231,0x80)==0);
     assert(!idle_sample(0,0x0208,1,8,0,0));
     int stable=0;
     for (int i=0;i<6000;i++) assert(!idle_sample(0,0,0,0,0,0));

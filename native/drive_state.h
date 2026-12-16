@@ -31,6 +31,13 @@ static inline int idle_sample(int kind,unsigned sw,int good,int mode,int fault,i
     return good && mode==8 && !speed && idle_state(kind,sw);
 }
 
+// A faulted drive is reset automatically before each test so the batch
+// keeps going: send a rising edge on controlword bit 7 (0x80), then 0.
+static inline int fault_reset_control(unsigned sw,int previous_cw) {
+    if (!drive_fault(sw)) return 0;
+    return previous_cw==0x80 ? 0 : 0x80;
+}
+
 // A hold must start from rest. After a hold, count only feedback following
 // zero controlwords, never the samples from the quick-stop interval.
 struct rest_window {

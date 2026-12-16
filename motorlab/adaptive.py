@@ -77,6 +77,10 @@ class Adaptive:
         self.best_speed=None
         self.speed_end=None
         self.tracking_loss=None
+        # Operator-specified test speeds (pulse/s); None = derive from this batch.
+        self.min_pps=None
+        self.max_pps=None
+        self.rpm_checks=[]
 
     def conditions(self,h,c,*,upper_first=False):
         key=c["key"]
@@ -99,6 +103,8 @@ class Adaptive:
             if key=="speed":
                 start=(h.motion_candidate()["values"]["move_pulses"] if upper_first
                        else self.minimum.get("stable"))
+                if self.min_pps:
+                    start=self.min_pps
                 if self.sweep:
                     points=speed_rates(start,self.sweep["peak"],self.sweep["top"])
                 else:
@@ -108,6 +114,17 @@ class Adaptive:
                     raise Conflict(self.speed_end)
                 self.reason=("1回転確認済み。承認した定速上端から各2走ずつ降速" if upper_first else
                              "今回の最低安定速度から2走ずつ確認して段階昇速")
+            if key=="rpm_check":
+                low=self.min_pps or self.minimum.get("stable") or self.minimum.get("start")
+                high=self.max_pps or (self.best_speed or {}).get("target_pps")
+                if not low or not high or low>=high:
+                    raise Conflict("最低・最高rpmを確認できません（工程00で指定してください）。")
+                points=[int(low),int(high)]
+                cfg["rise"]=max(cfg["rise"],1000)
+                cfg["window"]=max(cfg["window"],self.settings["min_window_ms"])
+                cfg["pre"]=max(cfg["pre"],cfg["window"])
+                cfg["post"]=max(cfg["post"],cfg["window"])
+                self.reason="指定した最低・最高rpmで定速回転を確認"
             cfg["points"]=points
         if key in ("latency","reverse","repeat") and "step" in self.minimum:
             cfg["amplitude"]=self.minimum["step"]
@@ -159,7 +176,7 @@ class Adaptive:
 
     def tune(self,h):
         s=h.series
-        if s["recipe"] in ("stable","speed"):
+        if s["recipe"] in ("stable","speed","rpm_check"):
             # Each rate gets its own duration. Revalidate the entire signal.
             for p in s["plans"]:
                 rate=p["point"]
@@ -215,6 +232,15 @@ class Adaptive:
         m=s["results"][-1]
         # Limiter removed: cycle timing and following error are recorded only.
         error=m["peak_error_pulse"]
+        if key=="rpm_check":
+            rev=h.profile["pulses_per_rev"]
+            mean=m.get("mean_pps")
+            self.rpm_checks.append(dict(run=m["run_id"],target_pps=m["point"],target_rpm=m["point"]*60/rev,
+                                        measured_pps=mean,measured_rpm=mean*60/rev if mean is not None else None,
+                                        speed_std_pps=m.get("speed_std_pps"),stable=m.get("stable"),
+                                        rotated=m.get("rotation_detected"),peak_error_pulse=error))
+            self.reason="最低・最高rpmの定速回転を記録"
+            return
         if len(s["results"])>1:
             prev=s["results"][-2]
             if ((prev["rotation_detected"] is True and m["rotation_detected"] is False and

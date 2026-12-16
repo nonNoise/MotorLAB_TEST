@@ -153,6 +153,18 @@ def derive(batch, root, sdo_objects, rev, object_dictionary=None):
              _values(history, "tracking_rmse_pulse", "sine") + _values(history, "tracking_rmse_pulse", "chirp"),
              "pulse", max)
     measured("enable_disturbance", "励磁時の位置変動", _values(history, "enable_peak_pulse"), "pulse", max)
+    measured("max_following_error", "最大追従偏差（全走行）", _values(history, "peak_error_pulse"), "pulse", max)
+
+    # Operator-specified minimum and maximum rpm, run at constant speed.
+    checks = getattr(adaptive, "rpm_checks", [])
+    ordered = sorted(checks, key=lambda x: x["target_pps"])
+    ends = (ordered[0] if ordered else None, ordered[-1] if len(ordered) > 1 else None)
+    for (key, name), c in zip((("rpm_min_check", "最低rpmチェック"), ("rpm_max_check", "最高rpmチェック")), ends):
+        ok = c and c.get("stable") is True
+        out.append(item(key, name, c and c.get("measured_rpm"), "rpm",
+                        "measured" if c and c.get("measured_rpm") is not None else "unknown",
+                        (f'指令 {c["target_rpm"]:.5g} rpm ／ {"安定" if ok else "不安定" if c.get("stable") is False else "判定不能"}'
+                         f' ／ 速度σ {c.get("speed_std_pps") or 0:.4g} pulse/s ／ run {c["run"]}') if c else "未計測"))
 
     points = frequency_response(history)
     bw = bandwidth(points)

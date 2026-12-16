@@ -90,6 +90,8 @@ class Action(BaseModel):
     explore: bool = Field(default=False,strict=True)
     sweep_confirmed: bool = Field(default=False,strict=True)
     feedback_rpm: str = Field(default="",pattern=r"^(?:[0-9]{1,8}(?:[.][0-9]{1,6})?)?$")
+    min_rpm: str = Field(default="",pattern=r"^(?:[0-9]{1,8}(?:[.][0-9]{1,6})?)?$")
+    tests: list[str] | None = None
     feedback_confirmed: bool = Field(default=False,strict=True)
     fixture_id: str = ""
     fixture_confirmed: bool = Field(default=False,strict=True)

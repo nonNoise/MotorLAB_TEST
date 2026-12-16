@@ -36,13 +36,17 @@
         <label id="fixture-select" hidden>設備 <select id="fixture-id" autocomplete="off"><option value="">無負荷・アームなし</option></select></label>
         <p id="fixture-guide" hidden></p>
         <div id="speed-settings" hidden>
-          <label>速度探索の上限（rpm） <input id="feedback-rpm" type="text" inputmode="decimal" pattern="[0-9]{1,8}([.][0-9]{1,6})?" autocomplete="off" placeholder="空欄なら1000"></label>
+          <label>最低rpm <input id="min-rpm" type="text" inputmode="decimal" pattern="[0-9]{1,8}([.][0-9]{1,6})?" autocomplete="off" placeholder="空欄なら実測の最小安定速度"></label>
+          <label>最高rpm <input id="feedback-rpm" type="text" inputmode="decimal" pattern="[0-9]{1,8}([.][0-9]{1,6})?" autocomplete="off" placeholder="空欄なら1000"></label>
         </div>
       </div>
       <div class="backend-controls"><button id="discover" class="button secondary">停止を確認してスキャン</button></div>
       </div>
       <section id="auto-plan" class="hold-baseline" hidden>
         <h2 id="auto-title">おまかせ計測</h2><p id="motor-velocity"></p><div id="auto-range"></div>
+        <details id="test-select" open><summary>実施する試験 <span id="test-count"></span></summary>
+          <p class="tiny">01 通信・02 保持・03 微小移動は常に実施します。 <button type="button" id="tests-all" class="button quiet">全部</button><button type="button" id="tests-none" class="button quiet">なし</button></p>
+          <div id="test-boxes" class="test-boxes"></div></details>
         <button id="auto-start" class="button primary"></button>
       </section>
       <details id="turn-panel" hidden><summary>手回しで1回転を確認（任意）</summary><section id="hand-turn" hidden></section></details>

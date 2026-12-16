@@ -91,7 +91,7 @@ class Adaptive:
                     points=[p for p in points if p>=floor]
                 if key=="stable":
                     # At least ten feedback counts per 10% speed window.
-                    points=[p for p in points if p>=self.minimum.get("start",floor)]
+                    points=[p for p in points if p>=max(floor,self.minimum.get("start",floor))]
                     if len(points)<2:
                         points=sorted(set([floor,h.profile["move_pulses"]]))
                     self.reason="起動探索と分解能から定速観測時間を決定"

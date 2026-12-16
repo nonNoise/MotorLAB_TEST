@@ -149,6 +149,9 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, character
     budget=travel+a+4*travel+7*q*4+2*q  # 02B command plus tracking margin
     if characterize:
         budget+=a+q+3*(following-q)  # both probes and 03
+        plan["probe_steps"]=sorted({q,q+(q+1)//2,a})
+        if len(plan["probe_steps"])>2:
+            budget+=plan["probe_steps"][1]+following
     for c in choices(hw.model):
         if c["key"]=="speed" and c["supported"]:
             # Reserve both runs at each stage before presenting the approval.
@@ -221,6 +224,7 @@ class Batch:
                     if not self.speed_only or test["key"] in ("start","stable","speed")]
         self.preliminary=plan.get("characterize",False)
         self.probe_results=[]
+        self.next_probe=None
         self.main_amplitude=None
         if self.preliminary:
             keys=("start","stable","speed","accel")
@@ -268,9 +272,12 @@ class Batch:
         if self.step==2 and self.preliminary and (self.probing or self.probe_results):
             nxt=("02B 移動応答の再確認" if self.probing and self.main_amplitude is None else
                  "02B "+self.pre_queue[0]["name"] if self.pre_queue else "03 微小移動")
+        if self.next_probe:
+            nxt=f"02B 最小動作探索 +{self.next_probe} pulse"
         if self.turn_phase:
             nxt="00 再スキャン"
-        return dict(preliminary_peaks=self.preliminary_peaks,probe_results=self.probe_results.copy(),main_amplitude=self.main_amplitude,
+        confirmed=[x["target_pulse"] for x in self.probe_results if x["passed"]]
+        return dict(min_passing_probe_pulse=min(confirmed,default=None),preliminary_peaks=self.preliminary_peaks,probe_results=self.probe_results.copy(),main_amplitude=self.main_amplitude,
                     characterize=self.plan.get("characterize",False),speed_only=self.speed_only,route=self.route,ladder=self.ladder,
                     turn_phase=self.turn_phase,manual_result=self.manual_result,
                     manual_live=self.trace.live() if self.trace else None,
@@ -457,9 +464,18 @@ class Batch:
             self.probing=True
             self.label="02B 粗チェック"
         elif self.probing:
+            if self.next_probe and self.coarse and self.coarse["run_id"]==h.run_id:
+                target=self.next_probe
+                self.next_probe=None
+                self.label=f"02B 最小動作探索 +{target} pulse"
+                self.adaptive.reason=f'{self.coarse["target_pulse"]} pulse ／ {self.coarse["reason"]}。承認範囲内で次の指令へ'
+                self.prepare_move(h,p,device,target)
+                return self.start(r)
             if not self.coarse or not self.coarse["passed"] or self.coarse["run_id"]!=h.run_id:
                 raise Conflict("粗チェック未完了")
             if self.preliminary:
+                if self.main_amplitude is None and len(self.probe_results)>1:
+                    self.main_amplitude=self.coarse["target_pulse"]
                 if self.main_amplitude is None:
                     self.main_amplitude=min(p["move_pulses"],self.plan["probe_pulses"]+self.coarse["delta_pulse"])
                     self.label="02B 移動応答の再確認"
@@ -618,7 +634,17 @@ class Batch:
                 if self.plan["motion"] and h.kind and h.summary["error"]>=self.plan["motion"]["max_following_pulses"]:
                     raise Conflict("偏差上限到達。追加運転を禁止しました。")
                 if self.probing and (not self.coarse or not self.coarse["passed"]):
-                    raise Conflict(self.coarse["reason"] if self.coarse else "粗チェック結果なし")
+                    c=self.coarse
+                    if not (self.preliminary and self.main_amplitude is None and c and
+                            c.get("weak_response") and c["run_id"]==h.run_id and h.exit_code==0):
+                        raise Conflict(c["reason"] if c else "粗チェック結果なし")
+                    if sum(x.get("weak_response")=="returned" for x in self.probe_results)>1:
+                        raise Conflict("逆方向への変位が複数試行で発生。方向設定と位置波形を確認してください")
+                    steps=self.plan["probe_steps"]
+                    n=len(self.probe_results)
+                    if n>=len(steps) or c["target_pulse"]!=steps[n-1]:
+                        raise Conflict(f'承認範囲内で正方向の応答なし。最終指令 {c["target_pulse"]} pulse')
+                    self.next_probe=steps[n]
                 self.adaptive.observe(h)
                 self.save(r)
                 self.due=time.monotonic()+.4

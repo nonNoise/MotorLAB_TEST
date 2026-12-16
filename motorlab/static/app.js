@@ -377,6 +377,7 @@ function renderCommissioning(s){
         <div>通常の指令速度上限<strong>${m.max_velocity_pps} pulse/s</strong></div>
         <div>追従偏差上限<strong>${m.max_following_pulses} pulse</strong>${plan.following_caps?esc(Object.entries(plan.following_caps).map(([k,v])=>k+' '+v).join(' ／ ')):''}</div>
       </div>
+      ${plan.probe_steps?`<p>02B 未応答時の指令候補　${plan.probe_steps.join(' → ')} pulse ／ 逆方向への変動が繰り返された場合は中断</p>`:''}
       <p>スキャン位置 ${m.center} pulse から ±${m.budget} pulse（±${(360*m.budget/m.pulses_per_rev).toFixed(3)}°）。指令加速度上限 ${m.max_acceleration_pps2} pulse/s²。</p>
       <p>606Ch 瞬時監視　保持試験 ${m.max_velocity_pps} pulse/s ／ 移動中 ${peak} pulse/s（${(peak*60/m.pulses_per_rev).toFixed(5)} rpm）</p>
       <p>段階昇速の指令上限 ${plan.speed_ceiling_rpm.toFixed(5)} rpm、各段階2走。</p>
@@ -493,6 +494,7 @@ function renderHardware(s){
         </div></div>
         <section class="panel auto-results"><h3>試験結果</h3>
         ${!a.active?`<p class="result-links">${['Preliminary_Model','Fixture_Model','operating_envelope','identified_model','validation'].map((file,i)=>`<a href="/api/runs/${a.id}/${file}.json">${['予備計測','治具','動作範囲','同定モデル','検証'][i]} ↓</a>`).join('　')}</p>`:''}
+        ${a.probe_results?.length?`<p>02B 探索履歴　${a.probe_results.map(c=>esc(c.target_pulse)+' pulse（'+esc(c.reason)+'）').join(' → ')}<br>試行中の最小合格指令　${esc(a.min_passing_probe_pulse??'未取得')} pulse</p>`:''}
         ${a.coarse?`<p><strong>02B 粗チェック　${esc(a.coarse.reason)}</strong><br>指令 ${a.coarse.target_pulse} pulse ／ 位置差 ${a.coarse.delta_pulse??'未確定'} pulse ／ 速度積分 ${a.coarse.integral_pulse?.toFixed(3)??'未確定'} pulse ／ 速度ピーク ${a.coarse.peak_pps??'未取得'} pulse/s</p>`:''}
 
         ${a.coarse?.first_change?`<p>最初の指令変化から位置変化まで　${a.coarse.first_change.estimated?'約':''}${a.coarse.first_change.elapsed_ms.toFixed(2)} ms ／ ${a.coarse.first_change.delta_pulse} pulse（継続回転は別判定）</p>`:''}

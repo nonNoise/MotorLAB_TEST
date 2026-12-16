@@ -785,3 +785,59 @@ def test_auto_following_feedback_caps(rig):
     assert offer(h,r.discovery,fixture,characterize=True)["motion"]["max_following_pulses"]==4
     h.scanned["configured_limits"]["following_error"]["value"]=2
     assert propose()["motion"] is None
+
+
+@pytest.mark.parametrize("case",["returned","still","repeated","reverse","inconsistent","guard"])
+def test_probe_ladder(rig,case):
+    b=rig
+    b.act("discover",characterize=True,feedback_rpm="6")
+    plan=b.r.auto_offer
+    assert plan["probe_steps"]==[3,5,6]
+    b.act("auto_start",auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,
+          feedback_confirmed=True,sweep_confirmed=True)
+    for _ in range(4):
+        b.tick()
+    h=b.r.hw
+    batch=b.r.automatic
+    def sample(mode):
+        h.reader.join()
+        for i,row in enumerate(h.rows):
+            x=v=0
+            if mode in ("returned","repeated","reverse"):
+                x=-2 if 1487<=i<(4000 if mode=="reverse" else 1550) else 0
+                v=-625 if 1487<=i<1490 else 625 if 1550<=i<1553 else 0
+            if mode=="inconsistent" and 1500<=i<1510:
+                v=625
+            # The generic stub jumps directly to target. Model the probe ramp instead.
+            cmd=round(h.profile["move_pulses"]*min(1,max(0,(i-1000)/1000)))
+            h.rows[i]=(*row[:2],cmd,x,v,*row[5:])
+        b.tick()
+        b.tick()
+    sample(case)
+    if case in ("reverse","inconsistent"):
+        assert not batch.active and b.calls==[0,1,2]
+        return
+    assert batch.active and h.profile["move_pulses"]==5,batch.message
+    if case=="repeated":
+        sample(case)
+        assert not batch.active and "逆方向" in batch.message
+        return
+    if case in ("still","guard"):
+        sample("still")
+        assert batch.active and h.profile["move_pulses"]==6,batch.message
+        if case=="guard":
+            sample("still")
+            assert not batch.active and "偏差上限" in batch.message
+            return
+    b.tick()
+    b.tick()
+    assert batch.active and not batch.probing,batch.message
+    assert batch.main_amplitude==(6 if case=="still" else 5)
+    for _ in range(130):
+        if not batch.active:
+            break
+        b.tick()
+    assert batch.completed,batch.message
+    data=json.loads((b.r.root/batch.id/"Preliminary_Model.json").read_text(encoding="utf8"))
+    assert data["min_passing_probe_pulse"]==batch.main_amplitude
+    assert not data["probe_results"][0]["passed"]

@@ -76,7 +76,22 @@ def assess(rows,signal,encoder,noise,issue,complete):
         return result("指令の記録と計画が不一致")
     if any(r[3]!=final or r[4] for r in rows[-100:]):
         return result("終端100点で静止を確認できません")
-    if delta<floor or delta>target+noise+1 or any(r[3]<base-noise for r in rows):
+    low=min(r[3]-base for r in rows)
+    high=max(r[3]-base for r in rows)
+    data.update(min_delta_pulse=low,max_delta_pulse=high)
+    if not issue and 0<=delta<floor and high<floor and low>=-math.floor(scale):
+        if abs(area-delta)>max(1,scale/2):
+            return result("低応答時の位置差と速度積分が一致しません")
+        if low<0:
+            if delta!=0 or sum(a[3]>=base>b[3] for a,b in zip(rows,rows[1:]))!=1:
+                return result("逆方向の応答が反復、または開始位置に戻りません")
+            data["weak_response"]="returned"
+            return result("逆方向に1カウント以内変動し原位置に復帰。正方向の応答は未確認")
+        data["weak_response"]="below_resolution"
+        return result("正方向の変位が検出分解能未満")
+    if low<-noise:
+        return result("逆方向の変位を検出。方向設定と波形を確認してください")
+    if delta<floor or delta>target+noise+1:
         return result("正方向の1カウント相当の応答を確認できません")
     if area<=0 or abs(area-delta)>max(1,scale/2):
         return result("6064h位置差と606Ch速度積分が一致しません")

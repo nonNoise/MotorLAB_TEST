@@ -33,6 +33,7 @@ def preliminary(folder,data):
            for k in ("measured_accel_pps2","measured_decel_pps2")}
     write_json(folder/"Preliminary_Model.json",dict(reference=data["model_ref"],
         observed_accelerations=rates,physical_maximum_confirmed=False,
+        min_passing_probe_pulse=data.get("min_passing_probe_pulse"),
         probe_results=data.get("probe_results",[]),main_amplitude=data.get("main_amplitude"),
         failure_class=data.get("failure_class"),
         manual_result=data.get("manual_result"),minimum=data["minimum"],coarse=data["coarse"],speed_trials=data["speed_trials"],
@@ -91,6 +92,11 @@ def finish(root,folder,data):
         base="/api/runs/"+data["coarse"]["run_id"]+"/"
         diagnostic=(f'<h2>02B 中断時の解析（性能評価から除外）</h2><p>{escape(partial["summary"])}</p>'
                     f'<a href="{base}samples.csv">中断前の波形</a> · <a href="{base}result.json">初発記録</a>')
+    if data.get("probe_results"):
+        diagnostic+="<h2>02B 最小動作探索</h2>"
+        for c in data["probe_results"]:
+            diagnostic+=f'<p>指令 +{c["target_pulse"]} pulse ／ 終端変位 {c["delta_pulse"] if c["delta_pulse"] is not None else "未取得"} pulse ／ {escape(c["reason"])}</p>'
+        diagnostic+=f'<p>試行中の最小合格指令　{data.get("min_passing_probe_pulse") or "未取得"} pulse</p>'
     change=(data["coarse"] or {}).get("first_change")
     if change:
         approx="約" if change["estimated"] else ""

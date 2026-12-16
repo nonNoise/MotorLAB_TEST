@@ -281,7 +281,7 @@ function renderCommissioning(s){
   $('fixture-select').hidden=!s.fixtures.length;
   $('feedback-rpm').disabled=$('discover').disabled;
   $('speed-settings').hidden=!s.discovery?.ok||!!fixtures.value;
-  const feedbackDirty=!!s.auto_offer&&($('feedback-rpm').value!==s.auto_offer.feedback_rpm||!s.auto_offer.characterize);
+  const feedbackDirty=!!s.auto_offer&&($('feedback-rpm').value!==s.auto_offer.feedback_rpm||$('one-rev').checked!==!!s.auto_offer.one_rev||!s.auto_offer.characterize);
   fixtures.disabled=$('discover').disabled;
   const f=s.fixtures.find(item=>item.id===fixtures.value);
   $('scan-target').textContent=(f?f.name:'無負荷')+' · 02B 予備計測 → 本計測 → 同定';
@@ -292,9 +292,9 @@ function renderCommissioning(s){
     const disabledBeforeEdit=$('setup-confirm').disabled;
     const checkScan=()=>{
       const dirty=feedbackDirty||!!s.auto_offer&&fixtures.value!==(s.auto_offer.fixture?.id||'');
-      if(dirty)$('physical-ok').checked=$('isolation-ok').checked=$('feedback-ok').checked=$('sweep-ok').checked=false;
+      if(dirty)$('turn-ok').checked=$('physical-ok').checked=$('isolation-ok').checked=$('feedback-ok').checked=$('sweep-ok').checked=false;
       $('setup-confirm').disabled=disabledBeforeEdit||dirty;
-      $('auto-start').disabled=$('setup-confirm').disabled||!$('physical-ok').checked||!!s.auto_offer?.fixture&&!$('isolation-ok').checked||!!s.auto_offer?.feedback_peak_pps&&!$('feedback-ok').checked||!!s.auto_offer?.sweep&&!$('sweep-ok').checked;
+      $('auto-start').disabled=$('setup-confirm').disabled||!!s.auto_offer?.turn&&!$('turn-ok').checked||!$('physical-ok').checked||!!s.auto_offer?.fixture&&!$('isolation-ok').checked||!!s.auto_offer?.feedback_peak_pps&&!$('feedback-ok').checked||!!s.auto_offer?.sweep&&!$('sweep-ok').checked;
       $('discover').textContent=dirty?'変更を反映して再スキャン':busy?'処理中…':'停止を確認してスキャン';
     };
 
@@ -305,7 +305,7 @@ function renderCommissioning(s){
   }
   if(!s.discovery&&s.backend==='igh'&&$('scan-options').dataset.reset!=='yes'){
     fixtures.value=$('feedback-rpm').value='';
-    $('physical-ok').checked=$('isolation-ok').checked=$('feedback-ok').checked=$('sweep-ok').checked=false;
+    $('turn-ok').checked=$('physical-ok').checked=$('isolation-ok').checked=$('feedback-ok').checked=$('sweep-ok').checked=false;
     $('scan-options').dataset.reset='yes';
   }
   if(s.discovery)$('scan-options').dataset.reset='';
@@ -357,28 +357,30 @@ function renderCommissioning(s){
       `今回の実機設定　${v.sdo} 最大速度 ${v.value} ${v.unit}（${v.pps} pulse/s）。${m?(v.applied?'設備との照合・承認後に移動中の瞬時監視へ反映します。':'設備側の低い上限を優先します。'):''}`:
       `実機の最大速度は未確認です。6080h（最高速度候補）${v?.raw_6080??'未取得'} ／ 607Fh（プロファイル速度）${v?.raw_607f??'未取得'}。生値は監視上限に使いません。${m&&!plan.feedback_peak_pps?'移動中の監視値は分解能から計算した '+m.max_velocity_pps+' pulse/s です。':''}`;
     const ready=!!(plan.characterize&&m&&plan.feedback_peak_pps);
+    $('turn-approval').hidden=!ready||!plan.turn;
     $('physical-row').hidden=$('auto-start').hidden=!ready;
     $('auto-title').textContent=ready?'02B · 移動前の確認':'02B · 開始条件を確認してください';
     $('auto-plan').classList.toggle('communication-only',!m);
     if($('auto-plan').dataset.token!==plan.token){
       $('auto-plan').dataset.token=plan.token;
-      $('physical-ok').checked=$('isolation-ok').checked=$('feedback-ok').checked=$('sweep-ok').checked=false;
+      $('turn-ok').checked=$('physical-ok').checked=$('isolation-ok').checked=$('feedback-ok').checked=$('sweep-ok').checked=false;
     }
     $('sweep-row').hidden=!ready||!plan.sweep;
     $('feedback-row').hidden=!ready;
     $('isolation-row').hidden=!ready||!plan.fixture;
-    $('auto-start').disabled=$('setup-confirm').disabled||!$('physical-ok').checked||!!s.auto_offer?.fixture&&!$('isolation-ok').checked||!!s.auto_offer?.feedback_peak_pps&&!$('feedback-ok').checked||!!s.auto_offer?.sweep&&!$('sweep-ok').checked;
+    $('auto-start').disabled=$('setup-confirm').disabled||!!s.auto_offer?.turn&&!$('turn-ok').checked||!$('physical-ok').checked||!!s.auto_offer?.fixture&&!$('isolation-ok').checked||!!s.auto_offer?.feedback_peak_pps&&!$('feedback-ok').checked||!!s.auto_offer?.sweep&&!$('sweep-ok').checked;
     const peak=plan.feedback_peak_pps??m?.max_velocity_pps;
     const sweep=plan.sweep;
     $('auto-range').innerHTML=ready?`
       <div class="spec-strip">
         <div>02B 初回指令<strong>+${plan.probe_steps?.[0]??plan.probe_pulses} pulse</strong></div>
-        <div>1走の移動上限<strong>${m.max_travel_pulses} pulse</strong></div>
+        <div>微小試験の移動上限<strong>${m.max_travel_pulses} pulse</strong></div>
         <div>通常の指令速度上限<strong>${m.max_velocity_pps} pulse/s</strong></div>
         <div>追従偏差上限<strong>${m.max_following_pulses} pulse</strong>${plan.following_caps?esc(Object.entries(plan.following_caps).map(([k,v])=>k+' '+v).join(' ／ ')):''}</div>
       </div>
-      ${plan.probe_steps?`<p>02B 大きい側から探索　${plan.probe_steps.slice(0,2).join(' → ')} pulse${plan.probe_steps.length>2?' ／ 小さい側が未検出なら '+plan.probe_steps[2]+' pulse を確認':''} ／ 逆方向への変動が繰り返された場合は中断</p>`:''}
-      <p>スキャン位置 ${m.center} pulse から ±${m.budget} pulse（±${(360*m.budget/m.pulses_per_rev).toFixed(3)}°）。指令加速度上限 ${m.max_acceleration_pps2} pulse/s²。</p>
+      ${plan.turn?`<p><strong>初回 +1回転（360°）、移動 ${plan.turn_rise_ms/1000} 秒、指令ピーク ${(90000/plan.turn_rise_ms).toFixed(2)} rpm。</strong>各走行で停止し、同方向に約2回転分の指令を出します。1回転探索の監視枠は移動 ${plan.turn.max_travel_pulses} pulse、指令速度 ${plan.turn.max_velocity_pps} pulse/s、加減速 ${plan.turn.max_acceleration_pps2} pulse/s²。</p>`:''}
+      ${plan.probe_steps?`<p>02B 正方向の指令候補（最後の中間点は低応答時のみ）　${plan.probe_steps.join(' → ')} pulse</p>`:''}
+      <p>スキャン位置 ${m.center} pulse から ±${m.budget} pulse（±${(360*m.budget/m.pulses_per_rev).toFixed(3)}°）。微小試験の指令加速度上限 ${m.max_acceleration_pps2} pulse/s²。</p>
       <p>606Ch 瞬時監視　保持試験 ${m.max_velocity_pps} pulse/s ／ 移動中 ${peak} pulse/s（${(peak*60/m.pulses_per_rev).toFixed(5)} rpm）</p>
       <p>段階昇速の指令上限 ${plan.speed_ceiling_rpm.toFixed(5)} rpm、各段階2走。</p>
       ${sweep?`<p>02B 昇速専用　指令上限 ${sweep.top} pulse/s ／ 移動上限 ${sweep.travel} pulse/走 ／ 加減速上限 ${sweep.accel} pulse/s² ／ 最大${sweep.stages}段階 ／ ±${(m.budget/m.pulses_per_rev).toFixed(4)} 回転。前後静止区間は通常指令上限と各段階の指令速度の大きい方で監視。制約　${esc(sweep.constraint)}</p>`:''}
@@ -386,7 +388,7 @@ function renderCommissioning(s){
       <p><strong>正逆に動き、励磁と停止を繰り返します。</strong> 設備の許容範囲を確認できない場合は開始しないでください。画面を開いたまま監視してください。</p>`:
       esc(plan.characterize?[plan.reason,plan.guidance].filter(Boolean).join(" ／ "):'今回の条件で再スキャンしてください。');
     $('auto-start').textContent='表示範囲を承認して計測開始';
-    $('auto-start').onclick=()=>action('auto_start',{auto_token:plan.token,sweep_confirmed:$('sweep-ok').checked,feedback_confirmed:$('feedback-ok').checked,fixture_confirmed:$('physical-ok').checked,isolation_confirmed:$('isolation-ok').checked,limits_confirmed:!!m});
+    $('auto-start').onclick=()=>action('auto_start',{auto_token:plan.token,turn_confirmed:$('turn-ok').checked,sweep_confirmed:$('sweep-ok').checked,feedback_confirmed:$('feedback-ok').checked,fixture_confirmed:$('physical-ok').checked,isolation_confirmed:$('isolation-ok').checked,limits_confirmed:!!m});
   }
   setupProfile(s,pending||!!s.turn_start);
   if(pending)$('backend-availability').textContent='選択したモードはまだ適用されていません。上の「モードを適用」を押してください。';
@@ -401,12 +403,12 @@ $('backend').addEventListener('change',()=>{if(state)renderCommissioning(state);
 $('apply-backend').addEventListener('click',()=>action('backend',{backend:$('backend').value}));
 $('fixture-id').onchange=()=>{
   $('feedback-rpm').value='';
-  $('physical-ok').checked=$('isolation-ok').checked=$('feedback-ok').checked=$('sweep-ok').checked=false;
+  $('turn-ok').checked=$('physical-ok').checked=$('isolation-ok').checked=$('feedback-ok').checked=$('sweep-ok').checked=false;
   renderCommissioning(state);
 };
 $('feedback-rpm').oninput=()=>renderCommissioning(state);
-for(const id of ['physical-ok','isolation-ok','feedback-ok','sweep-ok'])$(id).onchange=()=>renderCommissioning(state);
-$('discover').addEventListener('click',()=>$('feedback-rpm').reportValidity()&&action('discover',{characterize:true,feedback_rpm:$('feedback-rpm').value,fixture_id:$('fixture-id').value}));
+for(const id of ['one-rev','turn-ok','physical-ok','isolation-ok','feedback-ok','sweep-ok'])$(id).onchange=()=>renderCommissioning(state);
+$('discover').addEventListener('click',()=>$('feedback-rpm').reportValidity()&&action('discover',{characterize:true,one_rev:$('one-rev').checked,feedback_rpm:$('feedback-rpm').value,fixture_id:$('fixture-id').value}));
 $('setup-confirm').addEventListener('click',()=>action('setup_confirm'));
 $('setup-reset').addEventListener('click',()=>action('setup_reset'));
 
@@ -528,7 +530,7 @@ function renderHardware(s){
         btn.onclick=async()=>{
           if(a.turn_phase)return action(a.turn_phase==='ready'?'manual_begin':'manual_end',{manual_confirmed:true});
           await action('setup_reset');
-          if(state.state==='COMMISSIONING'&&state.backend==='igh')await action('discover',{characterize:true});
+          if(state.state==='COMMISSIONING'&&state.backend==='igh')await action('discover',{characterize:true,one_rev:$('one-rev').checked});
         };
       }else if(!running&&h.run_id&&h.count&&!h.save_error)showSavedWave(h.run_id);
       else if(!running)$('hw-plot').textContent='記録波形はありません';

@@ -194,7 +194,7 @@ class WorkbenchRunner(DemoRunner):
                         raise Conflict("計測経路の指定が重複しています。")
                     self.auto_offer=offer(self.preview,self.discovery,self.fixtures.get(fid),
                                           payload.get("feedback_rpm",""),characterize or speed_only or payload.get("explore",False),
-                                          characterize=characterize)
+                                          characterize=characterize,one_rev=payload.get("one_rev",False))
                     if speed_only and self.auto_offer:
                         self.auto_offer["speed_only"]=True
                         if not self.auto_offer.get("sweep"):

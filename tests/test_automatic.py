@@ -905,3 +905,35 @@ def test_descending_start_midpoint(rig):
     assert starts[-1]["metrics"]["minimum_confirmed"]==5
     assert batch.adaptive.minimum["start"]==5
     assert h.series["recipe"]=="stable" and min(p["point"] for p in h.series["plans"])>=5
+
+
+def test_one_turn_auto(rig):
+    b=rig
+    b.act("discover",characterize=True,one_rev=True,feedback_rpm="6")
+    assert b.r.auto_offer["motion"] is None and "20000" in b.r.auto_offer["reason"]
+    b.act("discover",characterize=True,one_rev=True,feedback_rpm="1500")
+    plan=b.r.auto_offer
+    assert plan["probe_steps"]==[10000,5000,2500,1250,625,312,156,78,39,19,9,6,3,5]
+    assert plan["motion"]["budget"]>20000
+    args=dict(auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,
+              feedback_confirmed=True,sweep_confirmed=True)
+    with pytest.raises(Conflict,match="1回転"):
+        b.act("auto_start",**args)
+    b.act("auto_start",turn_confirmed=True,**args)
+    batch=b.r.automatic
+    for _ in range(180):
+        if not batch.active:
+            break
+        b.tick()
+    assert batch.completed,batch.message
+    assert [c["target_pulse"] for c in batch.probe_results]==plan["probe_steps"][:-1]
+    assert batch.main_amplitude==6
+    def result(label):
+        run=next(x["run"] for x in batch.history if x["label"]==label)
+        return json.loads((b.r.root/run/"result.json").read_text(encoding="utf8"))
+    assert result("02 現在位置保持")["effective_limits"]["max_velocity_pps"]==12
+    first=result("02B 粗チェック")
+    assert first["target_count"]==32000 and first["signal"]["rise"]==15000
+    assert first["signal"]["amplitude"]==10000 and first["signal"]["accel"]==60000
+    assert first["effective_limits"]["max_travel_pulses"]==10006
+    assert result("03 微小移動")["effective_limits"]["max_travel_pulses"]==109

@@ -56,6 +56,12 @@ def settings():
         raise Conflict(f"機器設定を確認してください。{exc}") from exc
 
 
+def turn_rise_ms(pulses):
+    # Smooth step peak slope = 1.5 * amplitude / rise time.
+    # Keep one pulse per cycle where possible within the 60 s buffer.
+    return min(29000,max(1000,(3*pulses+1)//2))
+
+
 def arguments(kind, p):
     if type(kind) is not int or kind not in range(3):
         raise Conflict("試験種別が不正です。")
@@ -161,6 +167,8 @@ class Hardware:
     def target_count(self):
         if self.series:
             return sum(self.signal[k] for k in ("pre","duration","post"))
+        if self.kind==2 and self.profile.get("turn_rise_ms"):
+            return 2000+2*self.profile["turn_rise_ms"]
         return HOLD_COUNTS[self.hold_index] if self.kind==1 else 4000
 
     @property
@@ -195,7 +203,7 @@ class Hardware:
         return dict(values=values,center=center,noise=noise,rev=rev,encoder=enc,
                     limits=h["limits"],hold_run=h["run_id"])
 
-    def apply_motion(self,values,device):
+    def apply_motion(self,values,device,*,turn=None):
         candidate=self.motion_candidate()
         if not candidate or "error" in candidate or not values or values.get("approved") is not True:
             raise Conflict("今回のスキャン・保持結果と移動範囲の承認が必要です。")
@@ -214,7 +222,14 @@ class Hardware:
                  allow_enable=True,allow_motion=True,allow_characterization=values.get("allow_characterization") is True)
         self.check_scan(p)
         _,delta,travel,speed,following=arguments(2,p)
-        if any(p[k]>cap for k,cap in zip(LIMIT_KEYS,candidate["limits"])):
+        caps=candidate["limits"]
+        if turn is not None:
+            # The one-turn sequence has a separate scan-bound approval.
+            if not 0<delta<=candidate["rev"] or p["max_acceleration_pps2"]>turn["max_acceleration_pps2"]:
+                raise Conflict("1回転の移動・加速度条件が承認範囲外です。")
+            p["turn_rise_ms"]=turn_rise_ms(delta)
+            caps=(turn["max_travel_pulses"],turn["max_velocity_pps"],caps[2])
+        if any(p[k]>cap for k,cap in zip(LIMIT_KEYS,caps)):
             raise Conflict("工程02で確認した上限を超えています。自動で拡大できません。")
         pos=candidate["center"]
         if (abs(delta)+following>travel or min(pos,pos+delta)-following<p["min_position_pulses"] or
@@ -235,7 +250,8 @@ class Hardware:
 
     def move_signal(self):
         p=self.profile
-        return dict(shape=1,pre=1000,duration=2000,post=1000,rise=1000,cycles=1,
+        rise=p.get("turn_rise_ms",1000)
+        return dict(shape=1,pre=1000,duration=2*rise,post=1000,rise=rise,cycles=1,
                     amplitude=p["move_pulses"],rate=0,f0_mhz=0,f1_mhz=0,
                     lower=p["min_position_pulses"],upper=p["max_position_pulses"],
                     accel=p["max_acceleration_pps2"],serial=p["serial"],resolution=p["pulses_per_rev"])
@@ -364,7 +380,7 @@ class Hardware:
         try:
             options = {"hold_profile": self.profile} if session_hold else {}
             if self.session_motion:
-                options.update(motion_profile=self.profile,signal_plan=self.meta["signal"],extended=bool(self.series))
+                options.update(motion_profile=self.profile,signal_plan=self.meta["signal"],extended=bool(self.series or self.profile.get("turn_rise_ms")))
             elif self.series:
                 options["signal_plan"]=self.signal
             if getattr(r,"automatic",None):
@@ -407,7 +423,7 @@ class Hardware:
         if proc is None:
             return
         now = time.monotonic()
-        if now-r.last_seen>1 or now-self.started>20+(self.target_count/1000 if self.series else 0):
+        if now-r.last_seen>1 or now-self.started>20+(self.target_count/1000 if self.series or self.profile.get("turn_rise_ms") else 0):
             self.request_stop()
         if self.exit_code is None:
             self.exit_code = proc.poll()

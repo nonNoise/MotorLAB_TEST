@@ -5,7 +5,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from .characterize import choices, SHAPES, suggested_conditions
-from .hardware import COMMAND_MIN, COMMAND_MAX, LIMIT_KEYS, identity
+from .hardware import COMMAND_MIN, COMMAND_MAX, LIMIT_KEYS, identity, turn_rise_ms
 from .runner import Conflict, write_json
 from .adaptive import Adaptive, SPEED_STAGES, speed_rates, sweep_offer, procedure
 from .fixtures import check_limits, registry
@@ -34,12 +34,13 @@ def motor_velocity(scan,ref,rev):
     return info
 
 
-def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, characterize=False):
+def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, characterize=False, one_rev=False):
     refs=report.get("inventory",[])
     if len(refs)!=1 or not refs[0]["known"] or "communication" not in refs[0]["tests"]:
         return None
     ref=refs[0]
     plan=dict(token=uuid.uuid4().hex,characterize=characterize,scan=ref["scan"],motion=None,fixture=fixture,feedback_rpm=feedback_rpm,explore=explore)
+    plan["one_rev"]=bool(characterize and one_rev)
     plan["procedure"]=procedure()
     scan=hw.scanned
     res=scan.get("resolution",{})
@@ -159,7 +160,29 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, character
             budget+=7*q*(len(plan["procedure"]["acceleration_rise_divisors"]) if c["key"]=="accel" else 2 if c["sweep"] else 1)
         if c["shape"]=="Step":
             budget+=a*(3 if c["sweep"] else 1)
-    if abs(center)+budget>2147483647 or (budget>=rev and not registered):
+    turn=None
+    if plan["one_rev"]:
+        # Only the position probes use the expanded range. Hold, 03 and
+        # the velocity tests retain their own envelopes.
+        if rev<=a or hw.hold_candidate or rev*6>2147483647:
+            return dict(plan,reason=f"1回転探索不可。scan rev={rev}、微小指令={a}、外部保持設定={hw.hold_candidate}")
+        prefix=[]
+        amplitude=rev
+        while amplitude>a:
+            prefix.append(amplitude)
+            amplitude//=2
+        budget+=sum(x+following for x in prefix)
+        turn=dict(max_travel_pulses=rev+following,max_velocity_pps=2*rev,
+                  max_acceleration_pps2=6*rev,max_following_pulses=following)
+        if peak<turn["max_velocity_pps"]:
+            return dict(plan,reason=f"1回転探索の速度条件不足。設備・実機制約後 {peak} pulse/s < 必要指令枠 {2*rev} pulse/s",
+                        guidance="設備の許容値を変更せず、1回転探索を解除して再スキャンできます。")
+        # Limit the planned smooth-step slope to one pulse per cycle
+        # where possible, within the native 60,000-sample buffer.
+        plan["turn_rise_ms"]=turn_rise_ms(rev)
+        plan["turn"]=turn
+        plan["probe_steps"]=prefix+plan["probe_steps"]
+    if abs(center)+budget>2147483647 or (budget>=rev and not registered and not turn):
         return dict(plan,reason="分解能または現在位置が微小試験の範囲外です。")
     limits=dict(zip(LIMIT_KEYS,(travel,2*a,following)))
     if hw.hold_candidate and (hw.base_profile.get("pulses_per_rev")!=rev or any(
@@ -167,7 +190,9 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, character
         return dict(plan,reason="既存の保持設定と今回の分解能・監視範囲が一致しません。")
     plan["motion"]=dict(pulses_per_rev=rev,center=center,budget=budget,
                         move_pulses=a,max_acceleration_pps2=6*a,**limits)
-    for key,unit,value in (("max_velocity","pulse/s",2*a),("max_acceleration","pulse/s²",max(6*a,sweep_accel)),
+    envelope=turn or plan["motion"]
+    sweep_accel=max(sweep_accel,envelope["max_acceleration_pps2"])
+    for key,unit,value in (("max_velocity","pulse/s",envelope["max_velocity_pps"]),("max_acceleration","pulse/s²",max(6*a,sweep_accel)),
                            ("max_deceleration","pulse/s²",max(6*a,sweep_accel)),("following_error","pulse",following),
                            ("min_position","pulse",center-budget),("max_position","pulse",center+budget)):
         entry=scan.get("configured_limits",{}).get(key,{})
@@ -198,7 +223,7 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, character
     plan["speed_ceiling_rpm"]=speed_rates(a,limits["max_velocity_pps"])[-1]*60/rev
     if fixture:
         try:
-            check_limits(fixture,plan["motion"],ref["key"])
+            check_limits(fixture,dict(plan["motion"],**(turn or {})),ref["key"])
         except Conflict as exc:
             return dict(plan,motion=None,reason=str(exc))
     if sweep:
@@ -256,6 +281,7 @@ class Batch:
                            fixture_confirmed=True,isolation_confirmed=True if plan["fixture"] else None,
                            feedback_confirmed=True if plan.get("feedback_peak_pps") else None,
                            sweep_confirmed=True if plan.get("sweep") else None,
+                           turn_confirmed=True if plan.get("turn") else None,
                            limits_confirmed=True if plan["motion"] else None,
                            at=datetime.now(timezone.utc).isoformat(),batch=self.id,plan=plan)
         r.events=[self.approval]
@@ -514,9 +540,16 @@ class Batch:
         self.start(r)
 
     def prepare_move(self,h,p,device,amplitude):
+        turn=None
+        if amplitude>p["move_pulses"]:
+            turn=self.plan.get("turn")
+            if not turn or not self.approval.get("turn_confirmed") or amplitude not in self.plan["probe_steps"]:
+                raise Conflict("承認済みの1回転探索範囲外です。")
+            p=dict(p,max_travel_pulses=amplitude+p["max_following_pulses"],
+                   max_velocity_pps=2*amplitude,max_acceleration_pps2=6*amplitude)
         h.apply_motion(dict(p,move_pulses=amplitude,approved=True,allow_characterization=True,
                             min_position_pulses=p["center"]-p["budget"],
-                            max_position_pulses=p["center"]+p["budget"]),device)
+                            max_position_pulses=p["center"]+p["budget"]),device,turn=turn)
         if "feedback_peak_pps" in self.plan:
             h.profile["feedback_peak_pps"]=self.plan["feedback_peak_pps"]
 
@@ -665,12 +698,16 @@ class Batch:
                         n=len(self.probe_results)
                         if n>len(steps) or c["target_pulse"]!=steps[n-1]:
                             raise Conflict("粗チェック指令と探索計画が一致しません")
-                        if n==1:
+                        if c["target_pulse"]>self.plan["motion"]["move_pulses"]:
                             if not c["passed"]:
-                                raise Conflict(c["reason"]+" ／ 最大候補で応答未確認のため縮小探索を中止")
+                                raise Conflict(f'1回転からの探索 +{c["target_pulse"]} pulse ／ '+c["reason"])
+                            self.next_probe=steps[n]
+                        elif self.coarse_profile is None:
+                            if not c["passed"]:
+                                raise Conflict(c["reason"]+" ／ 微小指令で応答未確認のため縮小探索を中止")
                             self.coarse_profile=h.profile.copy()
                             self.main_amplitude=c["target_pulse"]
-                            self.next_probe=steps[1]
+                            self.next_probe=steps[n]
                         elif not c["passed"]:
                             if not c.get("weak_response"):
                                 raise Conflict(c["reason"])

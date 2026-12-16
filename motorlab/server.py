@@ -84,6 +84,8 @@ class Action(BaseModel):
     hold: HoldSettings | None = None
     motion: MotionSettings | None = None
     characterize: bool = Field(default=False,strict=True)
+    one_rev: bool = Field(default=False,strict=True)
+    turn_confirmed: bool = Field(default=False,strict=True)
     speed_only: bool = Field(default=False,strict=True)
     explore: bool = Field(default=False,strict=True)
     sweep_confirmed: bool = Field(default=False,strict=True)

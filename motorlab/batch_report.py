@@ -109,7 +109,7 @@ def finish(root,folder,data):
             value=(f'{rate["pulse_s2"]:.4f} pulse/s² ／ {rate["rad_s2"]:.4f} rad/s²' if rate else "未取得")
             diagnostic+=f"<p>今回の観測{label}ピーク　{value}</p>"
     if trials:
-        diagnostic+="<h2>段階昇速</h2><table><tr><th>指令 pulse/s</th><th>実測 pulse/s</th><th>偏差 %</th><th>2走確認</th></tr>"
+        diagnostic+=("<h2>定速試験（上端から）</h2>" if data.get("upper_first") else "<h2>段階昇速</h2>")+"<table><tr><th>指令 pulse/s</th><th>実測 pulse/s</th><th>偏差 %</th><th>2走確認</th></tr>"
         for t in trials:
             diagnostic+=(f'<tr><td>{t["target_pps"]}</td><td>{t["measured_pps"]:.3f}</td>'
                          f'<td>{t["deviation_pct"]:.2f}</td><td>{"確認済み" if t["confirmed"] else "未確定"}</td></tr>')

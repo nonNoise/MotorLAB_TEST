@@ -77,7 +77,7 @@ class Adaptive:
         self.speed_end=None
         self.tracking_loss=None
 
-    def conditions(self,h,c):
+    def conditions(self,h,c,*,upper_first=False):
         key=c["key"]
         cfg=dict(h.suggestions[key],key=key,approved=True,tolerance=10,score=self.settings["validation_r2_percent"])
         self.reason="03の確認済み移動量と承認範囲内で信号生成"
@@ -96,7 +96,8 @@ class Adaptive:
                         points=sorted(set([floor,h.profile["move_pulses"]]))
                     self.reason="起動探索と分解能から定速観測時間を決定"
             if key=="speed":
-                start=self.minimum.get("stable")
+                start=(h.motion_candidate()["values"]["move_pulses"] if upper_first
+                       else self.minimum.get("stable"))
                 if self.sweep:
                     points=speed_rates(start,self.sweep["peak"],self.sweep["top"])
                     if len(points)>self.sweep["stages"]:
@@ -106,7 +107,8 @@ class Adaptive:
                 if len(points)<2:
                     self.speed_end="安定速度未確定または承認範囲内に昇速余地なし"
                     raise Conflict(self.speed_end)
-                self.reason="今回の最低安定速度から2走ずつ確認して段階昇速"
+                self.reason=("1回転確認済み。承認した定速上端から各2走ずつ降速" if upper_first else
+                             "今回の最低安定速度から2走ずつ確認して段階昇速")
             cfg["points"]=points
         if key in ("latency","reverse","repeat") and "step" in self.minimum:
             cfg["amplitude"]=self.minimum["step"]
@@ -178,6 +180,8 @@ class Adaptive:
     def record_tracking(self,h,m):
         # Only a complete, normally stopped ramp can indicate tracking loss.
         # A guard trip or a single instantaneous velocity sample cannot.
+        if h.series.get("upper_first") and m.get("max_position_change_pulse"):
+            self.stable_increment=max(self.stable_increment or 0,m["max_position_change_pulse"])
         if not self.stable_increment or not m.get("plateau_s"):
             raise Conflict("今回の定速区間の位置変化幅と観測時間を確認できません。")
         increment=max(self.stable_increment,m["max_position_change_pulse"])
@@ -252,10 +256,12 @@ class Adaptive:
             prior["confirmed"]=trial["confirmed"]=True
             rev=h.profile["pulses_per_rev"]
             mean=(last["mean_pps"]+m["mean_pps"])/2
-            self.best_speed=dict(target_pps=rate,target_rpm=rate*60/rev,
-                                 measured_pps=mean,measured_rpm=mean*60/rev,
-                                 runs=[last["run_id"],m["run_id"]])
-            self.reason="2走の安定を確認。承認範囲内の次の速度へ"
+            if not self.best_speed or rate>self.best_speed["target_pps"]:
+                self.best_speed=dict(target_pps=rate,target_rpm=rate*60/rev,
+                                     measured_pps=mean,measured_rpm=mean*60/rev,
+                                     runs=[last["run_id"],m["run_id"]])
+            self.reason=("2走の安定を確認。次の低い速度へ" if s.get("upper_first") else
+                         "2走の安定を確認。承認範囲内の次の速度へ")
             if s["index"]+1==len(s["plans"]):
                 self.speed_end="試験範囲の上端まで追従。追従限界は未検出"
             return

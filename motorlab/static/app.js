@@ -382,9 +382,9 @@ function renderCommissioning(s){
       ${plan.probe_steps?`<p>02B 正方向の指令候補（最後の中間点は低応答時のみ）　${plan.probe_steps.join(' → ')} pulse</p>`:''}
       <p>スキャン位置 ${m.center} pulse から ±${m.budget} pulse（±${(360*m.budget/m.pulses_per_rev).toFixed(3)}°）。微小試験の指令加速度上限 ${m.max_acceleration_pps2} pulse/s²。</p>
       <p>606Ch 瞬時監視　保持試験 ${m.max_velocity_pps} pulse/s ／ 移動中 ${peak} pulse/s（${(peak*60/m.pulses_per_rev).toFixed(5)} rpm）</p>
-      <p>段階昇速の指令上限 ${plan.speed_ceiling_rpm.toFixed(5)} rpm、各段階2走。</p>
-      ${sweep?`<p>02B 昇速専用　指令上限 ${sweep.top} pulse/s ／ 移動上限 ${sweep.travel} pulse/走 ／ 加減速上限 ${sweep.accel} pulse/s² ／ 最大${sweep.stages}段階 ／ ±${(m.budget/m.pulses_per_rev).toFixed(4)} 回転。前後静止区間は通常指令上限と各段階の指令速度の大きい方で監視。制約　${esc(sweep.constraint)}</p>`:''}
-      <p>01 通信 → 02 保持 → 02B 予備計測（移動・起動・安定速度・段階昇速・加減速） → 03 本計測 → 同定・独立検証</p>
+      <p>定速試験の指令上限 ${plan.speed_ceiling_rpm.toFixed(5)} rpm、各段階2走。</p>
+      ${sweep?`<p>02B 定速試験専用　指令上限 ${sweep.top} pulse/s ／ 移動上限 ${sweep.travel} pulse/走 ／ 加減速上限 ${sweep.accel} pulse/s² ／ 最大${sweep.stages}段階 ／ ±${(m.budget/m.pulses_per_rev).toFixed(4)} 回転。前後静止区間は通常指令上限と各段階の指令速度の大きい方で監視。制約　${esc(sweep.constraint)}</p>`:''}
+      <p>01 通信 → 02 保持 → 02B ${plan.upper_first?'1回転 → 最高安定速度探索（上端から各2走） → 微小動作・起動・安定速度 → 加減速':'移動・起動・安定速度・段階昇速・加減速'} → 03 本計測 → 同定・独立検証</p>
       <p><strong>正逆に動き、励磁と停止を繰り返します。</strong> 設備の許容範囲を確認できない場合は開始しないでください。画面を開いたまま監視してください。</p>`:
       esc(plan.characterize?[plan.reason,plan.guidance].filter(Boolean).join(" ／ "):'今回の条件で再スキャンしてください。');
     $('auto-start').textContent='表示範囲を承認して計測開始';
@@ -500,13 +500,13 @@ function renderHardware(s){
         ${a.coarse?`<p><strong>02B 粗チェック　${esc(a.coarse.reason)}</strong><br>指令 ${a.coarse.target_pulse} pulse ／ 位置差 ${a.coarse.delta_pulse??'未確定'} pulse ／ 速度積分 ${a.coarse.integral_pulse?.toFixed(3)??'未確定'} pulse ／ 速度ピーク ${a.coarse.peak_pps??'未取得'} pulse/s</p>`:''}
 
         ${a.coarse?.first_change?`<p>最初の指令変化から位置変化まで　${a.coarse.first_change.estimated?'約':''}${a.coarse.first_change.elapsed_ms.toFixed(2)} ms ／ ${a.coarse.first_change.delta_pulse} pulse（継続回転は別判定）</p>`:''}
-        ${a.ladder?.length?`<p>昇速計画（rpm）　${a.ladder.map((n,i)=>`<strong>${a.speed_trials.some(t=>t.target_pps===n.pps&&t.confirmed)?'✓ ':a.active&&a.conditions?.rate===n.pps?'▶ ':''}${n.rpm.toFixed(5)}</strong>`).join(' → ')}</p>`:''}
+        ${a.ladder?.length?`<p>${a.upper_first?"定速計画・上端から":"昇速計画"}（rpm）　${a.ladder.map((n,i)=>`<strong>${a.speed_trials.some(t=>t.target_pps===n.pps&&t.confirmed)?'✓ ':a.active&&a.conditions?.rate===n.pps?'▶ ':''}${n.rpm.toFixed(5)}</strong>`).join(' → ')}</p>`:''}
         ${h.series?.recipe==='speed'&&rpm?`<p>速度指令 ${rpm} rpm ／ 同一速度で ${h.series.index%2+1} 走目</p>`:''}
         ${a.coarse?.speed_trip?`<p>02Bで観測した瞬時速度 ${a.coarse.speed_trip.raw_rpm.toFixed(5)} rpm ／ 監視上限 ${a.coarse.speed_trip.limit_rpm.toFixed(5)} rpm。瞬時値から設備の許容速度は決定できません。</p>`:''}
-        ${a.ladder?.length&&a.speed_ceiling_rpm!=null?`<p>昇速の探索目標上限　${a.speed_ceiling_rpm.toFixed(5)} rpm ／ モーターの限界速度は未確定</p>`:''}
+        ${a.ladder?.length&&a.speed_ceiling_rpm!=null?`<p>定速試験の探索上限　${a.speed_ceiling_rpm.toFixed(5)} rpm ／ モーターの限界速度は未確定</p>`:''}
         ${a.speed_guard?`<p><strong>位置の追従偏差が監視範囲を超えました。</strong> この走行の目標 ${a.speed_guard.target_pps} pulse/s ／ 初発の指令位置 − 実位置 ${a.speed_guard.tracking_error_pulse} pulse。途中停止のため、この速度での安定性は未判定です。</p>`:''}
         ${a.tracking_loss?`<p><strong>追従不足を検出</strong>　指令 ${a.tracking_loss.target_rpm.toFixed(5)} rpm ／ 実測 ${a.tracking_loss.measured_rpm.toFixed(5)} rpm（${a.tracking_loss.deviation_pct.toFixed(1)}%）<br>直前に2走確認した指令　${a.tracking_loss.last_stable_target_rpm?.toFixed(5)??'未確認'} ${a.tracking_loss.last_stable_target_rpm!=null?'rpm':''}</p>`:''}
-        ${a.speed_trials?.length?`<details open><summary>昇速の実測判定 ／ 安定速度探索での最大位置変化 ${a.stable_increment} pulse/周期</summary>
+        ${a.speed_trials?.length?`<details open><summary>定速試験の実測判定 ／ 最大位置変化 ${a.stable_increment} pulse/周期</summary>
         <table><thead><tr><th>指令<br>pulse/s</th><th>位置差からの速度<br>pulse/s</th><th>指令との差</th><th>606Chピーク<br>pulse/s</th><th>観測 / 必要<br>秒</th><th>2走確認</th></tr></thead>
         <tbody>${a.speed_trials.map(t=>`<tr><td>${t.target_pps}</td><td>${t.measured_pps.toFixed(3)}</td><td>${(Math.abs(t.deviation_pct)<0.05?0:t.deviation_pct).toFixed(1)}%</td><td>${t.peak_pps}</td><td>${t.observation_s.toFixed(3)} / ${t.required_s.toFixed(3)}</td><td>${t.confirmed?'確認済み':'未確定'}</td></tr>`).join('')}</tbody></table></details>`:''}
         ${limited||a.speed_only&&a.step<10?'':`<p><strong>確認済み最高安定回転数　${a.best_speed?a.best_speed.measured_rpm.toFixed(5)+' rpm':'未確定'}</strong>

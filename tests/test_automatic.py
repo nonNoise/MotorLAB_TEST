@@ -915,6 +915,7 @@ def test_one_turn_auto(rig):
     plan=b.r.auto_offer
     assert plan["probe_steps"]==[10000,5000,2500,1250,625,312,156,78,39,19,9,6,3,5]
     assert plan["motion"]["budget"]>20000
+    assert plan["upper_first"] and plan["sweep"]["top"]==29
     args=dict(auto_token=plan["token"],fixture_confirmed=True,limits_confirmed=True,
               feedback_confirmed=True,sweep_confirmed=True)
     with pytest.raises(Conflict,match="1回転"):
@@ -933,6 +934,11 @@ def test_one_turn_auto(rig):
         return json.loads((b.r.root/run/"result.json").read_text(encoding="utf8"))
     assert result("02 現在位置保持")["effective_limits"]["max_velocity_pps"]==12
     first=result("02B 粗チェック")
+    rates=[29,28,19,13,9,6,4,3]
+    assert [x["target_pps"] for x in batch.adaptive.speed_trials]==[n for n in rates for _ in range(2)]
+    assert batch.adaptive.best_speed["target_pps"]==29
+    assert batch.history[3]["label"]=="02B 最高安定速度探索（上端から）"
+    assert batch.history[3+2*len(rates)]["conditions"]["amplitude"]==5000
     assert first["target_count"]==32000 and first["signal"]["rise"]==15000
     assert first["signal"]["amplitude"]==10000 and first["signal"]["accel"]==60000
     assert first["effective_limits"]["max_travel_pulses"]==10006

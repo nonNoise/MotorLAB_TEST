@@ -228,6 +228,10 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, character
             return dict(plan,motion=None,reason=str(exc))
     if sweep:
         plan.update(sweep=sweep,speed_ceiling_rpm=sweep["top"]*60/rev)
+        # The first ramp must not ask for a faster command than the
+        # one-turn trajectory or exceed the existing approved sweep.
+        if turn and sweep["top"]*plan["turn_rise_ms"]<=1500*rev:
+            plan["upper_first"]=True
     return plan
 
 
@@ -255,6 +259,8 @@ class Batch:
             keys=("start","stable","speed","accel")
             self.pre_queue=[c for c in self.queue if c["key"] in keys]
             self.queue=[c for c in self.queue if c["key"] not in keys]
+            if plan.get("upper_first"):
+                self.pre_queue.sort(key=lambda c:c["key"]!="speed")
         else:
             self.pre_queue=[]
         self.route=[1,2,3]+[test["number"] for test in self.queue]
@@ -298,7 +304,11 @@ class Batch:
         if self.step==2 and self.preliminary and (self.probing or self.probe_results):
             nxt=("02B 移動応答の再確認" if self.probing and self.main_amplitude is None else
                  "02B "+self.pre_queue[0]["name"] if self.pre_queue else "03 微小移動")
-        if self.next_probe:
+        if self.next_probe and self.probing and len(self.probe_results)==1 and self.plan.get("upper_first"):
+            nxt="02B 最高安定速度探索（上端から）"
+        elif self.next_probe and not self.probing and self.conditions and self.conditions.get("rate"):
+            nxt="02B 速度探索後、移動量を半減"
+        elif self.next_probe:
             nxt=f"02B 最小動作探索 +{self.next_probe} pulse"
         if self.turn_phase:
             nxt="00 再スキャン"
@@ -317,6 +327,7 @@ class Batch:
                     best_speed=self.adaptive.best_speed,speed_end=self.adaptive.speed_end,
                     speed_trials=[t.copy() for t in self.adaptive.speed_trials],
                     stable_increment=self.adaptive.stable_increment,
+                    upper_first=self.plan.get("upper_first",False),
                     speed_ceiling_rpm=self.plan.get("speed_ceiling_rpm"),
                     motor_velocity=self.plan["motor_velocity"],
                     tracking_loss=self.adaptive.tracking_loss,speed_guard=self.speed_guard,motor_max_rpm=None,
@@ -496,6 +507,15 @@ class Batch:
         elif self.probing:
             if not self.coarse or self.coarse["run_id"]!=h.run_id:
                 raise Conflict("粗チェック結果不一致")
+            if self.next_probe and len(self.probe_results)==1 and self.plan.get("upper_first"):
+                if not self.coarse["passed"] or not self.pre_queue or self.pre_queue[0]["key"]!="speed":
+                    raise Conflict("1回転確認または速度探索の計画が不完全です。")
+                # Use the ordinary signal profile for all velocity tests.
+                h.profile=dict(h.profile,**{k:p[k] for k in (*LIMIT_KEYS,"move_pulses","max_acceleration_pps2")})
+                h.profile.pop("turn_rise_ms",None)
+                h.suggestions=suggested_conditions(h)
+                self.probing=False
+                return self.next_recipe(r,h,device,p)
             if self.next_probe:
                 target=self.next_probe
                 self.next_probe=None
@@ -536,6 +556,17 @@ class Batch:
                         h.run_id=None
                         h.rows=[]
                         return self.start(r)
+                if s.get("upper_first"):
+                    if not self.adaptive.best_speed or not self.next_probe:
+                        raise Conflict("上端の再現確認または後続の移動計画がありません。")
+                    self.restore_profile(h)
+                    target=self.next_probe
+                    self.next_probe=None
+                    self.probing=True
+                    self.label=f"02B 最小動作探索 +{target} pulse"
+                    self.adaptive.reason="定速探索を終了。1回転の半分から移動量を縮小"
+                    self.prepare_move(h,p,device,target)
+                    return self.start(r)
             return self.next_recipe(r,h,device,p)
         self.start(r)
 
@@ -575,7 +606,8 @@ class Batch:
                 self.skipped.append(name+(" ／ 承認範囲内で条件を生成できません" if c["supported"] else " ／ 非対応"))
                 continue
             try:
-                cfg=self.adaptive.conditions(h,c)
+                upper_first=key=="speed" and self.preliminary and self.plan.get("upper_first")
+                cfg=self.adaptive.conditions(h,c,upper_first=upper_first)
                 if key=="speed" and self.adaptive.sweep:
                     sweep=self.adaptive.sweep
                     if (not self.approval["sweep_confirmed"] or
@@ -593,6 +625,11 @@ class Batch:
                     for trial in h.series["plans"]:
                         self.adaptive.tune_start(h,trial)
                 self.adaptive.tune(h)
+                if upper_first:
+                    h.series["upper_first"]=True
+                    h.series["plans"].reverse()
+                    cfg["points"]=list(reversed(cfg["points"]))
+                    name="02B 最高安定速度探索（上端から）"
                 if self.preliminary and key in ("start","stable"):
                     s=h.series
                     s["descending"]=True

@@ -172,3 +172,37 @@
 .results-tests li small{display:block;color:#5f7268;font-size:11px;line-height:1.5;margin-top:2px}
 .results-tests .st-failed b{background:#fbf1de;color:#93611f}
 .results-tests ul{grid-template-columns:repeat(auto-fill,minmax(420px,1fr))}
+/* 14 結果: print / save as PDF (A4 portrait) */
+.print-only{display:none}
+@media print{
+  @page{size:A4 portrait;margin:12mm 11mm}
+  html,body{background:#fff!important}
+  body{display:block!important;font-size:10.5px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .sidebar,.topbar,.page-heading,.demo-notice,#stream-status,#error,#setup-card,#page-navigation,#phase-list,
+  #report-summary,#summary-actions,.content-grid,#auto-archive,.page-footer,
+  .results-head .downloads,.results-wave,.auto-history,#hardware-pending .tiny{display:none!important}
+  .workspace{margin-left:0!important}
+  main,.main,.app,.shell{margin:0!important;padding:0!important;max-width:none!important;width:auto!important}
+  #hardware-pending{display:block!important;border:0!important;padding:0!important;margin:0!important;box-shadow:none!important;background:none!important}
+  .print-only{display:flex}
+  .print-head{justify-content:space-between;border-bottom:1.5px solid #17634f;padding-bottom:5px;margin-bottom:10px;font-size:10px;color:#333}
+  .print-head b{font-size:13px;color:#17634f}
+  .panel{box-shadow:none!important;border:1px solid #d6ddd9!important;break-inside:avoid;page-break-inside:avoid;margin:0 0 8px!important;padding:10px 12px!important}
+  .results-head{display:grid!important;grid-template-columns:120px 1fr!important;gap:12px!important}
+  .results-metrics{display:grid!important;grid-template-columns:repeat(4,1fr)!important;gap:6px!important;margin-bottom:8px!important;break-inside:avoid}
+  .results-metrics .metric{padding:6px 8px!important;border:1px solid #d6ddd9;min-height:0!important}
+  .results-metrics .metric-value{margin:4px 0 0!important}
+  .results-tests li small{font-size:9px}
+  .results-metrics .metric-value{font-size:16px!important}
+  .results-tests ul{grid-template-columns:1fr 1fr!important;gap:3px 12px!important}
+  .results-tests li{break-inside:avoid;padding:2px 0!important}
+  .auto-plots{break-inside:auto!important;page-break-inside:auto!important;break-before:page}
+  .plot-grid{display:grid!important;grid-template-columns:1fr 1fr!important;gap:8px!important}
+  .plot-card{break-inside:avoid;page-break-inside:avoid;border:1px solid #e1e6e3;padding:4px!important}
+  .plot-card h4{margin:0 0 2px!important;font-size:11px}
+  .plot-box{min-height:0!important;height:auto!important}
+  .auto-results{break-before:page;break-inside:auto!important;page-break-inside:auto!important}
+  .model-table{font-size:9.5px}
+  .model-table tr{break-inside:avoid}
+  a{color:inherit;text-decoration:none}
+}

@@ -38,6 +38,18 @@ function fixture(){
   $('fixture-diagram').innerHTML=`<svg viewBox="0 0 300 145" role="img" aria-label="${fixtureNames[f]}の概念図"><defs><pattern id="grid" width="15" height="15" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".6" fill="#d9e3d8"/></pattern></defs><rect width="300" height="145" rx="5" fill="#f8faf6"/><rect width="300" height="145" fill="url(#grid)"/><path d="M107 106h86l10 16H97Z" fill="#d7e1d5"/><rect x="123" y="45" width="54" height="61" rx="8" fill="#c5d1c1" stroke="#97ac98"/><circle cx="150" cy="70" r="25" fill="#edf2e9" stroke="#9fb49d"/>${load?'<rect x="49" y="62" width="202" height="16" rx="6" fill="#bccab7" stroke="#8ea68a"/>':''}<circle cx="150" cy="70" r="11" fill="#4b7160"/><circle cx="150" cy="70" r="4" fill="#d9e5d1"/>${load?'<circle cx="226" cy="70" r="17" fill="#e6c48d" stroke="#bf9c62"/><circle cx="226" cy="70" r="3" fill="#8c754e"/>':''}${left?'<circle cx="74" cy="70" r="17" fill="#e6c48d" stroke="#bf9c62"/><circle cx="74" cy="70" r="3" fill="#8c754e"/>':''}${load?`<path d="M150 30h76m-76-4v8m76-8v8" stroke="#89a17e"/><text x="188" y="22" text-anchor="middle" font-size="10" fill="#6a8060">${state.config.radius_mm} mm</text>`:''}<text x="150" y="138" text-anchor="middle" font-size="9" fill="#8a9b85">水平軸・正面図 / 寸法は概念表示</text></svg>`;
   $('fixture-caption').innerHTML=`<strong>${fixtureNames[f]}</strong><br>${load?`${left?'左右各':'右側'} ${state.config.mass_g} g / 半径 ${state.config.radius_mm} mm`:'回転アーム・追加おもりなし'}<br>実物の適合性・固定状態は別途確認が必要です。`;
 }
+// 14: print or save as PDF through the browser. Plotly charts keep their
+// on-screen pixel size, so size them for an A4 page (two per row) first.
+function printResults(){
+  const boxes=[...document.querySelectorAll('#result-plots .plot-box')].filter(b=>b.data);
+  const fit=(w,h)=>boxes.forEach(b=>Plotly.relayout(b,w?{width:w,height:h}:{width:null,height:null,autosize:true}));
+  document.body.classList.add('printing-results');
+  fit(330,230);
+  const done=()=>{document.body.classList.remove('printing-results');fit();window.removeEventListener('afterprint',done);};
+  window.addEventListener('afterprint',done);
+  setTimeout(()=>window.print(),300);
+}
+
 // A saved batch (results/AUTO-*/summary.json) shown as its 14 page.
 let savedResult=null;
 function viewState(){
@@ -550,16 +562,21 @@ function renderHardware(s){
         const verdict=vr==null?['未検証','—','none']:vr<thr?[`目安 ${thr} 未満・参考値`,vr.toFixed(3),'warn']:vr>=.95?['良い',vr.toFixed(3),'ok']:['おおむね合う',vr.toFixed(3),'ok'];
         const mark={done:'✓',failed:'△',skipped:'–',interrupted:'■'};
         const keys=['comm','hold',...a.tests];
-        panel.innerHTML=`<section class="panel results-head">
+        const when=a.finished_at||a.saved_at||new Date().toISOString();
+        const device=(h&&h.names&&h.names.length)?h.names.join('・'):'';
+        panel.innerHTML=`<header class="print-only print-head"><div><b>MotorLab 計測結果</b>（14 結果）</div>
+          <div>${esc(String(when).replace('T',' ').slice(0,19))}${device?' ／ '+esc(device):''} ／ ${esc(a.id)}</div></header>
+        <section class="panel results-head">
           <div class="results-verdict ${verdict[2]}"><span>モデル一致度 R²</span><strong>${verdict[1]}</strong><small>${verdict[0]}</small></div>
           <div class="results-summary">
             ${failed?'<div class="auto-failure" role="alert">'+esc([a.failure_class,a.message].filter(Boolean).join(" ／ "))+'</div>':'<h2>'+esc(a.message)+'</h2>'}
             <p class="results-tf">${esc(item('transfer_function').value||'同定モデルなし')}</p>
-            <p>細かさ ${esc(a.level||'')} ／ 最低 ${rpm(a.min_rpm_pps)} ／ 最高 ${rpm(a.max_rpm_pps)} ／ 走行 ${a.batch_runs} 本${a.failures.length?' ／ 不合格・中断 '+a.failures.length+' 件':''}</p>
+            <p>細かさ ${esc(a.level||'')} ／ 最低 ${rpm(a.min_rpm_pps)} ／ 最高 ${rpm(a.max_rpm_pps)} ／ 走行 ${a.batch_runs} 本${a.failures.length?' ／ アラーム・注意の走行 '+a.failures.length+' 件':''}</p>
             <p id="drive-status"></p>
           </div>
           <div class="downloads">
             ${a.saved?'<button class="button secondary" id="results-close">× 閉じる（現在の画面へ）</button>':''}
+            <button class="button secondary" id="results-print">印刷・PDF保存 ⎙</button>
             <a class="button primary" href="/api/runs/${a.id}/motor_model.json" download="motor_model_${a.id}.json">モデルJSON（制御設計用）↓</a>
             <a class="button secondary" href="/api/runs/${a.id}/System_Model.json" download="System_Model_${a.id}.json">System_Model.json ↓</a>
             <a class="button secondary" href="/api/runs/${a.id}/plots.json" download="plots_${a.id}.json">グラフデータ ↓</a>
@@ -584,6 +601,7 @@ function renderHardware(s){
       }
       if(!a.active)drawResultPlots(a.id);
       if(a.saved)$('results-close').onclick=closeSavedResult;
+      if(!a.active)$('results-print').onclick=printResults;
       if(!running&&h.run_id&&h.count&&!h.save_error)showSavedWave(h.run_id);
       else if(!running)$('hw-plot').textContent='記録波形はありません';
       if(a.active){

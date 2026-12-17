@@ -576,7 +576,8 @@ function renderHardware(s){
           </div>
           <div class="downloads">
             ${a.saved?'<button class="button secondary" id="results-close">× 閉じる（現在の画面へ）</button>':''}
-            <button class="button secondary" id="results-print">印刷・PDF保存 ⎙</button>
+            <a class="button secondary" href="/api/runs/${a.id}/results.pdf" download="MotorLab_${a.id}.pdf">PDF（グラフ付き）↓</a>
+            <button class="button secondary" id="results-print">印刷 ⎙</button>
             <a class="button primary" href="/api/runs/${a.id}/motor_model.json" download="motor_model_${a.id}.json">モデルJSON（制御設計用）↓</a>
             <a class="button secondary" href="/api/runs/${a.id}/System_Model.json" download="System_Model_${a.id}.json">System_Model.json ↓</a>
             <a class="button secondary" href="/api/runs/${a.id}/plots.json" download="plots_${a.id}.json">グラフデータ ↓</a>

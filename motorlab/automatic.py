@@ -126,6 +126,19 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, character
     return plan
 
 
+
+def write_results_pdf(folder):
+    """results.pdf: the 14 page with its graphs. A failure never stops the batch."""
+    from . import batch_pdf
+    tmp = folder / "results.pdf.tmp"
+    try:
+        batch_pdf.render(folder, tmp)
+        tmp.replace(folder / "results.pdf")
+        return True
+    except Exception:  # noqa: BLE001 - the PDF is a convenience copy of saved data
+        tmp.unlink(missing_ok=True)
+        return False
+
 class Batch:
     def __init__(self, r, plan):
         self.id = "AUTO-" + uuid.uuid4().hex
@@ -218,6 +231,7 @@ class Batch:
                     plots = dict(error=str(exc))
                 write_json(folder / "plots.json", plots)
             batch_report.finish(r.root, folder, data)
+            write_results_pdf(folder)
             archive = asset_folder(r.root, r.hw.ref) / "automatic"
             archive.mkdir(exist_ok=True)
             write_json(archive / (self.id + ".json"), data)

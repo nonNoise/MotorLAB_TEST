@@ -232,6 +232,23 @@ def scan_file(scan_id: str):
     raise HTTPException(404)
 
 
+@app.get("/api/runs/{run_id}/results.pdf")
+def results_pdf(run_id: str):
+    """14 結果 as a PDF with graphs; built on request for batches saved before it existed."""
+    if not re.fullmatch(r"AUTO-[0-9a-f]{32}", run_id):
+        raise HTTPException(404)
+    folder = runner.root / run_id
+    if not (folder / "summary.json").is_file():
+        raise HTTPException(404)
+    pdf = folder / "results.pdf"
+    if not pdf.is_file() or pdf.stat().st_mtime < max((folder / f).stat().st_mtime for f in ("summary.json", "plots.json")
+                                                      if (folder / f).is_file()):
+        from .automatic import write_results_pdf
+        if not write_results_pdf(folder):
+            raise HTTPException(500, "PDFを作成できませんでした。")
+    return FileResponse(pdf, media_type="application/pdf", filename=f"MotorLab_{run_id}.pdf")
+
+
 @app.get("/api/runs/{run_id}/{filename}")
 def saved(run_id: str, filename: str):
     if re.fullmatch(r"AUTO-[0-9a-f]{32}",run_id) and filename in (

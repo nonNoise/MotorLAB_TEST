@@ -223,6 +223,25 @@ def test_results_are_kept_when_the_model_misses_the_guide(rig, monkeypatch):
     assert "モデル一致度" in html and "参考値" in html and briefs["scale"].split(" ")[0] in html
 
 
+def test_results_pdf_has_graphs(rig, monkeypatch):
+    from motorlab import server, batch_pdf
+    b = rig
+    b.start(level="coarse")
+    batch = b.run()
+    folder = b.r.root / batch.id
+    pdf = (folder / "results.pdf").read_bytes()
+    assert pdf.startswith(b"%PDF") and len(pdf) > 20000
+    plots = json.loads((folder / "plots.json").read_text(encoding="utf8"))
+    titles = [d.contents[1].text for d in batch_pdf.charts(plots)]
+    assert any(t.startswith("09") for t in titles) and any(t.startswith("12") for t in titles)
+    assert any(t.startswith("10 周波数応答・ゲイン") for t in titles)
+    # batches saved before the PDF existed get one on request
+    (folder / "results.pdf").unlink()
+    monkeypatch.setattr(server.runner, "root", b.r.root)
+    resp = server.results_pdf(batch.id)
+    assert resp.media_type == "application/pdf" and (folder / "results.pdf").is_file()
+
+
 def test_selected_tests_and_rpm_range(rig):
     b = rig
     b.act("discover", characterize=True, feedback_rpm="600", min_rpm="10")

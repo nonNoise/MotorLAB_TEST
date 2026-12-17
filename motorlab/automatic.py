@@ -137,6 +137,7 @@ class Batch:
         self.object_dictionary = inv[0].get("object_dictionary")
         self.active = True
         self.cancelled = False
+        self.waiting_for_screen = False
         self.completed = False
         self.termination = None
         self.failure_class = None
@@ -187,6 +188,7 @@ class Batch:
                     level=sequence.LEVELS[self.plan.get("level") or sequence.DEFAULT_LEVEL]["label"],
                     pulses_per_rev=(self.plan.get("motion") or {}).get("pulses_per_rev"),
                     **self._run_progress(),
+                    waiting_for_screen=self.waiting_for_screen,
                     system_model=self.system_model())
 
     def system_model(self):
@@ -302,8 +304,12 @@ class Batch:
                 self.save(r)
                 self.due = time.monotonic() + .4
             elif time.monotonic() - r.last_seen > hardware.AUTO_LINK_TIMEOUT_S:
-                self.finish(r, "画面の通信断により中断", True)
+                self.finish(r, f"画面の通信断（{hardware.AUTO_LINK_TIMEOUT_S} 秒以上）により中断", True)
+            elif time.monotonic() - r.last_seen > hardware.AUTO_LINK_WAIT_S:
+                # Do not start motion while the screen is silent; wait for it.
+                self.waiting_for_screen = True
             elif time.monotonic() >= self.due:
+                self.waiting_for_screen = False
                 self.advance(r)
         except (Conflict, OSError, ValueError, KeyError, TypeError, IndexError, ZeroDivisionError) as exc:
             if h.process:

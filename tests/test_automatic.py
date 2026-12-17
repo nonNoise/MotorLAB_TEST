@@ -292,6 +292,36 @@ def test_long_screen_dropout_names_the_cause(rig, monkeypatch):
     assert not batch.completed and "画面との通信断" in batch.message
 
 
+def test_auto_waits_for_the_screen_instead_of_failing(rig):
+    b = rig
+    b.start(tests=["scale", "step"], level="coarse")
+    while not (len(b.r.automatic.records.get("scale", [])) == 2 and not b.r.hw.process):
+        b.tick()
+    # Screen silent for 10 s between runs: nothing is launched, nothing fails.
+    n = len(b.calls)
+    b.r.automatic.due = 0
+    b.r.last_seen = time.monotonic() - 10
+    b.r.tick()
+    assert len(b.calls) == n and b.r.automatic.view()["waiting_for_screen"]
+    batch = b.run()
+    assert batch.completed and not batch.failures, batch.failures
+
+
+def test_cancelled_start_does_not_block_later_runs(rig):
+    b = rig
+    b.start(tests=["scale", "step"], level="coarse")
+    while not (b.r.automatic.key == "scale" and not b.r.hw.process and b.r.automatic.records.get("scale")):
+        b.tick()
+    h = b.r.hw
+    b.r.last_seen = time.monotonic() - 31
+    with pytest.raises(Conflict, match="操作画面の応答"):
+        h.start(b.r)
+    assert not h.blocked and not h.info()["problem"]
+    b.r.last_seen = time.monotonic()
+    batch = b.run()
+    assert batch.completed and not batch.failures
+
+
 def test_stop_button_ends_the_batch(rig):
     b = rig
     b.start(tests=["sweep"])

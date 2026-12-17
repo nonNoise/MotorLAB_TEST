@@ -135,6 +135,9 @@ RUN_ALLOWANCE_S = 45
 # AUTO keeps running through short screen dropouts (background tab, sleep,
 # WebSocket reconnect). Other modes stop after 1 s.
 AUTO_LINK_TIMEOUT_S = 30
+# AUTO does not launch the next run while the screen has been silent this long;
+# it waits for the screen instead (and gives up at AUTO_LINK_TIMEOUT_S).
+AUTO_LINK_WAIT_S = 3
 
 
 def link_timeout(r):
@@ -373,6 +376,10 @@ class Hardware:
             args.append(self.target_count)
         if self.info()["problem"] or self.kind>self.passed+1:
             raise Conflict("先行試験・設定を確認してください。")
+        # Checked before anything is created: a start cancelled here never ran,
+        # so it must not mark the axis as stop-unconfirmed (blocked).
+        if getattr(r,"automatic",None) and time.monotonic()-r.last_seen>link_timeout(r):
+            raise Conflict("操作画面の応答がないため開始を取り消しました。")
         check = probe_igh()
         if self.ref and self.ref["template_sha256"]!=fingerprint(self.model):
             raise Conflict("機種モデルが変わりました。再起動して再確認してください。")
@@ -434,8 +441,6 @@ class Hardware:
                 options["signal_plan"]=self.signal
             if getattr(r,"automatic",None):
                 options["automatic"]=True
-            if getattr(r,"automatic",None) and time.monotonic()-r.last_seen>link_timeout(r):
-                raise Conflict("操作画面の応答がないため開始を取り消しました。")
             self.process = Engine(r.session_id,self.run_id,args,**options)
         except Conflict as exc:
             rejected=isinstance(exc,StartRejected)

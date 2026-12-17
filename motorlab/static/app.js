@@ -179,6 +179,7 @@ function requestDraw(){
     finally{drawing=false;}
   });
 }
+let lastReconnect=0;
 function connectLive(){
   const ws=socket=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/api/live');
   lastFrame=performance.now();
@@ -225,10 +226,19 @@ function connectLive(){
     if(socket!==ws)return;
     online=false;renderKey='';render();
     $('stream-status').textContent='通信切断 · 再接続中';
-    reconnects++;setTimeout(connectLive,250);
+    reconnects++;
+    // Hidden tabs throttle timers (up to a minute), which AUTO would read as
+    // the screen being gone: reconnect at once there.
+    const now=performance.now(),quick=now-lastReconnect<1000;lastReconnect=now;
+    if(document.hidden&&!quick)connectLive();else setTimeout(connectLive,250);
   };
 }
-setInterval(()=>{if(socket&&performance.now()-lastFrame>1400&&socket.readyState===WebSocket.OPEN)socket.close();},300);
+// Close a silent socket; in a hidden tab only after 10 s, so a slow server
+// step does not cost a reconnect that the browser may delay.
+setInterval(()=>{if(socket&&performance.now()-lastFrame>(document.hidden?10000:1400)&&socket.readyState===WebSocket.OPEN)socket.close();},300);
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden&&socket&&socket.readyState===WebSocket.CLOSED)connectLive();
+});
 connectLive();
 function scanTable(r){
   const objects=Object.entries(r.details?.sdo_objects||{});

@@ -25,7 +25,10 @@ WN0, ZETA0, DELAY = 2 * math.pi * 40, .7, .002
 KP = J0 * WN0 ** 2
 KD = 2 * ZETA0 * math.sqrt(KP * J0)
 REV, ENC = 10000, 4000
-SPEED = 10                    # runs play back this many times faster than real time
+# Same pace as the machine: each run waits the engine start (PREOP -> OP,
+# enable; sequence.RUN_OVERHEAD_S) and then plays back in real time, so the
+# demo takes as long as the estimate on the start panel. Tests raise SPEED.
+SPEED = 1
 DEVICE = dict(master=0, position=0, name="TLC57-E（デモ・模擬軸）", vendor_id=hex(IDENTITY["vendor_id"]),
               product_code=hex(IDENTITY["product_code"]), revision=hex(IDENTITY["revision"]), serial="1",
               flag="+", state="PREOP", dc=True)
@@ -89,6 +92,12 @@ class Engine:
         yq = np.rint(np.rint(y / q) * q)
         v = np.gradient(y) * 1000
         base = self.sim.position
+        ready = time.monotonic() + sequence.RUN_OVERHEAD_S / SPEED
+        while time.monotonic() < ready:
+            if self.stopped:
+                self.code = 10
+                return
+            time.sleep(min(.05, max(0., ready - time.monotonic())))
         start = time.monotonic()
         for i in range(self.total):
             if self.stopped:
@@ -97,7 +106,7 @@ class Engine:
             sw = 39 if self.kind else 0x231
             rows.append((i, i * 1000000, base + int(x[i]), base + int(yq[i]), int(round(v[i])) if self.kind else 0,
                          sw, 8, 0, 3, 5))
-            if i % 200 == 199:  # play back at SPEED x real time
+            if i % 50 == 49:  # play back at SPEED x real time
                 lag = start + (i + 1) / 1000 / SPEED - time.monotonic()
                 if lag > 0:
                     time.sleep(lag)

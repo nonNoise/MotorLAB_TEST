@@ -56,6 +56,7 @@
             <label>取付半径（回転中心から）<input id="load-radius" type="text" inputmode="decimal" pattern="[0-9]{1,6}([.][0-9]{1,4})?" autocomplete="off" required> mm</label>
           </div>
           <p class="tiny" id="load-note">デモと同じ順に、無負荷 → 左右対称おもり → 片側おもり で01〜13を計測します。おもりの付け替えはバッチの間に行います。</p>
+          <div id="load-flow"></div><div id="load-figure"></div>
         </div>
         <details id="test-select" open><summary>実施する試験 <span id="test-count"></span></summary>
           <p class="tiny">01 通信・02 保持は常に実施します。11 同定は09・10のデータを使い、12 検証は同定モデルが必要です。 <button type="button" id="tests-all" class="button quiet">全部</button><button type="button" id="tests-none" class="button quiet">なし</button></p>

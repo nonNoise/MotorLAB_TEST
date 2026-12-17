@@ -33,10 +33,37 @@ function setupCopy(){
     ['今回の試験条件を確認してください',`「${state.test.name}」、指令値 ${state.config.target} ${state.test.unit}、計測時間 ${state.config.duration_s} s。条件変更が必要な場合は下の設定を適用してください。すべてのOKが解除されます。`]
   ][state.acknowledgements.length];
 }
+// The demo's fixture drawing: none / symmetric (one weight each side) / single.
+let diagramCount=0;
+function loadDiagram(f,mass,radius){
+  const load=f!=='none',left=f==='symmetric',g='grid'+(++diagramCount),r=radius||'r';
+  return `<svg viewBox="0 0 300 145" role="img" aria-label="${fixtureNames[f]}の概念図"><defs><pattern id="${g}" width="15" height="15" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".6" fill="#d9e3d8"/></pattern></defs><rect width="300" height="145" rx="5" fill="#f8faf6"/><rect width="300" height="145" fill="url(#${g})"/><path d="M107 106h86l10 16H97Z" fill="#d7e1d5"/><rect x="123" y="45" width="54" height="61" rx="8" fill="#c5d1c1" stroke="#97ac98"/><circle cx="150" cy="70" r="25" fill="#edf2e9" stroke="#9fb49d"/>${load?'<rect x="49" y="62" width="202" height="16" rx="6" fill="#bccab7" stroke="#8ea68a"/>':''}<circle cx="150" cy="70" r="11" fill="#4b7160"/><circle cx="150" cy="70" r="4" fill="#d9e5d1"/>${load?'<circle cx="226" cy="70" r="17" fill="#e6c48d" stroke="#bf9c62"/><circle cx="226" cy="70" r="3" fill="#8c754e"/>':''}${left?'<circle cx="74" cy="70" r="17" fill="#e6c48d" stroke="#bf9c62"/><circle cx="74" cy="70" r="3" fill="#8c754e"/>':''}${load?`<path d="M150 30h76m-76-4v8m76-8v8" stroke="#89a17e"/><text x="188" y="22" text-anchor="middle" font-size="10" fill="#6a8060">${esc(String(r))} mm</text>`:''}${load&&mass?`<text x="226" y="104" text-anchor="middle" font-size="10" fill="#8c754e">${esc(String(mass))} g</text>`:''}${left&&mass?`<text x="74" y="104" text-anchor="middle" font-size="10" fill="#8c754e">${esc(String(mass))} g</text>`:''}<text x="150" y="138" text-anchor="middle" font-size="9" fill="#8a9b85">水平軸・正面図 / 寸法は概念表示</text></svg>`;
+}
 function fixture(){
   const f=state.test.fixture,load=f!=='none',left=f==='symmetric';
-  $('fixture-diagram').innerHTML=`<svg viewBox="0 0 300 145" role="img" aria-label="${fixtureNames[f]}の概念図"><defs><pattern id="grid" width="15" height="15" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".6" fill="#d9e3d8"/></pattern></defs><rect width="300" height="145" rx="5" fill="#f8faf6"/><rect width="300" height="145" fill="url(#grid)"/><path d="M107 106h86l10 16H97Z" fill="#d7e1d5"/><rect x="123" y="45" width="54" height="61" rx="8" fill="#c5d1c1" stroke="#97ac98"/><circle cx="150" cy="70" r="25" fill="#edf2e9" stroke="#9fb49d"/>${load?'<rect x="49" y="62" width="202" height="16" rx="6" fill="#bccab7" stroke="#8ea68a"/>':''}<circle cx="150" cy="70" r="11" fill="#4b7160"/><circle cx="150" cy="70" r="4" fill="#d9e5d1"/>${load?'<circle cx="226" cy="70" r="17" fill="#e6c48d" stroke="#bf9c62"/><circle cx="226" cy="70" r="3" fill="#8c754e"/>':''}${left?'<circle cx="74" cy="70" r="17" fill="#e6c48d" stroke="#bf9c62"/><circle cx="74" cy="70" r="3" fill="#8c754e"/>':''}${load?`<path d="M150 30h76m-76-4v8m76-8v8" stroke="#89a17e"/><text x="188" y="22" text-anchor="middle" font-size="10" fill="#6a8060">${state.config.radius_mm} mm</text>`:''}<text x="150" y="138" text-anchor="middle" font-size="9" fill="#8a9b85">水平軸・正面図 / 寸法は概念表示</text></svg>`;
+  $('fixture-diagram').innerHTML=loadDiagram(f,null,state.config.radius_mm);
   $('fixture-caption').innerHTML=`<strong>${fixtureNames[f]}</strong><br>${load?`${left?'左右各':'右側'} ${state.config.mass_g} g / 半径 ${state.config.radius_mm} mm`:'回転アーム・追加おもりなし'}<br>実物の適合性・固定状態は別途確認が必要です。`;
+}
+// 負荷試験の流れ: 無負荷 試験→結果, 左右対称 準備→試験→結果, 片側 準備→試験→結果.
+const LOAD_STAGES=[['none','無負荷',['試験','結果']],['symmetric','左右対称おもり',['準備・入力','試験','結果']],['single','片側おもり',['準備・入力','試験','結果']]];
+function savedLoad(kind){return JSON.parse(localStorage.getItem('motorlab-load-'+kind)||'null')||{};}
+// at: [kind, step name]; done: kinds with a saved result.
+function loadFlow(at,done=[]){
+  let n=0;
+  return '<ol class="load-flow">'+LOAD_STAGES.map(([kind,name,steps])=>{
+    const v=savedLoad(kind);
+    return `<li class="${at[0]===kind?'here':done.includes(kind)?'done':''}"><div class="load-flow-art">${loadDiagram(kind,v.mass,v.radius)}</div>
+      <b>${esc(name)}${done.includes(kind)?' ✓':''}</b><span class="load-flow-steps">${steps.map(x=>`<span class="${at[0]===kind&&at[1]===x?'now':''}">${++n} ${esc(x)}</span>`).join('<i>→</i>')}</span></li>`;
+  }).join('<li class="load-flow-arrow" aria-hidden="true">›</li>')+'</ol>';
+}
+// What to do before the weighted runs, with the drawing of this load.
+function loadPrep(kind,mass,radius){
+  const sym=kind==='symmetric';
+  return `<div class="load-prep"><div class="load-prep-art">${loadDiagram(kind,mass,radius)}</div><ol>
+    <li>モーターを止めます（計測終了後は停止しています）。</li>
+    <li>${sym?'左右に同じおもりを1個ずつ、回転中心から同じ距離':'片側だけにおもりを1個'}で取り付けます。${sym?'':'アームは水平で止めると重力トルクが最大になります。'}</li>
+    <li>${sym?'片側1個あたりの':'おもりの'}質量（g）と、回転中心からおもり中心までの半径（mm）を入力します${mass&&radius?`（今：${esc(String(mass))} g ／ ${esc(String(radius))} mm）`:''}。</li>
+    <li>00でスキャン → 「計測開始」。01〜13を全部行います。</li></ol></div>`;
 }
 // 14: the same drive under each load stage, and the next stage to run.
 function drawLoadComparison(id){
@@ -44,8 +71,9 @@ function drawLoadComparison(id){
   fetch('/api/runs/'+id+'/loads.json').then(r=>{if(!r.ok)throw Error(r.status);return r.json();}).then(c=>{
     if(box.dataset.batch!==id)return;
     const n=c.next;
-    const next=n?`<div class="next-load"><div><b>次：${esc(n.label)}</b><p>モーターを止めてから${n.kind==='symmetric'?'左右に同じおもり':'片側だけにおもり'}を取り付け、00でスキャンし直して計測を始めます（01〜13を全部実施）。</p></div>
-      <button class="button primary" id="next-load">${esc(n.label)}の計測へ ›</button></div>`
+    const v=n?savedLoad(n.kind):{};
+    const next=n?`<div class="next-load"><div><b>次：${esc(n.label)}の準備</b>${loadPrep(n.kind,v.mass,v.radius)}</div>
+      <button class="button primary" id="next-load">${esc(n.label)}の準備へ ›</button></div>`
       :'<p class="next-load done"><b>3つの負荷の計測がそろいました。</b></p>';
     const cell=v=>v==null?'—':v;
     const table=c.columns.length>1?`<div class="report-table-wrap"><table class="model-table load-table"><thead><tr><th>項目</th>${c.columns.map(x=>`<th>${esc(x.label)}${x.completed===false?'（中断）':''}</th>`).join('')}</tr></thead>
@@ -53,7 +81,9 @@ function drawLoadComparison(id){
       :'<p class="tiny">ほかの負荷の結果はまだありません。'+esc(c.missing.join('・'))+' を計測すると、ここに並べて比べます。</p>';
     const derived=c.derived.length?`<table class="model-table"><tbody>${c.derived.map(d=>`<tr><td>${esc(d.name)}</td><td>${cell(d.value)} <small>${esc(d.unit)}</small></td><td><small class="model-why">${esc(d.note)}</small></td></tr>`).join('')}</tbody></table>`:'';
     const file=`<p class="tiny"><a href="/api/runs/${id}/load_model.json" download="load_model_${id}.json">負荷モデルJSON（3段の結果・慣性の推定）↓</a></p>`;
-    box.innerHTML=`<h3>負荷による違い</h3>${next}${table}${derived}${file}`;
+    const here=c.columns.find(x=>x.id===id)?.kind||'none';
+    const flow=loadFlow([here,'結果'],c.columns.filter(x=>x.completed!==false).map(x=>x.kind));
+    box.innerHTML=`<h3>負荷による違い</h3>${flow}${next}${table}${derived}${file}`;
     if(n)$('next-load').onclick=()=>{
       localStorage.setItem('motorlab-next-load',n.kind);
       if(savedResult)closeSavedResult();
@@ -507,7 +537,15 @@ function showLoadInputs(){
   $('load-mass-label').textContent=kind==='symmetric'?'おもり質量（片側1個あたり）':'おもり質量';
   const saved=JSON.parse(localStorage.getItem('motorlab-load-'+kind)||'null');
   if(saved){$('load-mass').value=saved.mass;$('load-radius').value=saved.radius;}
+  drawLoadGuide();
 }
+function drawLoadGuide(){
+  const kind=document.querySelector('#load-select input:checked')?.value||'none';
+  $('load-flow').innerHTML=loadFlow([kind,kind==='none'?'試験':'準備・入力']);
+  $('load-figure').innerHTML=kind==='none'?`<div class="load-prep"><div class="load-prep-art">${loadDiagram('none')}</div><ol><li>アーム・おもりを外した無負荷で始めます。</li><li>「計測開始」で01〜13を全部行い、14 結果へ進みます。</li><li>結果を見たら、14 の「次：左右対称おもり」で準備に進みます。</li></ol></div>`
+    :loadPrep(kind,$('load-mass').value,$('load-radius').value);
+}
+['load-mass','load-radius'].forEach(id=>$(id).addEventListener('input',drawLoadGuide));
 function chooseLoad(kind){
   const input=document.querySelector(`#load-select input[value="${kind}"]`);
   if(input){input.checked=true;showLoadInputs();}

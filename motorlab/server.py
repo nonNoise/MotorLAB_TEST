@@ -300,6 +300,7 @@ def report_page(report_id: str | None = None):
 @app.get("/hardware")
 @app.get("/setup")
 @app.get("/summary")
+@app.get("/results")
 @app.get("/tests/{test_id}")
 def workbench_page(test_id: str | None = None):
     if test_id is not None and test_id not in {test["id"] for test in TESTS}:

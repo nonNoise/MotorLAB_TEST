@@ -70,15 +70,15 @@ function render(){
   if(s.automatic){
     const a=s.automatic;
     const n=a.step;
-    const index=!a.active?5:n<=2?1:n<=5?2:n<=8?3:n<=10?4:5;
-    const phases=['スキャン','準備 01–02','静特性 03–05','速度 06–08','動特性 09–10','モデル 11–13'];
-    $('phase-list').innerHTML=phases.map((t,i)=>`<div class="phase ${i===index&&a.active?'active':i<index||!a.active?'done':''}"><b>${i<index||!a.active?'✓':i+1}</b>${t}</div>`).join('');
+    const index=!a.active?6:n<=2?1:n<=5?2:n<=8?3:n<=10?4:5;
+    const phases=['スキャン','準備 01–02','静特性 03–05','速度 06–08','動特性 09–10','モデル 11–13','結果 14'];
+    $('phase-list').innerHTML=phases.map((t,i)=>`<div class="phase ${i===index?'active':i<index?'done':''}"><b>${i<index?'✓':i+1}</b>${t}</div>`).join('');
     const keys=['comm','hold',...a.tests];
     $('suite-count').textContent=keys.length;
     const mark={done:'✓',failed:'✗',skipped:'–',interrupted:'■'};
     $('test-list').innerHTML='<li><span class="test-number">✓</span><strong>00 スキャン・全SDO読取</strong></li>'+keys.map(k=>{
       const st=a.status[k];
-      return `<li class="${a.key===k&&a.active?'active':''}"><span class="test-number">${mark[st]||a.names[k].slice(0,2)}</span><div><strong>${esc(a.names[k])}</strong><small>${st==='failed'?'不合格（記録して続行）':st==='skipped'?'省略':st==='done'?'完了':st==='running'?'実行中':'待機'}</small></div></li>`;}).join('');
+      return `<li class="${a.key===k&&a.active?'active':''}"><span class="test-number">${mark[st]||a.names[k].slice(0,2)}</span><div><strong>${esc(a.names[k])}</strong><small>${st==='failed'?'不合格（記録して続行）':st==='skipped'?'省略':st==='done'?'完了':st==='running'?'実行中':'待機'}</small></div></li>`;}).join('')+`<li class="${a.active?'':'active'}"><span class="test-number">14</span><div><strong>14 結果</strong><small>${a.active?'計測後に表示':'グラフ・モデル・ダウンロード'}</small></div></li>`;
     const current=$('test-list').querySelector('.active');
     if(current)$('test-list').scrollTop=current.offsetTop-$('test-list').offsetTop-84;
   }
@@ -435,16 +435,17 @@ $('setup-reset').addEventListener('click',()=>action('setup_reset'));
 
 function renderPage(s){
   const setup=!s.setup_complete, complete=s.state==='COMPLETE';
-  const path=s.hardware?'/hardware':setup?'/setup':complete?'/summary':'/tests/'+s.test.id;
-  const title=s.automatic?(s.automatic.active?'自動計測 · '+s.automatic.label:'自動計測 · 結果一覧'):s.hardware?(s.hardware.series?experimentTitle(s.hardware):'0'+(s.hardware.kind+1)+' · 実機 · '+s.hardware.names[s.hardware.kind]):setup?'00 · セットアップ・機器確認':complete?'全工程の結果一覧':String(s.test_index+1).padStart(2,'0')+' · '+s.test.name;
+  const results=!!s.automatic&&!s.automatic.active;
+  const path=results?'/results':s.hardware?'/hardware':setup?'/setup':complete?'/summary':'/tests/'+s.test.id;
+  const title=s.automatic?(s.automatic.active?'自動計測 · '+s.automatic.label:'14 · 結果'+(s.automatic.completed?'':'（中断）')):s.hardware?(s.hardware.series?experimentTitle(s.hardware):'0'+(s.hardware.kind+1)+' · 実機 · '+s.hardware.names[s.hardware.kind]):setup?'00 · セットアップ・機器確認':complete?'全工程の結果一覧':String(s.test_index+1).padStart(2,'0')+' · '+s.test.name;
   if(location.pathname!==path)history.replaceState(null,'',path);
   if(pagePath!==path||document.title!==title+' | MotorLab'){
     pagePath=path;
     document.title=title+' | MotorLab';
     document.querySelector('.page-heading h1').textContent=title;
-    document.querySelector('.page-heading p').textContent=s.automatic?'承認した範囲で計測します。停止後の自動再始動はありません。':s.hardware?'無負荷で通信・保持・位置応答を確認します。':setup?'実行モードを選択し、試験を準備します。':complete?'各試験の結果を確認し、レポートを保存できます。':s.test.purpose;
+    document.querySelector('.page-heading p').textContent=results?'グラフ・同定モデル・システムモデルを確認し、JSONをダウンロードできます。':s.automatic?'承認した範囲で計測します。停止後の自動再始動はありません。':s.hardware?'無負荷で通信・保持・位置応答を確認します。':setup?'実行モードを選択し、試験を準備します。':complete?'各試験の結果を確認し、レポートを保存できます。':s.test.purpose;
     $('page-breadcrumb').textContent=title;
-    if(!s.automatic?.active||s.automatic.step===1)window.scrollTo(0,0);
+    if(!s.automatic?.active||s.automatic.step===1||results)window.scrollTo(0,0);
     if(chartReady&&!setup&&!complete&&!s.hardware)requestAnimationFrame(()=>Plotly.Plots.resize('chart'));
   }
   document.querySelector('.commissioning-panel').hidden=!setup;
@@ -481,43 +482,71 @@ function renderHardware(s){
       const labels={ethercat:'EtherCAT',measured:'計測',derived:'導出',identified:'同定・検証済',candidate:'同定候補',unknown:'未取得',not_derivable:'算出不可',none:'検出なし',not_applicable:'該当なし'};
       const show=v=>v==null?'—':typeof v==='number'?Number(v.toPrecision(5)):typeof v==='object'?JSON.stringify(v).slice(0,90)+(JSON.stringify(v).length>90?'…':''):v;
       const model=(a.system_model||[]).filter(x=>!x.key.startsWith('sdo:')&&x.key!=='object_dictionary'&&x.source!=='not_derivable');
-      panel.innerHTML=`<div class="auto-grid"><aside class="panel auto-controls">
-        <div class="panel-title"><h3>${a.active?'計測中':failed?'中断':'計測結果'}</h3><span class="counter">AUTO</span></div>
-        ${a.active?'<button class="button danger full" id="auto-stop">■　計測を停止</button>':''}
-        <p id="drive-status"></p>
-        ${failed?'<div class="auto-failure" role="alert">'+esc([a.failure_class,a.message].filter(Boolean).join(" ／ "))+'</div>':'<h2>'+esc(a.message)+'</h2>'}
-        <div class="auto-progress"><span>試験</span><progress value="${done}" max="${a.route.length}"></progress><b>${done} / ${a.route.length}</b></div>
-        ${a.active&&a.runs_planned?`<div class="auto-progress"><span>走行</span><progress value="${a.runs_in_test}" max="${a.runs_planned}"></progress><b>${a.runs_in_test} / ${a.runs_exact?'':'最大 '}${a.runs_planned}</b></div>`:''}
-        ${a.batch_planned?`<div class="auto-progress"><span>全体</span><progress value="${a.batch_runs}" max="${a.batch_planned}"></progress><b>${a.batch_runs} / ${a.batch_planned} 走</b></div>`:''}
-        ${a.active?`<p><strong>${esc(a.label)}</strong><br>${esc(params)}</p>`:''}
-        <p>細かさ ${esc(a.level||'')} ／ 最低 ${rpm(a.min_rpm_pps)} ／ 最高 ${rpm(a.max_rpm_pps)}</p>
-        ${a.failures.length?`<p>不合格・中断の走行 ${a.failures.length} 件（記録して続行）</p>`:''}
-        ${a.active?'':'<p id="auto-final">モデル検証　'+esc(({VALIDATED:'合格',REJECTED:'不合格'})[a.identification]||'未検証')+'</p>'}
-        </aside><div class="auto-main">
-        <section class="panel chart-panel"><div class="panel-title"><h3>応答波形</h3><span class="counter">${running?'LIVE':'記録波形'}</span></div>
-        <div id="hw-plot"></div><div class="chart-footer" id="hw-data"></div></section>
-        <section class="metrics" id="axis-values"></section>
-        </div></div>
-        ${a.active?'':`<section class="panel auto-plots"><div class="panel-title"><h3>結果グラフ</h3>
-          <div class="downloads">
-            <a class="button primary" href="/api/runs/${a.id}/motor_model.json" download="motor_model_${a.id}.json">モデルJSON（制御設計用）↓</a>
-            <a class="button secondary" href="/api/runs/${a.id}/System_Model.json" download="System_Model_${a.id}.json">System_Model.json ↓</a>
-            <a class="button secondary" href="/api/runs/${a.id}/plots.json" download="plots_${a.id}.json">グラフデータ ↓</a>
-            <a class="button secondary" href="/api/runs/${a.id}/report.html" target="_blank" rel="noopener">レポート ↗</a>
-          </div></div>
-          <div class="plot-grid" id="result-plots" data-batch="${a.id}"><p class="tiny">グラフを読み込み中…</p></div></section>`}
-        <section class="panel auto-results"><h3>システムモデル（計測・導出・同定）</h3>
+      const modelTable=`<section class="panel auto-results"><h3>システムモデル（計測・導出・同定）</h3>
         <div class="report-table-wrap"><table class="model-table"><thead><tr><th>項目</th><th>値</th><th>単位</th><th>取得元</th></tr></thead><tbody>
         ${model.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(show(x.value))}</td><td>${esc(x.unit||'')}</td><td>${labels[x.source]||esc(x.source)}${['none','not_applicable','unknown'].includes(x.source)&&x.detail?'<small class="model-why">'+esc(x.detail)+'</small>':''}</td></tr>`).join('')}
         </tbody></table></div>
-        ${a.failures.length?'<details><summary>不合格・中断の走行</summary>'+a.failures.map(f=>'<p>'+esc(f.label)+' ／ '+esc(f.reason)+'</p>').join('')+'</details>':''}
+        ${a.failures.length?'<details><summary>不合格・中断の走行 '+a.failures.length+' 件</summary>'+a.failures.map(f=>'<p>'+esc(f.label)+' ／ '+esc(f.reason)+'</p>').join('')+'</details>':''}
         ${a.skipped.length?'<details><summary>省略・注記</summary>'+a.skipped.map(x=>'<p>'+esc(x)+'</p>').join('')+'</details>':''}
-        </section><details class="panel auto-history"><summary>全走行・データ出力　${a.history.length} 件</summary>
+        </section>`;
+      const historyList=`<details class="panel auto-history"><summary>全走行・データ出力　${a.history.length} 件</summary>
         ${a.history.map((item,i)=>{
           const url='/api/runs/'+item.run+'/';
           return `<p>${i+1}. <strong>${esc(item.label)}</strong> ${item.ok?'':'（NG）'}　位置幅 ${item.summary?.span??'—'} pulse ／ 最大偏差 ${item.summary?.error??'—'} pulse
             <a href="${url}samples.csv">CSV</a> · <a href="${url}result.json">JSON</a></p>`;
         }).join('')}</details>`;
+      const wave=`<section class="panel chart-panel"><div class="panel-title"><h3>応答波形</h3><span class="counter">${running?'LIVE':'記録波形'}</span></div>
+        <div id="hw-plot"></div><div class="chart-footer" id="hw-data"></div></section>
+        <section class="metrics" id="axis-values"></section>`;
+      if(a.active){
+        panel.innerHTML=`<div class="auto-grid"><aside class="panel auto-controls">
+        <div class="panel-title"><h3>計測中</h3><span class="counter">AUTO</span></div>
+        <button class="button danger full" id="auto-stop">■　計測を停止</button>
+        <p id="drive-status"></p>
+        <h2>${esc(a.message)}</h2>
+        <div class="auto-progress"><span>試験</span><progress value="${done}" max="${a.route.length}"></progress><b>${done} / ${a.route.length}</b></div>
+        ${a.runs_planned?`<div class="auto-progress"><span>走行</span><progress value="${a.runs_in_test}" max="${a.runs_planned}"></progress><b>${a.runs_in_test} / ${a.runs_exact?'':'最大 '}${a.runs_planned}</b></div>`:''}
+        ${a.batch_planned?`<div class="auto-progress"><span>全体</span><progress value="${a.batch_runs}" max="${a.batch_planned}"></progress><b>${a.batch_runs} / ${a.batch_planned} 走</b></div>`:''}
+        <p><strong>${esc(a.label)}</strong><br>${esc(params)}</p>
+        <p>細かさ ${esc(a.level||'')} ／ 最低 ${rpm(a.min_rpm_pps)} ／ 最高 ${rpm(a.max_rpm_pps)}</p>
+        ${a.failures.length?`<p>不合格・中断の走行 ${a.failures.length} 件（記録して続行）</p>`:''}
+        </aside><div class="auto-main">${wave}</div></div>${modelTable}${historyList}`;
+      }else{
+        // 14: results page after 13 (or after an interruption).
+        const item=k=>(a.system_model||[]).find(x=>x.key===k)||{};
+        const num=(k,d=3)=>{const v=item(k).value;return typeof v==='number'?Number(v.toPrecision(d)):'—';};
+        const verdict=({VALIDATED:['合格','ok'],REJECTED:['不合格','ng']})[a.identification]||['未検証','none'];
+        const mark={done:'✓',failed:'✗',skipped:'–',interrupted:'■'};
+        const keys=['comm','hold',...a.tests];
+        panel.innerHTML=`<section class="panel results-head">
+          <div class="results-verdict ${verdict[1]}"><span>モデル検証</span><strong>${verdict[0]}</strong></div>
+          <div class="results-summary">
+            ${failed?'<div class="auto-failure" role="alert">'+esc([a.failure_class,a.message].filter(Boolean).join(" ／ "))+'</div>':'<h2>'+esc(a.message)+'</h2>'}
+            <p class="results-tf">${esc(item('transfer_function').value||'同定モデルなし')}</p>
+            <p>細かさ ${esc(a.level||'')} ／ 最低 ${rpm(a.min_rpm_pps)} ／ 最高 ${rpm(a.max_rpm_pps)} ／ 走行 ${a.batch_runs} 本${a.failures.length?' ／ 不合格・中断 '+a.failures.length+' 件':''}</p>
+            <p id="drive-status"></p>
+          </div>
+          <div class="downloads">
+            <a class="button primary" href="/api/runs/${a.id}/motor_model.json" download="motor_model_${a.id}.json">モデルJSON（制御設計用）↓</a>
+            <a class="button secondary" href="/api/runs/${a.id}/System_Model.json" download="System_Model_${a.id}.json">System_Model.json ↓</a>
+            <a class="button secondary" href="/api/runs/${a.id}/plots.json" download="plots_${a.id}.json">グラフデータ ↓</a>
+            <a class="button secondary" href="/api/runs/${a.id}/report.html" target="_blank" rel="noopener">レポート ↗</a>
+          </div></section>
+        <section class="metrics results-metrics">
+          ${[['位置制御帯域',num('bandwidth'),'Hz'],['むだ時間',num('delay')==='—'?'—':Number((item('delay').value*1000).toPrecision(3)),'ms'],
+             ['最高安定速度',num('max_stable_speed',4),'rpm'],['最大加速度',num('max_acceleration'),'rev/s²'],
+             ['固有周波数',num('natural_frequency'),'Hz'],['減衰比',num('damping_ratio'),''],
+             ['検証 R²',num('validation',4),''],['再現性',num('repeatability'),'pulse']]
+            .map(([n,v,u])=>`<div class="metric"><div class="metric-label">${n}</div><div class="metric-value">${v}<small>${u}</small></div></div>`).join('')}
+        </section>
+        <section class="panel results-tests"><h3>試験の結果</h3><ul>${keys.map(k=>{const st=a.status[k];
+          return `<li class="st-${st||'none'}"><b>${mark[st]||'·'}</b>${esc(a.names[k])}</li>`;}).join('')}</ul></section>
+        <section class="panel auto-plots"><div class="panel-title"><h3>結果グラフ</h3></div>
+          <div class="plot-grid" id="result-plots" data-batch="${a.id}"><p class="tiny">グラフを読み込み中…</p></div></section>
+        ${modelTable}
+        <details class="panel results-wave"><summary>最後の走行の波形</summary>${wave}</details>
+        ${historyList}`;
+      }
       if(!a.active)drawResultPlots(a.id);
       if(!running&&h.run_id&&h.count&&!h.save_error)showSavedWave(h.run_id);
       else if(!running)$('hw-plot').textContent='記録波形はありません';

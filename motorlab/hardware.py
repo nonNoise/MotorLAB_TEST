@@ -127,6 +127,20 @@ def arguments(kind, p):
     return [kind,delta,*limits]
 
 
+# Extra seconds for 01: slave reset before the C engine activates the master.
+RESET_ALLOWANCE_S = 60
+# Per-run backstop: engine boot + PREOP -> OP. C ends a run itself (exit 15)
+# 15 s after activate if it never starts recording.
+RUN_ALLOWANCE_S = 45
+# AUTO keeps running through short screen dropouts (background tab, sleep,
+# WebSocket reconnect). Other modes stop after 1 s.
+AUTO_LINK_TIMEOUT_S = 30
+
+
+def link_timeout(r):
+    a = getattr(r, "automatic", None)
+    return AUTO_LINK_TIMEOUT_S if a is not None and a.active else 1
+
 class Hardware:
     def __init__(self):
         self.series = None
@@ -147,6 +161,7 @@ class Hardware:
         self.run_id = None
         self.profile = settings()
         self.cancelled = False
+        self.stop_cause = None
         self.blocked = False
         self.exit_code = None
         self.save_error = ""
@@ -419,7 +434,7 @@ class Hardware:
                 options["signal_plan"]=self.signal
             if getattr(r,"automatic",None):
                 options["automatic"]=True
-            if getattr(r,"automatic",None) and time.monotonic()-r.last_seen>1:
+            if getattr(r,"automatic",None) and time.monotonic()-r.last_seen>link_timeout(r):
                 raise Conflict("操作画面の応答がないため開始を取り消しました。")
             self.process = Engine(r.session_id,self.run_id,args,**options)
         except Conflict as exc:
@@ -439,6 +454,7 @@ class Hardware:
                 self.save_error = str(save_exc)
             raise
         self.cancelled = False
+        self.stop_cause = None
         self.started = r.last_seen = time.monotonic()
         self.stop = "未確認"
         self.message = "通信確立・計測・停止確認中"
@@ -446,7 +462,9 @@ class Hardware:
         self.reader.start()
         r.state="RUNNING"
 
-    def request_stop(self):
+    def request_stop(self, cause="停止要求"):
+        if not self.cancelled:
+            self.stop_cause = cause
         self.cancelled = True
         self.message = "停止要求済み・確認中"
         if self.process:
@@ -457,10 +475,16 @@ class Hardware:
         if proc is None:
             return
         now = time.monotonic()
-        # 01 first resets the slave's EtherCAT state (INIT -> PREOP, up to ~16 s).
-        budget=20+(self.target_count/1000 if self.series or self.profile.get("turn_rise_ms") else 0)+(20 if self.kind==0 else 0)
-        if now-r.last_seen>1 or now-self.started>budget:
-            self.request_stop()
+        # 01 first resets the slave's EtherCAT state (INIT -> PREOP, AL code
+        # reads; up to ~25 s), then the master takes it PREOP -> SAFEOP -> OP.
+        # C itself ends 01 with exit 15 if OP is not reached 15 s after
+        # activate, so this is only a backstop and must not cut that short.
+        budget=RUN_ALLOWANCE_S+(self.target_count/1000 if self.series or self.profile.get("turn_rise_ms") else 0)+(RESET_ALLOWANCE_S if self.kind==0 else 0)
+        gap=now-r.last_seen
+        if gap>link_timeout(r):
+            self.request_stop(f"画面との通信断 {gap:.1f} 秒（上限 {link_timeout(r)} 秒）")
+        elif now-self.started>budget:
+            self.request_stop(f"走行の時間枠 {budget:.0f} 秒を超過")
         if self.exit_code is None:
             self.exit_code = proc.poll()
         if self.exit_code is None or self.reader.is_alive():

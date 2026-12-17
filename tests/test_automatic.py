@@ -239,6 +239,38 @@ def test_01_failure_ends_the_batch(rig):
     assert "01" in batch.message
 
 
+def test_short_screen_dropout_does_not_stop_auto(rig, monkeypatch):
+    b = rig
+    b.start(tests=["scale"])
+    real = time.monotonic
+    gap = [0]
+    monkeypatch.setattr(time, "monotonic", lambda: real() + gap[0])
+    b.tick()
+    # 10 s without the screen: AUTO keeps running.
+    b.r.last_seen = real()
+    gap[0] = 10
+    if b.r.hw.process:
+        b.r.hw.reader.join()
+    b.r.automatic.due = 0
+    b.r.tick()
+    assert not b.r.hw.cancelled and b.r.automatic.active
+    gap[0] = 0
+    batch = b.run()
+    assert batch.completed, batch.message
+
+
+def test_long_screen_dropout_names_the_cause(rig, monkeypatch):
+    b = rig
+    b.start(tests=["scale"])
+    while not (b.r.automatic.key == "scale" and b.r.hw.process):
+        b.tick()
+    b.r.last_seen = time.monotonic() - 31
+    b.r.hw.tick(b.r)
+    assert b.r.hw.cancelled and "画面との通信断" in b.r.hw.stop_cause
+    batch = b.run()
+    assert not batch.completed and "画面との通信断" in batch.message
+
+
 def test_stop_button_ends_the_batch(rig):
     b = rig
     b.start(tests=["sweep"])
@@ -247,6 +279,7 @@ def test_stop_button_ends_the_batch(rig):
     b.act("auto_stop")
     batch = b.run()
     assert not batch.completed and batch.termination == "interrupted"
+    assert "停止ボタン" in batch.message
 
 
 def test_reject_changed_profile_and_stale_offer(rig):

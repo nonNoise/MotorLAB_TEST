@@ -11,7 +11,7 @@ from decimal import Decimal
 from .hardware import COMMAND_MIN, COMMAND_MAX
 from .runner import Conflict, write_json
 from .models import asset_folder
-from . import batch_report, sequence, system_model
+from . import batch_report, hardware, sequence, system_model
 
 DEFAULT_MIN_RPM = 1
 DEFAULT_MAX_RPM = 1000
@@ -259,7 +259,8 @@ class Batch:
                     return
                 self.drive_status = h.meta.get("drive_status")
                 if self.cancelled or h.cancelled:
-                    return self.finish(r, f"{self.label} 停止 ／ {h.stop}", True)
+                    cause = "停止ボタン" if self.cancelled else getattr(h, "stop_cause", None) or "停止要求"
+                    return self.finish(r, f"{self.label} 停止（{cause}） ／ {h.stop}", True)
                 if h.blocked:
                     return self.finish(r, f"{self.label} 停止未確認 ／ {h.message} ／ {h.stop} {h.save_error or ''}", True)
                 ok = r.state == "RESULT"
@@ -277,7 +278,7 @@ class Batch:
                 r.state = "RESULT"
                 self.save(r)
                 self.due = time.monotonic() + .4
-            elif time.monotonic() - r.last_seen > 1:
+            elif time.monotonic() - r.last_seen > hardware.AUTO_LINK_TIMEOUT_S:
                 self.finish(r, "画面の通信断により中断", True)
             elif time.monotonic() >= self.due:
                 self.advance(r)

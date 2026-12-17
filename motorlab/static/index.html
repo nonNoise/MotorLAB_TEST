@@ -76,6 +76,7 @@
         <section class="panel condition-panel"><div class="panel-title"><h3>デモ試験条件</h3><span class="muted">仮想値</span></div><form id="config-form"><label>指令値 <span id="target-unit">rad</span><input id="target" type="number" min="-5" max="5" step="0.01" required></label><label>計測時間 <span>s</span><input id="duration" type="number" min="2" max="12" step="0.5" required></label><label>おもり質量 / 個 <span>g</span><input id="mass" type="number" min="1" max="200" step="0.1" required></label><label>取付半径 <span>mm</span><select id="radius"><option>30</option><option>40</option><option>50</option></select></label><button type="submit" class="button secondary full" id="save-config">条件を適用・確認をやり直す</button></form><p class="tiny">条件を変更すると、すべての調整OKが解除されます。</p></section>
       </aside>
     </div>
+    <details id="auto-archive" class="panel auto-archive"><summary>保存済みのAUTO結果（14 結果を開き直す）</summary><div id="auto-archive-list"><p class="tiny">読み込み中…</p></div></details>
     <footer class="page-footer"><span>MotorLab_SPEC / 試験ワークベンチ</span><a href="/reports" target="_blank" rel="noopener">保存済みレポート一覧 →</a><span>LOCAL ONLY · NO PHYSICAL I/O</span></footer>
   </main>
 </div>

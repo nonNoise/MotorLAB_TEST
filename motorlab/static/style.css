@@ -159,3 +159,8 @@
 .results-wave{margin-top:18px;padding:16px 20px}
 .results-wave summary{cursor:pointer;font-size:13px;font-weight:600}
 @media (max-width:700px){.results-head{grid-template-columns:1fr}}
+.auto-archive{margin-top:22px;padding:16px 20px}
+.auto-archive summary{cursor:pointer;font-size:13px;font-weight:600}
+.archive-table td{vertical-align:middle}
+.archive-actions{white-space:nowrap;text-align:right;font-size:12px}
+.archive-actions .button{padding:7px 10px;margin-right:8px}

@@ -38,9 +38,38 @@ function fixture(){
   $('fixture-diagram').innerHTML=`<svg viewBox="0 0 300 145" role="img" aria-label="${fixtureNames[f]}の概念図"><defs><pattern id="grid" width="15" height="15" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".6" fill="#d9e3d8"/></pattern></defs><rect width="300" height="145" rx="5" fill="#f8faf6"/><rect width="300" height="145" fill="url(#grid)"/><path d="M107 106h86l10 16H97Z" fill="#d7e1d5"/><rect x="123" y="45" width="54" height="61" rx="8" fill="#c5d1c1" stroke="#97ac98"/><circle cx="150" cy="70" r="25" fill="#edf2e9" stroke="#9fb49d"/>${load?'<rect x="49" y="62" width="202" height="16" rx="6" fill="#bccab7" stroke="#8ea68a"/>':''}<circle cx="150" cy="70" r="11" fill="#4b7160"/><circle cx="150" cy="70" r="4" fill="#d9e5d1"/>${load?'<circle cx="226" cy="70" r="17" fill="#e6c48d" stroke="#bf9c62"/><circle cx="226" cy="70" r="3" fill="#8c754e"/>':''}${left?'<circle cx="74" cy="70" r="17" fill="#e6c48d" stroke="#bf9c62"/><circle cx="74" cy="70" r="3" fill="#8c754e"/>':''}${load?`<path d="M150 30h76m-76-4v8m76-8v8" stroke="#89a17e"/><text x="188" y="22" text-anchor="middle" font-size="10" fill="#6a8060">${state.config.radius_mm} mm</text>`:''}<text x="150" y="138" text-anchor="middle" font-size="9" fill="#8a9b85">水平軸・正面図 / 寸法は概念表示</text></svg>`;
   $('fixture-caption').innerHTML=`<strong>${fixtureNames[f]}</strong><br>${load?`${left?'左右各':'右側'} ${state.config.mass_g} g / 半径 ${state.config.radius_mm} mm`:'回転アーム・追加おもりなし'}<br>実物の適合性・固定状態は別途確認が必要です。`;
 }
+// A saved batch (results/AUTO-*/summary.json) shown as its 14 page.
+let savedResult=null;
+function viewState(){
+  if(!savedResult||state.automatic?.active)return state;
+  return {...state,setup_complete:true,backend:'igh',automatic:savedResult,hardware_state:'RESULT',state:'HARDWARE_PENDING',
+    hardware:state.hardware||{kind:2,names:[],message:'',stop:'',problem:''}};
+}
+function openSavedResult(id){
+  return fetch('/api/runs/'+id+'/summary.json').then(r=>{if(!r.ok)throw Error(r.status);return r.json();}).then(data=>{
+    savedResult={...data,saved:true};hardwareKey='';render();window.scrollTo(0,0);
+  }).catch(()=>error('保存済みの結果を開けません：'+id));
+}
+function closeSavedResult(){savedResult=null;hardwareKey='';pagePath='';render();window.scrollTo(0,0);}
+function renderArchive(){
+  const list=$('auto-archive-list');
+  fetch('/api/auto-results').then(r=>r.json()).then(items=>{
+    if(!items.length){list.innerHTML='<p class="tiny">保存済みのAUTO結果はありません。</p>';return;}
+    const verdict={VALIDATED:'合格',REJECTED:'不合格'};
+    list.innerHTML='<div class="report-table-wrap"><table class="model-table archive-table"><thead><tr><th>保存日時</th><th>検証</th><th>内容</th><th></th></tr></thead><tbody>'+items.map(x=>`<tr>
+      <td>${esc(x.saved_at.replace('T',' '))}</td><td>${esc(verdict[x.identification]||'未検証')}${x.completed?'':'（中断）'}</td>
+      <td>${esc(x.message||'')}<small class="model-why">細かさ ${esc(x.level||'—')} ／ ${x.tests} 試験 ／ ${x.runs??'—'} 走</small></td>
+      <td class="archive-actions"><button class="button secondary" data-open="${esc(x.id)}">14 結果を開く</button>
+        ${x.has_model?`<a href="/api/runs/${x.id}/motor_model.json" download="motor_model_${x.id}.json">モデルJSON</a> · `:''}<a href="/api/runs/${x.id}/report.html" target="_blank" rel="noopener">レポート</a></td></tr>`).join('')+'</tbody></table></div>';
+    list.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>openSavedResult(b.dataset.open));
+  }).catch(()=>{list.innerHTML='<p class="tiny">一覧を取得できません。</p>';});
+}
+$('auto-archive').addEventListener('toggle',()=>{if($('auto-archive').open)renderArchive();});
+{const m=location.pathname.match(/^\/results\/(AUTO-[0-9a-f]{32})$/);if(m)openSavedResult(m[1]);}
+
 function render(){
   if(!state)return;
-  const s=state;
+  const s=viewState();
   renderCommissioning(s);
   renderPage(s);
   $('report-summary').hidden = s.state !== 'COMPLETE' || !s.report;
@@ -436,7 +465,7 @@ $('setup-reset').addEventListener('click',()=>action('setup_reset'));
 function renderPage(s){
   const setup=!s.setup_complete, complete=s.state==='COMPLETE';
   const results=!!s.automatic&&!s.automatic.active;
-  const path=results?'/results':s.hardware?'/hardware':setup?'/setup':complete?'/summary':'/tests/'+s.test.id;
+  const path=results?(s.automatic.saved?'/results/'+s.automatic.id:'/results'):s.hardware?'/hardware':setup?'/setup':complete?'/summary':'/tests/'+s.test.id;
   const title=s.automatic?(s.automatic.active?'自動計測 · '+s.automatic.label:'14 · 結果'+(s.automatic.completed?'':'（中断）')):s.hardware?(s.hardware.series?experimentTitle(s.hardware):'0'+(s.hardware.kind+1)+' · 実機 · '+s.hardware.names[s.hardware.kind]):setup?'00 · セットアップ・機器確認':complete?'全工程の結果一覧':String(s.test_index+1).padStart(2,'0')+' · '+s.test.name;
   if(location.pathname!==path)history.replaceState(null,'',path);
   if(pagePath!==path||document.title!==title+' | MotorLab'){
@@ -457,6 +486,7 @@ function renderPage(s){
   $('page-navigation').hidden=setup||complete;
   $('return-setup').disabled=s.automatic?.active||s.hardware_state==='RUNNING'||busy||!online||!s.can_control||['RUNNING','SAVING','SAVE_FAILED'].includes(s.state);
   $('hardware-pending').hidden=s.state!=='HARDWARE_PENDING';
+  $('auto-archive').hidden=!!state.automatic?.active;
   renderHardware(s);
 }
 $('return-setup').addEventListener('click',()=>action('setup_reset'));
@@ -527,6 +557,7 @@ function renderHardware(s){
             <p id="drive-status"></p>
           </div>
           <div class="downloads">
+            ${a.saved?'<button class="button secondary" id="results-close">× 閉じる（現在の画面へ）</button>':''}
             <a class="button primary" href="/api/runs/${a.id}/motor_model.json" download="motor_model_${a.id}.json">モデルJSON（制御設計用）↓</a>
             <a class="button secondary" href="/api/runs/${a.id}/System_Model.json" download="System_Model_${a.id}.json">System_Model.json ↓</a>
             <a class="button secondary" href="/api/runs/${a.id}/plots.json" download="plots_${a.id}.json">グラフデータ ↓</a>
@@ -548,6 +579,7 @@ function renderHardware(s){
         ${historyList}`;
       }
       if(!a.active)drawResultPlots(a.id);
+      if(a.saved)$('results-close').onclick=closeSavedResult;
       if(!running&&h.run_id&&h.count&&!h.save_error)showSavedWave(h.run_id);
       else if(!running)$('hw-plot').textContent='記録波形はありません';
       if(a.active){

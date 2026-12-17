@@ -1,5 +1,7 @@
 import asyncio
+import json
 import os
+from datetime import datetime
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -249,6 +251,28 @@ def saved(run_id: str, filename: str):
     return FileResponse(file, filename=filename)
 
 
+@app.get("/api/auto-results")
+def auto_results():
+    """Saved AUTO batches, newest first, for reopening their 14 page."""
+    out = []
+    folders = sorted(runner.root.glob("AUTO-*/summary.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in folders[:100]:
+        if not re.fullmatch(r"AUTO-[0-9a-f]{32}", path.parent.name):
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if data.get("active"):
+            continue
+        out.append(dict(id=path.parent.name, saved_at=datetime.fromtimestamp(path.stat().st_mtime).isoformat(timespec="seconds"),
+                        completed=data.get("completed"), message=data.get("message"),
+                        identification=data.get("identification"), level=data.get("level"),
+                        runs=data.get("batch_runs"), tests=len(data.get("tests") or []),
+                        has_model=(path.parent / "motor_model.json").is_file()))
+    return out
+
+
 @app.get("/vendor/plotly.min.js")
 def chart_library():
     return FileResponse(Path(plotly.__file__).parent / "package_data" / "plotly.min.js", media_type="application/javascript")
@@ -301,8 +325,11 @@ def report_page(report_id: str | None = None):
 @app.get("/setup")
 @app.get("/summary")
 @app.get("/results")
+@app.get("/results/{batch_id}")
 @app.get("/tests/{test_id}")
-def workbench_page(test_id: str | None = None):
+def workbench_page(test_id: str | None = None, batch_id: str | None = None):
+    if batch_id is not None and not re.fullmatch(r"AUTO-[0-9a-f]{32}", batch_id):
+        raise HTTPException(404, "結果が見つかりません。")
     if test_id is not None and test_id not in {test["id"] for test in TESTS}:
         raise HTTPException(404, "試験が見つかりません。")
     return FileResponse(ROOT / "motorlab" / "static" / "index.html", media_type="text/html")

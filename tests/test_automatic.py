@@ -193,6 +193,19 @@ def test_motor_model_and_plots_for_other_programs(rig):
     assert p["freq"]["model"]["f"] and p["sweep"] and p["accel"] and p["validate"]
 
 
+def test_saved_results_are_listed(rig, monkeypatch):
+    from motorlab import server
+    b = rig
+    b.start(tests=["scale"], level="coarse")
+    batch = b.run()
+    monkeypatch.setattr(server.runner, "root", b.r.root)
+    items = server.auto_results()
+    assert [x["id"] for x in items] == [batch.id]
+    assert items[0]["completed"] and items[0]["level"] == "粗い" and items[0]["has_model"]
+    saved = json.loads((b.r.root / batch.id / "summary.json").read_text(encoding="utf8"))
+    assert saved["id"] == batch.id and not saved["active"] and saved["system_model"]
+
+
 def test_selected_tests_and_rpm_range(rig):
     b = rig
     b.act("discover", characterize=True, feedback_rpm="600", min_rpm="10")

@@ -242,6 +242,47 @@ def test_results_pdf_has_graphs(rig, monkeypatch):
     assert resp.media_type == "application/pdf" and (folder / "results.pdf").is_file()
 
 
+def test_load_stages_like_the_demo(rig, monkeypatch):
+    """無負荷 → 左右対称おもり → 片側おもり, each a full batch, compared on 14."""
+    from motorlab import server, loads, batch_pdf
+    b = rig
+    monkeypatch.setattr(server.runner, "root", b.r.root)
+    # Same PD position loop, more inertia: wn² = Kp/J, 2ζwn = Kd/J.
+    j0 = 1e-4  # simulated rotor + coupling, kg·m²
+    kp = j0 * (2 * math.pi * 40) ** 2
+    kd = 2 * .7 * math.sqrt(kp * j0)
+    ids = {}
+    for kind, load in (("none", None), ("symmetric", dict(kind="symmetric", mass_g=50, radius_mm=30)),
+                       ("single", dict(kind="single", mass_g=50, radius_mm=30))):
+        j = j0 + loads.added_inertia(load)
+        plant = dict(PLANT, natural_frequency_rad_s=math.sqrt(kp / j), damping_ratio=kd / (2 * math.sqrt(kp * j)))
+        plant["discrete"] = sequence.discretize(plant)
+        monkeypatch.setitem(globals(), "PLANT", plant)  # the simulated engine reads this
+        if kind != "none":
+            b.act("setup_reset")
+            b.act("discover", characterize=True)
+        b.start(level="coarse", tests=["scale", "step", "freq", "ident", "validate"], **({"load": load} if load else {}))
+        batch = b.run()
+        assert batch.completed and batch.view()["load"]["kind"] == kind
+        ids[kind] = batch.id
+    c = server.load_comparison(ids["single"])
+    assert [x["kind"] for x in c["columns"]] == ["none", "symmetric", "single"] and c["next"] is None
+    assert any(r["key"] == "bandwidth" and len(r["values"]) == 3 for r in c["rows"])
+    est = [d for d in c["derived"] if d["name"].startswith("慣性モーメント")]
+    # true value 1e-4; coarse uses few frequency points (fine: within 5 %)
+    assert est and all(d["value"] and abs(d["value"] - j0) / j0 < .25 for d in est), est
+    assert any(d["name"].startswith("片側おもりの重力トルク") for d in c["derived"])
+    first = server.load_comparison(ids["none"])
+    assert first["next"]["kind"] == "symmetric"
+    summary = json.loads((b.r.root / ids["single"] / "summary.json").read_text(encoding="utf8"))
+    assert "片側おもり" in summary["load_label"] and "50 g" in summary["load_label"]
+    pdf = b.r.root / ids["single"] / "results.pdf"
+    batch_pdf.render(b.r.root / ids["single"], pdf)
+    assert pdf.read_bytes().startswith(b"%PDF")
+    with pytest.raises(Conflict):
+        loads.select(dict(kind="single", mass_g=None, radius_mm=20))
+
+
 def test_selected_tests_and_rpm_range(rig):
     b = rig
     b.act("discover", characterize=True, feedback_rpm="600", min_rpm="10")

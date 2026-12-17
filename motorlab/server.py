@@ -18,6 +18,7 @@ from .commissioning import COMMAND_MIN, COMMAND_MAX
 from .workbench import WorkbenchRunner
 from .demo import TESTS
 from .reports import get_report, list_reports, build_pdf, REPORT_ID
+from . import loads
 
 ROOT = Path(__file__).resolve().parent.parent
 runner = WorkbenchRunner(os.environ.get("MOTORLAB_RESULTS", str(ROOT / "results")))
@@ -77,6 +78,13 @@ class MotionSettings(BaseModel):
     max_acceleration_pps2: int
 
 
+class LoadChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: str = Field(pattern=r"^(none|symmetric|single)$")
+    mass_g: float | None = Field(default=None, gt=0, le=1e6)
+    radius_mm: float | None = Field(default=None, gt=0, le=1e5)
+
+
 class Action(BaseModel):
     model_config = ConfigDict(extra="forbid")
     revision: str
@@ -95,6 +103,7 @@ class Action(BaseModel):
     min_rpm: str = Field(default="",pattern=r"^(?:[0-9]{1,8}(?:[.][0-9]{1,6})?)?$")
     tests: list[str] | None = None
     level: str | None = Field(default=None,pattern=r"^(fine|standard|coarse)$")
+    load: LoadChoice | None = None
     feedback_confirmed: bool = Field(default=False,strict=True)
     fixture_id: str = ""
     fixture_confirmed: bool = Field(default=False,strict=True)
@@ -230,6 +239,18 @@ def scan_file(scan_id: str):
         for path in runner.root.glob(f"models/*/*/scans/{scan_id}.json"):
             return FileResponse(path, filename=path.name)
     raise HTTPException(404)
+
+
+@app.get("/api/runs/{run_id}/loads.json")
+def load_comparison(run_id: str):
+    """無負荷・左右対称おもり・片側おもり: this batch next to the latest of the other stages."""
+    if not re.fullmatch(r"AUTO-[0-9a-f]{32}", run_id):
+        raise HTTPException(404)
+    try:
+        current = json.loads((runner.root / run_id / "summary.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise HTTPException(404)
+    return loads.compare(runner.root, current)
 
 
 @app.get("/api/runs/{run_id}/results.pdf")

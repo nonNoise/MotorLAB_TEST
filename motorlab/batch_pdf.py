@@ -8,6 +8,8 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from reportlab.graphics.shapes import Drawing, Line, PolyLine, Rect, String, Circle
+
+from . import loads
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
@@ -261,6 +263,7 @@ def render(folder, destination):
              P(f'{a.get("id", folder.name)} ／ 細かさ {a.get("level") or "—"} ／ 最低 {rpm(a.get("min_rpm_pps"))} ／ 最高 {rpm(a.get("max_rpm_pps"))} ／ 走行 {a.get("batch_runs", "—")} 本', small),
              Spacer(1, 6),
              P(a.get("message") or "", sub),
+             P(f'負荷：{a.get("load_label") or "無負荷"}', body),
              P(f'モデル一致度：{fit}', body),
              P(f'伝達関数：{item("transfer_function").get("value") or "同定モデルなし"}', body),
              Spacer(1, 6)]
@@ -283,6 +286,28 @@ def render(folder, destination):
     t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBELOW", (0, 0), (-1, -1), .3, GRID),
                            ("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5)]))
     story.append(t)
+    try:
+        cmp = loads.compare(folder.parent, a)
+    except Exception:  # noqa: BLE001 - the comparison is optional
+        cmp = None
+    if cmp and (len(cmp["columns"]) > 1 or cmp["derived"]):
+        block = [P("負荷による違い（無負荷 → 左右対称おもり → 片側おもり）", sub)]
+        if len(cmp["columns"]) > 1:
+            n = len(cmp["columns"])
+            rows = [[P("項目", small)] + [P(c["label"], small) for c in cmp["columns"]]]
+            rows += [[P(f'{r["name"]} {r["unit"]}'.strip(), small)] + [P("—" if v is None else f"{v:g}", small) for v in r["values"]]
+                     for r in cmp["rows"]]
+            t = Table(rows, colWidths=[45 * mm] + [135 * mm / n] * n, repeatRows=1)
+            t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e7efe9")),
+                                   ("LINEBELOW", (0, 0), (-1, -1), .3, GRID)]))
+            block.append(t)
+        if cmp["derived"]:
+            rows = [[P(d["name"], small), P("—" if d["value"] is None else f'{d["value"]:g} {d["unit"]}', small), P(d["note"], small)]
+                    for d in cmp["derived"]]
+            t = Table(rows, colWidths=[55 * mm, 35 * mm, 90 * mm])
+            t.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, -1), .3, GRID), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+            block += [Spacer(1, 4), t]
+        story += [Spacer(1, 6)] + block
     if p:
         dr = charts(p)
         if dr:

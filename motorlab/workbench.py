@@ -11,6 +11,7 @@ from .models import asset_folder
 from .runner import write_json
 from . import handturn
 from .automatic import Batch, offer, select_tests, select_level
+from . import loads
 from .fixtures import registry, confirm
 
 
@@ -79,7 +80,8 @@ class WorkbenchRunner(DemoRunner):
                 if plan.get("characterize") and (payload.get("manual_probe") or not plan["motion"]):
                     raise Conflict(plan.get("reason") or "今回のスキャンと設備条件を確認してください。")
                 confirm(plan,payload)
-                plan=dict(plan,tests=select_tests(self.preview.model,payload.get("tests")),level=select_level(payload.get("level")))
+                plan=dict(plan,tests=select_tests(self.preview.model,payload.get("tests")),level=select_level(payload.get("level")),
+                          load=loads.select(payload.get("load")))
                 if payload.get("manual_probe"):
                     if plan["fixture"] or not plan["motion"]:
                         raise Conflict("02Aは無負荷で保持可能な場合のみ選択できます。")

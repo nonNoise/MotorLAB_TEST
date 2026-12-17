@@ -38,6 +38,29 @@ function fixture(){
   $('fixture-diagram').innerHTML=`<svg viewBox="0 0 300 145" role="img" aria-label="${fixtureNames[f]}の概念図"><defs><pattern id="grid" width="15" height="15" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".6" fill="#d9e3d8"/></pattern></defs><rect width="300" height="145" rx="5" fill="#f8faf6"/><rect width="300" height="145" fill="url(#grid)"/><path d="M107 106h86l10 16H97Z" fill="#d7e1d5"/><rect x="123" y="45" width="54" height="61" rx="8" fill="#c5d1c1" stroke="#97ac98"/><circle cx="150" cy="70" r="25" fill="#edf2e9" stroke="#9fb49d"/>${load?'<rect x="49" y="62" width="202" height="16" rx="6" fill="#bccab7" stroke="#8ea68a"/>':''}<circle cx="150" cy="70" r="11" fill="#4b7160"/><circle cx="150" cy="70" r="4" fill="#d9e5d1"/>${load?'<circle cx="226" cy="70" r="17" fill="#e6c48d" stroke="#bf9c62"/><circle cx="226" cy="70" r="3" fill="#8c754e"/>':''}${left?'<circle cx="74" cy="70" r="17" fill="#e6c48d" stroke="#bf9c62"/><circle cx="74" cy="70" r="3" fill="#8c754e"/>':''}${load?`<path d="M150 30h76m-76-4v8m76-8v8" stroke="#89a17e"/><text x="188" y="22" text-anchor="middle" font-size="10" fill="#6a8060">${state.config.radius_mm} mm</text>`:''}<text x="150" y="138" text-anchor="middle" font-size="9" fill="#8a9b85">水平軸・正面図 / 寸法は概念表示</text></svg>`;
   $('fixture-caption').innerHTML=`<strong>${fixtureNames[f]}</strong><br>${load?`${left?'左右各':'右側'} ${state.config.mass_g} g / 半径 ${state.config.radius_mm} mm`:'回転アーム・追加おもりなし'}<br>実物の適合性・固定状態は別途確認が必要です。`;
 }
+// 14: the same drive under each load stage, and the next stage to run.
+function drawLoadComparison(id){
+  const box=$('results-loads');
+  fetch('/api/runs/'+id+'/loads.json').then(r=>{if(!r.ok)throw Error(r.status);return r.json();}).then(c=>{
+    if(box.dataset.batch!==id)return;
+    const n=c.next;
+    const next=n?`<div class="next-load"><div><b>次：${esc(n.label)}</b><p>モーターを止めてから${n.kind==='symmetric'?'左右に同じおもり':'片側だけにおもり'}を取り付け、00でスキャンし直して計測を始めます（01〜13を全部実施）。</p></div>
+      <button class="button primary" id="next-load">${esc(n.label)}の計測へ ›</button></div>`
+      :'<p class="next-load done"><b>3つの負荷の計測がそろいました。</b></p>';
+    const cell=v=>v==null?'—':v;
+    const table=c.columns.length>1?`<div class="report-table-wrap"><table class="model-table load-table"><thead><tr><th>項目</th>${c.columns.map(x=>`<th>${esc(x.label)}${x.completed===false?'（中断）':''}</th>`).join('')}</tr></thead>
+      <tbody>${c.rows.map(r=>`<tr><td>${esc(r.name)}${r.unit?` <small>${esc(r.unit)}</small>`:''}</td>${r.values.map(v=>`<td>${cell(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+      :'<p class="tiny">ほかの負荷の結果はまだありません。'+esc(c.missing.join('・'))+' を計測すると、ここに並べて比べます。</p>';
+    const derived=c.derived.length?`<table class="model-table"><tbody>${c.derived.map(d=>`<tr><td>${esc(d.name)}</td><td>${cell(d.value)} <small>${esc(d.unit)}</small></td><td><small class="model-why">${esc(d.note)}</small></td></tr>`).join('')}</tbody></table>`:'';
+    box.innerHTML=`<h3>負荷による違い</h3>${next}${table}${derived}`;
+    if(n)$('next-load').onclick=()=>{
+      localStorage.setItem('motorlab-next-load',n.kind);
+      if(savedResult)closeSavedResult();
+      action('setup_reset');
+    };
+  }).catch(()=>{box.innerHTML='<h3>負荷による違い</h3><p class="tiny">比較を取得できません。</p>';});
+}
+
 // 14: print or save as PDF through the browser. Plotly charts keep their
 // on-screen pixel size, so size them for an A4 page (two per row) first.
 function printResults(){
@@ -426,7 +449,13 @@ function renderCommissioning(s){
     renderTestBoxes(plan);
     $('test-select').hidden=!ready;
     $('level-select').hidden=$('auto-estimate').hidden=!ready;
-    $('auto-start').onclick=()=>action('auto_start',{auto_token:plan.token,tests:selectedTests(),level:selectedLevel()});
+    $('load-choice').hidden=!ready;
+    if(!$('load-inputs').dataset.init){$('load-inputs').dataset.init=1;showLoadInputs();}
+    $('auto-start').onclick=()=>{
+      const load=selectedLoad(); if(!load)return;
+      localStorage.removeItem('motorlab-next-load');
+      action('auto_start',{auto_token:plan.token,tests:selectedTests(),level:selectedLevel(),load});
+    };
   }
   setupProfile(s,pending||!!s.turn_start);
   if(pending)$('backend-availability').textContent='選択したモードはまだ適用されていません。上の「モードを適用」を押してください。';
@@ -462,6 +491,28 @@ function renderTestBoxes(plan){
 }
 function selectedTests(){return [...$('test-boxes').querySelectorAll('input:checked')].map(x=>x.value);}
 function selectedLevel(){return document.querySelector('#level-select input:checked')?.value;}
+// 負荷: 無負荷 → 左右対称おもり → 片側おもり (the demo's order). Mass and radius are typed by the operator.
+function selectedLoad(){
+  const kind=document.querySelector('#load-select input:checked')?.value||'none';
+  if(kind==='none')return {kind};
+  for(const id of ['load-mass','load-radius'])if(!$(id).reportValidity())return null;
+  localStorage.setItem('motorlab-load-'+kind,JSON.stringify({mass:$('load-mass').value,radius:$('load-radius').value}));
+  return {kind,mass_g:Number($('load-mass').value),radius_mm:Number($('load-radius').value)};
+}
+function showLoadInputs(){
+  const kind=document.querySelector('#load-select input:checked')?.value||'none';
+  $('load-inputs').hidden=kind==='none';
+  $('load-mass').required=$('load-radius').required=kind!=='none';
+  $('load-mass-label').textContent=kind==='symmetric'?'おもり質量（片側1個あたり）':'おもり質量';
+  const saved=JSON.parse(localStorage.getItem('motorlab-load-'+kind)||'null');
+  if(saved){$('load-mass').value=saved.mass;$('load-radius').value=saved.radius;}
+}
+function chooseLoad(kind){
+  const input=document.querySelector(`#load-select input[value="${kind}"]`);
+  if(input){input.checked=true;showLoadInputs();}
+}
+document.querySelectorAll('#load-select input').forEach(x=>x.addEventListener('change',showLoadInputs));
+{const next=localStorage.getItem('motorlab-next-load');if(next)chooseLoad(next);}
 function countTests(){
   $('test-count').textContent=`${selectedTests().length} / ${$('test-boxes').querySelectorAll('input').length}`;
   const lv=(autoPlan?.levels||[]).find(l=>l.key===selectedLevel());
@@ -478,7 +529,7 @@ function renderPage(s){
   const setup=!s.setup_complete, complete=s.state==='COMPLETE';
   const results=!!s.automatic&&!s.automatic.active;
   const path=results?(s.automatic.saved?'/results/'+s.automatic.id:'/results'):s.hardware?'/hardware':setup?'/setup':complete?'/summary':'/tests/'+s.test.id;
-  const title=s.automatic?(s.automatic.active?'自動計測 · '+s.automatic.label:'14 · 結果'+(s.automatic.completed?'':'（中断）')):s.hardware?(s.hardware.series?experimentTitle(s.hardware):'0'+(s.hardware.kind+1)+' · 実機 · '+s.hardware.names[s.hardware.kind]):setup?'00 · セットアップ・機器確認':complete?'全工程の結果一覧':String(s.test_index+1).padStart(2,'0')+' · '+s.test.name;
+  const title=s.automatic?(s.automatic.active?'自動計測 · '+s.automatic.label:'14 · 結果'+(s.automatic.load&&s.automatic.load.kind!=='none'?'（'+({symmetric:'左右対称おもり',single:'片側おもり'})[s.automatic.load.kind]+'）':'')+(s.automatic.completed?'':'（中断）')):s.hardware?(s.hardware.series?experimentTitle(s.hardware):'0'+(s.hardware.kind+1)+' · 実機 · '+s.hardware.names[s.hardware.kind]):setup?'00 · セットアップ・機器確認':complete?'全工程の結果一覧':String(s.test_index+1).padStart(2,'0')+' · '+s.test.name;
   if(location.pathname!==path)history.replaceState(null,'',path);
   if(pagePath!==path||document.title!==title+' | MotorLab'){
     pagePath=path;
@@ -570,6 +621,7 @@ function renderHardware(s){
           <div class="results-verdict ${verdict[2]}"><span>モデル一致度 R²</span><strong>${verdict[1]}</strong><small>${verdict[0]}</small></div>
           <div class="results-summary">
             ${failed?'<div class="auto-failure" role="alert">'+esc([a.failure_class,a.message].filter(Boolean).join(" ／ "))+'</div>':'<h2>'+esc(a.message)+'</h2>'}
+            <p class="results-load">負荷：<b>${esc(a.load_label||'無負荷')}</b></p>
             <p class="results-tf">${esc(item('transfer_function').value||'同定モデルなし')}</p>
             <p>細かさ ${esc(a.level||'')} ／ 最低 ${rpm(a.min_rpm_pps)} ／ 最高 ${rpm(a.max_rpm_pps)} ／ 走行 ${a.batch_runs} 本${a.failures.length?' ／ アラーム・注意の走行 '+a.failures.length+' 件':''}</p>
             <p id="drive-status"></p>
@@ -594,13 +646,14 @@ function renderHardware(s){
           const notes=a.failures.filter(f=>f.test===k).length;
           return `<li class="st-${st||'none'}"><b>${mark[st]||'·'}</b><div><strong>${esc(a.names[k])}</strong>
             <small>${esc((a.briefs||{})[k]||(st==='skipped'?'省略':''))}${notes?` ／ アラーム・注意の走行 ${notes} 件`:''}</small></div></li>`;}).join('')}</ul></section>
+        <section class="panel results-loads" id="results-loads" data-batch="${a.id}"><h3>負荷による違い</h3><p class="tiny">読み込み中…</p></section>
         <section class="panel auto-plots"><div class="panel-title"><h3>結果グラフ</h3></div>
           <div class="plot-grid" id="result-plots" data-batch="${a.id}"><p class="tiny">グラフを読み込み中…</p></div></section>
         ${modelTable}
         <details class="panel results-wave"><summary>最後の走行の波形</summary>${wave}</details>
         ${historyList}`;
       }
-      if(!a.active)drawResultPlots(a.id);
+      if(!a.active){drawResultPlots(a.id);drawLoadComparison(a.id);}
       if(a.saved)$('results-close').onclick=closeSavedResult;
       if(!a.active)$('results-print').onclick=printResults;
       if(!running&&h.run_id&&h.count&&!h.save_error)showSavedWave(h.run_id);

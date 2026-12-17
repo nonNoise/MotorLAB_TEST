@@ -11,7 +11,7 @@ from decimal import Decimal
 from .hardware import COMMAND_MIN, COMMAND_MAX
 from .runner import Conflict, write_json
 from .models import asset_folder
-from . import batch_report, export, hardware, sequence, system_model
+from . import loads, batch_report, export, hardware, sequence, system_model
 
 DEFAULT_MIN_RPM = 1
 DEFAULT_MAX_RPM = 1000
@@ -197,6 +197,7 @@ class Batch:
                     skipped=list(self.skipped), termination=self.termination, failure_class=self.failure_class,
                     drive_status=self.drive_status, identification=self.identification,
                     fixture=self.plan.get("fixture"), min_rpm_pps=self.plan.get("min_rpm_pps"),
+                    load=self.plan.get("load") or dict(kind="none"), load_label=loads.label(self.plan.get("load")),
                     max_rpm_pps=self.plan.get("max_rpm_pps"),
                     level=sequence.LEVELS[self.plan.get("level") or sequence.DEFAULT_LEVEL]["label"],
                     pulses_per_rev=(self.plan.get("motion") or {}).get("pulses_per_rev"),

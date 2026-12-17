@@ -44,6 +44,24 @@ def select_tests(model, tests):
     return [k for k in keys if k in tests]
 
 
+def select_level(value):
+    if value is None:
+        return sequence.DEFAULT_LEVEL
+    if value not in sequence.LEVELS:
+        raise Conflict("計測の細かさを確認してください。")
+    return value
+
+
+def level_options(rev, enc, min_pps, max_pps):
+    """Per level: label and (runs, seconds) of each test, for the estimate."""
+    out = []
+    for key, lv in sequence.LEVELS.items():
+        c = sequence.context(rev, enc, 0, min_pps, max_pps, key)
+        out.append(dict(key=key, label=lv["label"],
+                        estimate={k: list(sequence.estimate(k, c)) for k in sequence.KEYS}))
+    return out
+
+
 def rpm_to_pps(text, rev):
     if not text or not rev:
         return None
@@ -57,7 +75,8 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, character
         return None
     ref = refs[0]
     plan = dict(token=uuid.uuid4().hex, characterize=characterize, scan=ref["scan"], motion=None, fixture=fixture,
-                feedback_rpm=feedback_rpm, min_rpm=min_rpm, test_options=test_options(), tests=list(sequence.KEYS))
+                feedback_rpm=feedback_rpm, min_rpm=min_rpm, test_options=test_options(), tests=list(sequence.KEYS),
+                level=sequence.DEFAULT_LEVEL, levels=[], fixed_seconds=0)
     scan = hw.scanned
     res = scan.get("resolution", {})
     rev = res.get("command_per_rev", {}).get("value")
@@ -101,6 +120,9 @@ def offer(hw, report, fixture=None, feedback_rpm='', explore=False, *, character
     if plan["min_rpm_pps"] > plan["max_rpm_pps"]:
         plan["min_rpm_pps"], plan["max_rpm_pps"] = plan["max_rpm_pps"], plan["min_rpm_pps"]
     plan["resolution"] = res
+    plan["levels"] = level_options(rev, enc, plan["min_rpm_pps"], plan["max_rpm_pps"])
+    # 01 (slave reset, OP) and 02 (hold): about half a minute.
+    plan["fixed_seconds"] = 30
     return plan
 
 
@@ -162,6 +184,7 @@ class Batch:
                     drive_status=self.drive_status, identification=self.identification,
                     fixture=self.plan.get("fixture"), min_rpm_pps=self.plan.get("min_rpm_pps"),
                     max_rpm_pps=self.plan.get("max_rpm_pps"),
+                    level=sequence.LEVELS[self.plan.get("level") or sequence.DEFAULT_LEVEL]["label"],
                     pulses_per_rev=(self.plan.get("motion") or {}).get("pulses_per_rev"),
                     **self._run_progress(),
                     system_model=self.system_model())
@@ -347,7 +370,8 @@ class Batch:
             h.passed = 2
             noise = max(h.rest_reference["span"] if h.rest_reference else 0, h.hold_result["span"])
             self.ctx = sequence.context(p["pulses_per_rev"], p["encoder_per_rev"], noise,
-                                        self.plan["min_rpm_pps"], self.plan["max_rpm_pps"])
+                                        self.plan["min_rpm_pps"], self.plan["max_rpm_pps"],
+                                        self.plan.get("level") or sequence.DEFAULT_LEVEL)
             self.key = None
             return self._next_test(r)
         self._continue_test(r)

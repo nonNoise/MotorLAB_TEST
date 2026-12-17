@@ -44,6 +44,8 @@
       </div>
       <section id="auto-plan" class="hold-baseline" hidden>
         <h2 id="auto-title">おまかせ計測</h2><p id="motor-velocity"></p><div id="auto-range"></div>
+        <div id="level-select" class="level-select" role="radiogroup" aria-label="計測の細かさ"></div>
+        <p class="tiny" id="auto-estimate"></p>
         <details id="test-select" open><summary>実施する試験 <span id="test-count"></span></summary>
           <p class="tiny">01 通信・02 保持は常に実施します。11 同定は09・10のデータを使い、12 検証は同定モデルが必要です。 <button type="button" id="tests-all" class="button quiet">全部</button><button type="button" id="tests-none" class="button quiet">なし</button></p>
           <div id="test-boxes" class="test-boxes"></div></details>

@@ -92,6 +92,7 @@ class Action(BaseModel):
     feedback_rpm: str = Field(default="",pattern=r"^(?:[0-9]{1,8}(?:[.][0-9]{1,6})?)?$")
     min_rpm: str = Field(default="",pattern=r"^(?:[0-9]{1,8}(?:[.][0-9]{1,6})?)?$")
     tests: list[str] | None = None
+    level: str | None = Field(default=None,pattern=r"^(fine|standard|coarse)$")
     feedback_confirmed: bool = Field(default=False,strict=True)
     fixture_id: str = ""
     fixture_confirmed: bool = Field(default=False,strict=True)

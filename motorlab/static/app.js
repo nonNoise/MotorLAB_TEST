@@ -374,7 +374,8 @@ function renderCommissioning(s){
     $('auto-start').textContent='計測開始';
     renderTestBoxes(plan);
     $('test-select').hidden=!ready;
-    $('auto-start').onclick=()=>action('auto_start',{auto_token:plan.token,tests:selectedTests()});
+    $('level-select').hidden=$('auto-estimate').hidden=!ready;
+    $('auto-start').onclick=()=>action('auto_start',{auto_token:plan.token,tests:selectedTests(),level:selectedLevel()});
   }
   setupProfile(s,pending||!!s.turn_start);
   if(pending)$('backend-availability').textContent='選択したモードはまだ適用されていません。上の「モードを適用」を押してください。';
@@ -394,17 +395,30 @@ $('fixture-id').onchange=()=>{
 $('feedback-rpm').oninput=$('min-rpm').oninput=()=>renderCommissioning(state);
 $('discover').addEventListener('click',()=>$('feedback-rpm').reportValidity()&&$('min-rpm').reportValidity()&&action('discover',{characterize:true,one_rev:true,feedback_rpm:$('feedback-rpm').value,min_rpm:$('min-rpm').value,fixture_id:$('fixture-id').value}));
 $('setup-confirm').addEventListener('click',()=>action('setup_confirm'));
+let autoPlan=null;
 function renderTestBoxes(plan){
   const box=$('test-boxes');
+  autoPlan=plan;
   if(box.dataset.token!==plan.token){
     box.dataset.token=plan.token;
+    const chosen=document.querySelector('#level-select input:checked')?.value||plan.level;
+    $('level-select').innerHTML=(plan.levels||[]).map(l=>`<label><input type="radio" name="auto-level" value="${esc(l.key)}" ${l.key===chosen?'checked':''}><span>${esc(l.label)}</span></label>`).join('');
+    $('level-select').querySelectorAll('input').forEach(x=>x.onchange=countTests);
     box.innerHTML=(plan.test_options||[]).map(o=>`<label><input type="checkbox" value="${esc(o.key)}" ${(plan.tests||[]).includes(o.key)?'checked':''}> ${esc(o.name)}</label>`).join('');
     box.querySelectorAll('input').forEach(x=>x.onchange=countTests);
   }
   countTests();
 }
 function selectedTests(){return [...$('test-boxes').querySelectorAll('input:checked')].map(x=>x.value);}
-function countTests(){$('test-count').textContent=`${selectedTests().length} / ${$('test-boxes').querySelectorAll('input').length}`;}
+function selectedLevel(){return document.querySelector('#level-select input:checked')?.value;}
+function countTests(){
+  $('test-count').textContent=`${selectedTests().length} / ${$('test-boxes').querySelectorAll('input').length}`;
+  const lv=(autoPlan?.levels||[]).find(l=>l.key===selectedLevel());
+  if(!lv){$('auto-estimate').textContent='';return;}
+  let runs=0,sec=autoPlan.fixed_seconds||0;
+  for(const k of selectedTests()){const e=lv.estimate[k];if(e){runs+=e[0];sec+=e[1];}}
+  $('auto-estimate').textContent=`${lv.label}：約 ${runs} 走・約 ${Math.max(1,Math.round(sec/60))} 分（08は最大で計算。1走あたり起動・保存の約4秒を含む）`;
+}
 $('tests-all').onclick=()=>{$('test-boxes').querySelectorAll('input').forEach(x=>x.checked=true);countTests();};
 $('tests-none').onclick=()=>{$('test-boxes').querySelectorAll('input').forEach(x=>x.checked=false);countTests();};
 $('setup-reset').addEventListener('click',()=>action('setup_reset'));
@@ -466,7 +480,7 @@ function renderHardware(s){
         ${a.active&&a.runs_planned?`<div class="auto-progress"><span>走行</span><progress value="${a.runs_in_test}" max="${a.runs_planned}"></progress><b>${a.runs_in_test} / ${a.runs_exact?'':'最大 '}${a.runs_planned}</b></div>`:''}
         ${a.batch_planned?`<div class="auto-progress"><span>全体</span><progress value="${a.batch_runs}" max="${a.batch_planned}"></progress><b>${a.batch_runs} / ${a.batch_planned} 走</b></div>`:''}
         ${a.active?`<p><strong>${esc(a.label)}</strong><br>${esc(params)}</p>`:''}
-        <p>最低 ${rpm(a.min_rpm_pps)} ／ 最高 ${rpm(a.max_rpm_pps)}</p>
+        <p>細かさ ${esc(a.level||'')} ／ 最低 ${rpm(a.min_rpm_pps)} ／ 最高 ${rpm(a.max_rpm_pps)}</p>
         ${a.failures.length?`<p>不合格・中断の走行 ${a.failures.length} 件（記録して続行）</p>`:''}
         ${a.active?'':'<p id="auto-final">モデル検証　'+esc(({VALIDATED:'合格',REJECTED:'不合格'})[a.identification]||'未検証')+'<br><a href="/api/runs/'+a.id+'/System_Model.json">System_Model.json ↓</a> · <a href="/api/runs/'+a.id+'/report.html" target="_blank" rel="noopener">レポート ↗</a></p>'}
         </aside><div class="auto-main">

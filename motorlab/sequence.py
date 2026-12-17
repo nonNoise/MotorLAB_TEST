@@ -23,11 +23,11 @@ FIXED = (("comm", "01", "通信確認（スレーブリセット付き）"), ("h
 TESTS = (
     ("scale", "03", "方向・スケール（±1回転往復）"),
     ("deadband", "04", "分解能・不感帯（微小ステップ正逆）"),
-    ("repeat", "05", "位置決め再現性（両側から5回）"),
+    ("repeat", "05", "位置決め再現性（両側から往復）"),
     ("sweep", "06", "速度スイープ（最低〜最高rpm）"),
     ("rpm", "07", "最低・最高rpmチェック"),
     ("accel", "08", "加速度限界"),
-    ("step", "09", "ステップ応答（3振幅・正逆）"),
+    ("step", "09", "ステップ応答（振幅・正逆）"),
     ("freq", "10", "周波数応答（対数正弦）"),
     ("ident", "11", "モデル同定（09・10のデータから）"),
     ("validate", "12", "独立検証（チャープ・三角波）"),
@@ -37,10 +37,32 @@ NAMES = {k: f"{n} {name}" for k, n, name in FIXED + TESTS}
 NUMBER = {k: int(n) for k, n, _ in FIXED + TESTS}
 KEYS = [k for k, _, _ in TESTS]
 
-ACCEL_RISES_MS = (1000, 500, 250, 125, 64, 32, 16, 8, 4)
-FREQ_POINTS = 12
 FREQ_RANGE_HZ = (.5, 100.)
-SWEEP_POINTS = 10
+
+# Detail level. Batch time is mostly a fixed cost per run (engine start,
+# PREOP -> OP, enable, save: about RUN_OVERHEAD_S), so levels differ in the
+# number of runs rather than in run length.
+LEVELS = {
+    "fine": dict(label="詳細", deadband_ratio=1.5, repeat_cycles=5, sweep_points=10,
+                 accel_rises=(1000, 500, 250, 125, 64, 32, 16, 8, 4), accel_fractions=(.25, .5, 1),
+                 step_sizes=(400, 100, 20), freq_points=12),
+    "standard": dict(label="標準", deadband_ratio=2, repeat_cycles=3, sweep_points=6,
+                     accel_rises=(1000, 250, 64, 16, 4), accel_fractions=(.5, 1),
+                     step_sizes=(400, 20), freq_points=8),
+    "coarse": dict(label="粗い", deadband_ratio=3, repeat_cycles=2, sweep_points=3,
+                   accel_rises=(500, 125, 32, 8), accel_fractions=(1,),
+                   step_sizes=(100,), freq_points=6),
+}
+DEFAULT_LEVEL = "standard"
+RUN_OVERHEAD_S = 4
+# Fine-level values, kept for reference and tests.
+ACCEL_RISES_MS = LEVELS["fine"]["accel_rises"]
+FREQ_POINTS = LEVELS["fine"]["freq_points"]
+SWEEP_POINTS = LEVELS["fine"]["sweep_points"]
+
+
+def level(c):
+    return LEVELS[c.get("level") or DEFAULT_LEVEL]
 
 
 def validation_r2():
@@ -61,9 +83,11 @@ ENABLE_PRE_MAX_MS = 8000
 MAX_POINTS = 60000  # native MAX_POINTS: one run is at most 60 s
 
 
-def context(rev, enc, noise, min_pps, max_pps):
+def context(rev, enc, noise, min_pps, max_pps, detail=DEFAULT_LEVEL):
+    if detail not in LEVELS:
+        raise ValueError(f"unknown level {detail}")
     q = rev / enc
-    return dict(rev=rev, enc=enc, q=q, qi=math.ceil(q), noise=noise,
+    return dict(rev=rev, enc=enc, q=q, qi=math.ceil(q), noise=noise, level=detail,
                 min_pps=min_pps, max_pps=max_pps, r2=validation_r2(), model=None, pre=ENABLE_PRE_MS)
 
 
@@ -140,16 +164,17 @@ def sweep_speeds(c):
     lo, hi = c["min_pps"], c["max_pps"]
     if lo >= hi:
         return [hi]
-    return sorted({int(round(x)) for x in np.geomspace(lo, hi, SWEEP_POINTS)})
+    return sorted({int(round(x)) for x in np.geomspace(lo, hi, level(c)["sweep_points"])})
 
 
 def step_amplitudes(c):
     rev, qi = c["rev"], c["qi"]
-    return sorted({max(8 * qi, rev // 400), max(8 * qi, rev // 100), max(8 * qi, rev // 20)})
+    return sorted({max(8 * qi, rev // d) for d in level(c)["step_sizes"]})
 
 
-def frequencies():
-    return [int(round(1000 * f)) for f in np.geomspace(*FREQ_RANGE_HZ, FREQ_POINTS)]
+def frequencies(c=None):
+    n = level(c)["freq_points"] if c else FREQ_POINTS
+    return [int(round(1000 * f)) for f in np.geomspace(*FREQ_RANGE_HZ, n)]
 
 
 def sine_amplitude(c, f_hz):
@@ -167,7 +192,7 @@ def sine(c, f_mhz):
 
 
 def accel_speeds(c):
-    return sorted({max(c["min_pps"], int(c["max_pps"] * k)) for k in (.25, .5, 1)})
+    return sorted({max(c["min_pps"], int(c["max_pps"] * k)) for k in level(c)["accel_fractions"]})
 
 
 def plan_static(key, c):
@@ -181,12 +206,12 @@ def plan_static(key, c):
             n = int(round(a))
             if not sizes or n > sizes[-1]:
                 sizes.append(n)
-            a *= 1.5
+            a *= level(c)["deadband_ratio"]
         return [spec("Step", duration=600, rise=50, amplitude=s * n, size=n, dir=s) for n in sizes for s in (1, -1)]
     if key == "repeat":
         size = max(10 * qi, rev // 10)
         return [spec("Step", pre=200, duration=1000, post=500, rise=300, amplitude=s * size, size=size, dir=s, cycle=i)
-                for i in range(5) for s in (1, -1, -1, 1)]
+                for i in range(level(c)["repeat_cycles"]) for s in (1, -1, -1, 1)]
     if key == "sweep":
         return [ramp(c, s * v) for v in sweep_speeds(c) for s in (1, -1)]
     if key == "rpm":
@@ -196,7 +221,7 @@ def plan_static(key, c):
         return [spec("Step", duration=1000, rise=2, amplitude=s * n, size=n, dir=s)
                 for n in step_amplitudes(c) for s in (1, -1)]
     if key == "freq":
-        return [sine(c, f) for f in frequencies()]
+        return [sine(c, f) for f in frequencies(c)]
     if key == "validate":
         if not c.get("model"):
             return []
@@ -225,8 +250,23 @@ def planned_runs(key, c, done):
         trials = [x for x in done if x["spec"]["tag"]["speed"] == v]
         pairs = [trials[i:i + 2] for i in range(0, len(trials), 2)]
         failed = any(len(p) == 2 and not all(x["metrics"].get("accel_ok") for x in p) for p in pairs)
-        total += len(trials) if failed else 2 * len(ACCEL_RISES_MS)
+        total += len(trials) if failed else 2 * len(level(c)["accel_rises"])
     return total, False
+
+
+def estimate(key, c):
+    """(runs, seconds) for one test at this level; 08 counts its maximum."""
+    if key == "ident":
+        return 0, 0
+    if key == "accel":
+        runs = [spec("Ramp", pre=200, duration=2 * r + 300, post=400, rise=r, rate=1)
+                for _ in accel_speeds(c) for r in level(c)["accel_rises"] for _ in (1, -1)]
+    elif key == "validate":
+        runs = plan_static(key, dict(c, model=c.get("model") or True))
+    else:
+        runs = plan_static(key, c)
+    runs = [with_preroll(s, c) for s in runs]
+    return len(runs), sum((s["pre"] + s["duration"] + s["post"]) / 1000 + RUN_OVERHEAD_S for s in runs)
 
 
 def plan_next(key, c, done):
@@ -245,9 +285,9 @@ def plan_next(key, c, done):
         if trials and not all(x["metrics"].get("accel_ok") for x in trials[-2:]):
             continue
         k = len(trials) // 2
-        if k >= len(ACCEL_RISES_MS):
+        if k >= len(level(c)["accel_rises"]):
             continue
-        rise = ACCEL_RISES_MS[k]
+        rise = level(c)["accel_rises"][k]
         return spec("Ramp", pre=200, duration=2 * rise + 300, post=400, rise=rise, rate=v,
                     speed=v, dir=1, accel_pps2=v * 1000 / rise)
     return None

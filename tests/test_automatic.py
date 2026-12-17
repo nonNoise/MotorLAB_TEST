@@ -115,7 +115,7 @@ def test_full_sequence_identifies_the_plant(rig):
     plan = b.r.auto_offer
     assert [o["key"] for o in plan["test_options"]] == sequence.KEYS
     assert plan["min_rpm_pps"] == 166 and plan["max_rpm_pps"] == 166666
-    b.start()
+    b.start(level="fine")
     batch = b.run()
     assert batch.completed, batch.message
     assert b.calls[:2] == [0, 1] and set(b.calls[2:]) == {2}
@@ -164,7 +164,7 @@ def test_selected_tests_and_rpm_range(rig):
     assert plan["min_rpm_pps"] == 1666 and plan["max_rpm_pps"] == 100000
     with pytest.raises(Conflict):
         b.start(tests=["nope"])
-    b.start(tests=["sweep", "rpm"])
+    b.start(tests=["sweep", "rpm"], level="fine")
     batch = b.run()
     assert batch.completed and batch.tests == ["sweep", "rpm"]
     assert set(batch.records) == {"sweep", "rpm"}
@@ -178,7 +178,7 @@ def test_alarm_is_recorded_and_the_batch_continues(rig):
     b = rig
     # Short acceleration ramps trip the drive (603Fh 0x2310).
     b.state.alarm = lambda s: s["shape"] == 2 and s["rise"] <= 64
-    b.start(tests=["accel", "step"])
+    b.start(tests=["accel", "step"], level="fine")
     batch = b.run()
     assert batch.completed, batch.message
     acc = batch.summaries["accel"]
@@ -206,7 +206,7 @@ def test_slow_enable_gets_a_longer_preroll(rig):
 
 def test_run_progress_in_view(rig):
     b = rig
-    b.start(tests=["scale", "accel"])
+    b.start(tests=["scale", "accel"], level="fine")
     seen = []
     while b.r.automatic.active:
         v = b.r.automatic.view()
@@ -220,6 +220,27 @@ def test_run_progress_in_view(rig):
     assert all(x[1] <= x[2] for x in seen)
     v = b.r.automatic.view()
     assert v["batch_runs"] == v["batch_planned"] == len(b.r.automatic.history) - 2
+
+
+@pytest.mark.parametrize("detail,runs", [("standard", 76), ("coarse", 46)])
+def test_levels_cut_runs_and_still_identify(rig, detail, runs):
+    b = rig
+    plan = b.r.auto_offer
+    est = next(x for x in plan["levels"] if x["key"] == detail)["estimate"]
+    fine = next(x for x in plan["levels"] if x["key"] == "fine")["estimate"]
+    assert sum(e[0] for k, e in est.items() if k != "validate") == runs
+    assert sum(e[1] for e in est.values()) < .65 * sum(e[1] for e in fine.values())
+    with pytest.raises(Conflict):
+        b.start(level="nope")
+    b.start(level=detail)
+    batch = b.run()
+    assert batch.completed, batch.message
+    assert batch.view()["level"] == sequence.LEVELS[detail]["label"]
+    ident = batch.summaries["ident"]
+    assert ident["order"] == 2 and ident["natural_frequency_hz"] == pytest.approx(40, rel=.25)
+    assert batch.identification == "VALIDATED"
+    assert abs(b.state.position) < 50
+    assert len(batch.history) - 2 <= runs + 2
 
 
 def test_validation_is_skipped_without_a_model(rig):

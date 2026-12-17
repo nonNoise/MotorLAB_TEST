@@ -157,6 +157,42 @@ def test_full_sequence_identifies_the_plant(rig):
         assert (b.r.root / x["run"] / "samples.csv").is_file()
 
 
+def test_motor_model_and_plots_for_other_programs(rig):
+    b = rig
+    b.start(level="coarse")
+    batch = b.run()
+    folder = b.r.root / batch.id
+    m = json.loads((folder / "motor_model.json").read_text(encoding="utf8"))
+    assert m["schema"] == "motorlab.motor_model.v1" and m["identification"] == "VALIDATED"
+    rad = 2 * math.pi / 10000
+    assert m["conversion"]["rad_per_command_pulse"] == pytest.approx(rad)
+    mod = m["model"]
+    assert mod["order"] == 2 and len(mod["transfer_function"]["den"]) == 3
+    # Continuous state space reproduces the transfer function's DC gain.
+    A, B, C = (np.array(mod["state_space"][k]) for k in "ABC")
+    assert (C @ np.linalg.solve(-A, B)).item() == pytest.approx(mod["gain"], rel=1e-6)
+    d = mod["discrete"]
+    assert np.array(d["A"]).shape == (2, 2) and np.array(d["B"]).shape == (2, 1)
+    assert np.array(d["C"]).shape == (1, 2) and np.array(d["D"]).shape == (1, 1)
+    # Discrete step reaches the same gain.
+    x, A, B, C = np.zeros((2, 1)), np.array(d["A"]), np.array(d["B"]), np.array(d["C"])
+    for _ in range(2000):
+        x = A @ x + B
+    assert (C @ x).item() == pytest.approx(mod["gain"], rel=1e-3)
+    assert m["limits"]["max_speed_rad_s"] == pytest.approx(1000 * 2 * math.pi / 60, rel=.01)
+    assert m["limits"]["max_acceleration_rad_s2"] > 0 and m["frequency_response"]
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("example", "examples/motor_model_example.py")
+    example = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(example)
+    motor = example.MotorModel(folder / "motor_model.json")
+    out = [motor.step(.1) for _ in range(300)]
+    assert out[0] == 0 and out[-1] == pytest.approx(.1 * mod["gain"], rel=1e-2)
+    p = json.loads((folder / "plots.json").read_text(encoding="utf8"))
+    assert p["step"] and p["step"][0]["model"] and len(p["step"][0]["t"]) <= 600
+    assert p["freq"]["model"]["f"] and p["sweep"] and p["accel"] and p["validate"]
+
+
 def test_selected_tests_and_rpm_range(rig):
     b = rig
     b.act("discover", characterize=True, feedback_rpm="600", min_rpm="10")

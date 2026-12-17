@@ -11,7 +11,7 @@ from decimal import Decimal
 from .hardware import COMMAND_MIN, COMMAND_MAX
 from .runner import Conflict, write_json
 from .models import asset_folder
-from . import batch_report, hardware, sequence, system_model
+from . import batch_report, export, hardware, sequence, system_model
 
 DEFAULT_MIN_RPM = 1
 DEFAULT_MAX_RPM = 1000
@@ -207,6 +207,15 @@ class Batch:
             write_json(folder / "System_Model.json", dict(batch=self.id, model_ref=r.hw.ref, termination=self.termination,
                                                           items=data["system_model"], tests=self.summaries,
                                                           failures=data["failures"]))
+            if self.ctx:
+                write_json(folder / "motor_model.json", export.motor_model(
+                    self.id, datetime.now(timezone.utc).isoformat(), self.ctx, self.summaries,
+                    self.identification, r.hw.ref))
+                try:
+                    plots = export.plots(self.ctx, self.summaries, self.records)
+                except (ValueError, KeyError, TypeError, IndexError, ZeroDivisionError) as exc:
+                    plots = dict(error=str(exc))
+                write_json(folder / "plots.json", plots)
             batch_report.finish(r.root, folder, data)
             archive = asset_folder(r.root, r.hw.ref) / "automatic"
             archive.mkdir(exist_ok=True)

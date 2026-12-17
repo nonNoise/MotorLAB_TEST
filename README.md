@@ -97,6 +97,18 @@ AUTOでは6041hのFault（bit 3）または603Fhの非ゼロをドライブ異�
 
 工程00のPDOはスキャン時点の実機構成としてそのまま個体モデルに保存します。機種定義との比較や不一致時のCLI再読取は行いません。開始OK時は同じスキャン条件が維持されていることを再確認します。工程01以降のCエンジンは従来どおり運転用PDOを設定し、通信とドライブ状態を監視します。運転用の構成が確立できない場合は試験を進めません。
 
+### 結果グラフとモデルJSON（他のプログラムで使う）
+
+計測が終わると結果画面に「結果グラフ」が並びます：09 ステップ応答（実測と同定モデル）、10 周波数応答のゲイン・位相（実測とモデル）、12 独立検証（実測とモデル予測）、06 速度スイープ、08 加速度限界、04 不感帯。上のボタンからダウンロードできます。
+
+- **モデルJSON（制御設計用）** `motor_model.json`（スキーマ `motorlab.motor_model.v1`）：SI単位（rad・s）。
+  - `model`：次数・ゲイン・むだ時間・固有周波数・減衰比、`transfer_function`（num/den、sの降べき＋delay_s）、`state_space`（連続 A,B,C,D）、`discrete`（1 ms ZOH の A,B,C,D と delay_samples）。
+  - `limits`：最高速度・最低安定速度・最大加速度（速度ごと）・指令／エンコーダ分解能・最小動作量・ロストモーション・再現性。
+  - `performance`（帯域・ステップ特性）、`frequency_response`（実測点）、`validation`（R²）、`conversion`（pulse⇔rad）。
+- **System_Model.json**：EtherCAT取得値を含む全項目。**グラフデータ** `plots.json`：上のグラフの元データ。
+
+モデルは「位置指令 θ_cmd → 実位置 θ」の閉ループ位置サーボです（トルク・電流のモデルではありません）。倒立振子などでは、制御器が毎周期 θ_cmd を出し、モーターがこのモデルで追従するアクチュエータとして使います。速度・加速度は `limits` の範囲で使ってください。numpy だけで読む例は [examples/motor_model_example.py](examples/motor_model_example.py) です（`MotorModel(path).step(theta_cmd)` で1周期進めます）。scipy があれば `scipy.signal.TransferFunction(num, den)` と delay_s から再離散化できます。
+
 ### 保存結果
 
 機種定義は `models/` に残し、今回の読取結果は個体履歴の `scans/<scan ID>/TLC57-E_Model.json` などに分けて保存します。AUTOのフォルダは `results/AUTO-<ID>/` です。途中で止まった場合にも実測済みの範囲を記録します。
@@ -106,6 +118,8 @@ AUTOでは6041hのFault（bit 3）または603Fhの非ゼロをドライブ異�
 | 機種名_Model.json、Fixture_Model.json | 今回のスキャン、使用した治具と確認記録 |
 | System_Model.json | EtherCAT取得値・計測・導出・同定の全項目と、試験ごとの集計（tests） |
 | summary.json、result.json | 進捗と最終結果、試験ごとの状態、走行ID、不合格の理由 |
+| motor_model.json | 制御設計用のモデル（SI単位、伝達関数・状態空間・離散モデル・上限） |
+| plots.json | 結果グラフのデータ |
 | identified_model.json、validation.json | 11 の同定モデル、12 の独立検証。算出できない値はnull |
 | report.html | ブラウザから開ける結果一覧。印刷でPDF保存可能 |
 

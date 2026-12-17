@@ -492,12 +492,20 @@ function renderHardware(s){
         ${a.active?`<p><strong>${esc(a.label)}</strong><br>${esc(params)}</p>`:''}
         <p>細かさ ${esc(a.level||'')} ／ 最低 ${rpm(a.min_rpm_pps)} ／ 最高 ${rpm(a.max_rpm_pps)}</p>
         ${a.failures.length?`<p>不合格・中断の走行 ${a.failures.length} 件（記録して続行）</p>`:''}
-        ${a.active?'':'<p id="auto-final">モデル検証　'+esc(({VALIDATED:'合格',REJECTED:'不合格'})[a.identification]||'未検証')+'<br><a href="/api/runs/'+a.id+'/System_Model.json">System_Model.json ↓</a> · <a href="/api/runs/'+a.id+'/report.html" target="_blank" rel="noopener">レポート ↗</a></p>'}
+        ${a.active?'':'<p id="auto-final">モデル検証　'+esc(({VALIDATED:'合格',REJECTED:'不合格'})[a.identification]||'未検証')+'</p>'}
         </aside><div class="auto-main">
         <section class="panel chart-panel"><div class="panel-title"><h3>応答波形</h3><span class="counter">${running?'LIVE':'記録波形'}</span></div>
         <div id="hw-plot"></div><div class="chart-footer" id="hw-data"></div></section>
         <section class="metrics" id="axis-values"></section>
         </div></div>
+        ${a.active?'':`<section class="panel auto-plots"><div class="panel-title"><h3>結果グラフ</h3>
+          <div class="downloads">
+            <a class="button primary" href="/api/runs/${a.id}/motor_model.json" download="motor_model_${a.id}.json">モデルJSON（制御設計用）↓</a>
+            <a class="button secondary" href="/api/runs/${a.id}/System_Model.json" download="System_Model_${a.id}.json">System_Model.json ↓</a>
+            <a class="button secondary" href="/api/runs/${a.id}/plots.json" download="plots_${a.id}.json">グラフデータ ↓</a>
+            <a class="button secondary" href="/api/runs/${a.id}/report.html" target="_blank" rel="noopener">レポート ↗</a>
+          </div></div>
+          <div class="plot-grid" id="result-plots" data-batch="${a.id}"><p class="tiny">グラフを読み込み中…</p></div></section>`}
         <section class="panel auto-results"><h3>システムモデル（計測・導出・同定）</h3>
         <div class="report-table-wrap"><table class="model-table"><thead><tr><th>項目</th><th>値</th><th>単位</th><th>取得元</th></tr></thead><tbody>
         ${model.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(show(x.value))}</td><td>${esc(x.unit||'')}</td><td>${labels[x.source]||esc(x.source)}${['none','not_applicable','unknown'].includes(x.source)&&x.detail?'<small class="model-why">'+esc(x.detail)+'</small>':''}</td></tr>`).join('')}
@@ -510,6 +518,7 @@ function renderHardware(s){
           return `<p>${i+1}. <strong>${esc(item.label)}</strong> ${item.ok?'':'（NG）'}　位置幅 ${item.summary?.span??'—'} pulse ／ 最大偏差 ${item.summary?.error??'—'} pulse
             <a href="${url}samples.csv">CSV</a> · <a href="${url}result.json">JSON</a></p>`;
         }).join('')}</details>`;
+      if(!a.active)drawResultPlots(a.id);
       if(!running&&h.run_id&&h.count&&!h.save_error)showSavedWave(h.run_id);
       else if(!running)$('hw-plot').textContent='記録波形はありません';
       if(a.active){
@@ -628,6 +637,76 @@ function renderHardware(s){
     }
   }
   $('hw-data').textContent=h.last?`${h.count} samples ／ 位置 ${h.last[3]} pulse ／ 速度 ${h.last[4]} pulse/s ／ 状態 0x${h.last[5].toString(16)} ／ WKC ${h.last[8]}`:running?'サンプル待ち':'';
+}
+
+// Result graphs from the batch's plots.json, side by side.
+function drawResultPlots(id){
+  const grid=$('result-plots');
+  if(!grid)return;
+  fetch('/api/runs/'+id+'/plots.json').then(r=>{if(!r.ok)throw Error(r.status);return r.json();}).then(p=>{
+    if(!grid.isConnected)return;
+    if(p.error){grid.innerHTML='<p class="tiny">グラフを作れませんでした：'+esc(p.error)+'</p>';return;}
+    const cards=[];
+    const card=(title,note)=>{const d=document.createElement('div');d.className='plot-card';d.innerHTML=`<h4>${esc(title)}</h4><div class="plot-box"></div><p class="tiny">${esc(note||'')}</p>`;cards.push(d);return d.querySelector('.plot-box');};
+    const base=(x,y,extra={})=>({...layout(),height:260,margin:{l:52,r:16,t:8,b:40},showlegend:true,legend:{orientation:'h',y:-.25,font:{size:10}},
+      xaxis:{title:{text:x},...(extra.xaxis||{})},yaxis:{title:{text:y},...(extra.yaxis||{})},...(extra.rest||{})});
+    const cfg={...chartConfig,displayModeBar:false};
+    const jobs=[];
+    const colors=['#177668','#bb631e','#4a6fa5','#8a5a9e','#6b8e23','#c0392b'];
+    if(p.step?.length){
+      const box=card('09 ステップ応答（振幅で正規化）','実線＝実測、点線＝同定モデル。1.0が指令値');
+      const tr=[];p.step.forEach((s,i)=>{const c=colors[i%colors.length],n=`${s.size} pulse ${s.dir>0?'正':'逆'}`;
+        tr.push({x:s.t,y:s.pos,name:n,mode:'lines',line:{color:c,width:1.5}});
+        if(s.model)tr.push({x:s.t,y:s.model,name:n+' モデル',mode:'lines',line:{color:c,dash:'dot',width:1},showlegend:false});});
+      tr.push({x:p.step[0].t,y:p.step[0].cmd,name:'指令',mode:'lines',line:{color:'#999',width:1}});
+      jobs.push([box,tr,base('時間 (s)','位置 / 振幅')]);
+    }
+    if(p.freq?.f?.length){
+      const m=p.freq.model;
+      const g=card('10 周波数応答・ゲイン',p.freq.bandwidth_hz?`−3 dB帯域 ${p.freq.bandwidth_hz.toPrecision(3)} Hz`:'');
+      jobs.push([g,[{x:p.freq.f,y:p.freq.gain_db,name:'実測',mode:'markers+lines',line:{color:colors[0]}},
+        ...(m?[{x:m.f,y:m.gain_db,name:'モデル',mode:'lines',line:{color:colors[1],dash:'dot'}}]:[])],
+        base('周波数 (Hz)','ゲイン (dB)',{xaxis:{type:'log'}})]);
+      const ph=card('10 周波数応答・位相','位相遅れはむだ時間と帯域で決まります');
+      jobs.push([ph,[{x:p.freq.f,y:p.freq.phase,name:'実測',mode:'markers+lines',line:{color:colors[0]}},
+        ...(m?[{x:m.f,y:m.phase,name:'モデル',mode:'lines',line:{color:colors[1],dash:'dot'}}]:[])],
+        base('周波数 (Hz)','位相 (deg)',{xaxis:{type:'log'}})]);
+    }
+    if(p.validate?.length){
+      const v=p.validate[0];
+      const box=card(`12 独立検証（${v.kind}）`,p.validate.map(x=>`${x.kind} R² ${x.r2==null?'—':x.r2.toFixed(3)}`).join(' ／ '));
+      jobs.push([box,[{x:v.t,y:v.cmd,name:'指令',mode:'lines',line:{color:'#999',width:1}},
+        {x:v.t,y:v.pos,name:'実測',mode:'lines',line:{color:colors[0],width:1.5}},
+        {x:v.t,y:v.model,name:'モデル予測',mode:'lines',line:{color:colors[1],dash:'dot',width:1.2}}],base('時間 (s)','位置 (pulse)')]);
+    }
+    if(p.sweep?.length){
+      const box=card('06 速度スイープ','実測速度（正・逆）と速度リップル');
+      const x=p.sweep.map(s=>s.rpm);
+      jobs.push([box,[{x,y:x,name:'指令',mode:'lines',line:{color:'#999',dash:'dot'}},
+        {x,y:p.sweep.map(s=>s.measured_rpm[0]),name:'実測 正',mode:'markers+lines',line:{color:colors[0]}},
+        {x,y:p.sweep.map(s=>s.measured_rpm[1]==null?null:-s.measured_rpm[1]),name:'実測 逆（符号反転）',mode:'markers',marker:{color:colors[2]}},
+        {x,y:p.sweep.map(s=>s.ripple_pct),name:'リップル (%)',mode:'markers+lines',yaxis:'y2',line:{color:colors[1],width:1}}],
+        base('指令速度 (rpm)','実測速度 (rpm)',{xaxis:{type:'log'},yaxis:{type:'log'},rest:{yaxis2:{overlaying:'y',side:'right',showgrid:false,title:{text:'%'}}}})]);
+    }
+    if(p.accel?.length){
+      const box=card('08 加速度限界','速度ごとに合格した最大加速度と、最初に不合格になった加速度');
+      const x=p.accel.map(a=>a.rpm.toPrecision(4)+' rpm');
+      jobs.push([box,[{type:'bar',x,y:p.accel.map(a=>a.max_ok_rev_s2),name:'合格最大',marker:{color:colors[0]}},
+        {type:'bar',x,y:p.accel.map(a=>a.first_fail_rev_s2),name:'最初の不合格',marker:{color:colors[1]}}],
+        base('速度','加速度 (rev/s²)',{yaxis:{type:'log'}})]);
+    }
+    if(p.deadband?.length){
+      const box=card('04 分解能・不感帯','指令量に対する実移動量（正・逆）。点線が指令どおり');
+      const x=p.deadband.map(d=>d.size);
+      jobs.push([box,[{x,y:x,name:'指令どおり',mode:'lines',line:{color:'#999',dash:'dot'}},
+        {x,y:p.deadband.map(d=>d.plus),name:'正',mode:'markers+lines',line:{color:colors[0]}},
+        {x,y:p.deadband.map(d=>d.minus==null?null:-d.minus),name:'逆（符号反転）',mode:'markers+lines',line:{color:colors[2]}}],
+        base('指令 (pulse)','実移動 (pulse)')]);
+    }
+    grid.replaceChildren(...cards);
+    if(!cards.length)grid.innerHTML='<p class="tiny">表示できる試験結果がありません。</p>';
+    jobs.forEach(([box,tr,l])=>Plotly.newPlot(box,tr,l,cfg));
+  }).catch(()=>{if(grid.isConnected)grid.innerHTML='<p class="tiny">グラフデータを取得できません。</p>';});
 }
 
 function showSavedWave(run){

@@ -44,6 +44,13 @@ def derive(batch, root, sdo_objects, rev, object_dictionary=None):
     if batch.ctx:
         out.extend(sequence.model_items(batch.summaries, batch.ctx, item))
 
+    inertia = getattr(batch, "load_estimate", None)
     for key, name, unit in NOT_DERIVABLE:
+        if key == "inertia" and inertia:
+            spread = inertia.get("spread_pct")
+            out.append(item(key, name, float(f'{inertia["value_kg_m2"]:.4g}'), unit, "load_test",
+                            "おもり試験（" + "・".join({"symmetric": "左右対称", "single": "片側"}[k] for k in inertia["from_stages"])
+                            + "）から推定" + (f"、段間の差 {spread:.0f} %" if spread is not None else "") + "。load_model.json 参照"))
+            continue
         out.append(item(key, name, None, unit, "not_derivable", NO_TORQUE))
     return out

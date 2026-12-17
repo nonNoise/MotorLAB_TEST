@@ -253,6 +253,23 @@ def load_comparison(run_id: str):
     return loads.compare(runner.root, current)
 
 
+@app.get("/api/runs/{run_id}/load_model.json")
+def load_model_file(run_id: str):
+    """The three load stages as JSON; built on request for batches saved before it existed."""
+    if not re.fullmatch(r"AUTO-[0-9a-f]{32}", run_id):
+        raise HTTPException(404)
+    file = runner.root / run_id / "load_model.json"
+    if not file.is_file():
+        try:
+            current = json.loads((runner.root / run_id / "summary.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise HTTPException(404)
+        if current.get("active"):
+            raise HTTPException(404)
+        file.write_text(json.dumps(loads.load_model(runner.root, current), ensure_ascii=False, indent=2), encoding="utf-8")
+    return FileResponse(file, filename=run_id + "-load_model.json")
+
+
 @app.get("/api/runs/{run_id}/results.pdf")
 def results_pdf(run_id: str):
     """14 結果 as a PDF with graphs; built on request for batches saved before it existed."""
@@ -274,7 +291,7 @@ def results_pdf(run_id: str):
 def saved(run_id: str, filename: str):
     if re.fullmatch(r"AUTO-[0-9a-f]{32}",run_id) and filename in (
             "reference.json","handturn.csv","handturn.json","report.html","summary.json","result.json","Preliminary_Model.json","Fixture_Model.json",
-            "operating_envelope.json","identified_model.json","validation.json","System_Model.json","motor_model.json","plots.json"):
+            "operating_envelope.json","identified_model.json","validation.json","System_Model.json","motor_model.json","load_model.json","plots.json"):
         file=runner.root/run_id/filename
         if file.is_file():
             if filename=="report.html":

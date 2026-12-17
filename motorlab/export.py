@@ -44,7 +44,7 @@ def _matrices(d):
     return dict(A=A, B=B, C=C, D=[[float(np.ravel(d["D"])[0]) if np.size(d["D"]) else 0.]])
 
 
-def motor_model(batch_id, created_at, ctx, summaries, identification, model_ref):
+def motor_model(batch_id, created_at, ctx, summaries, identification, model_ref, load_model=None):
     """Identified actuator model for controller design (e.g. an inverted pendulum).
 
     The motor with its drive is a closed-loop position servo:
@@ -102,9 +102,20 @@ def motor_model(batch_id, created_at, ctx, summaries, identification, model_ref)
                             for p in fr.get("points") or []],
         validation=dict(min_r2=_f(va.get("min_r2")), threshold_r2=_f(va.get("threshold_r2")),
                         runs=[dict(kind=x["kind"], r2=_f(x["r2"])) for x in va.get("runs") or []]),
+        load=_load(load_model, batch_id),
         notes=["位置指令→実位置の閉ループ応答です。電流・トルク制御のモデルではありません。",
                "むだ時間には EtherCAT 1 ms 周期とドライブの遅れが含まれます。制御周期が違う場合は連続系モデルを離散化し直してください。",
                "倒立振子などで速度・加速度指令として使う場合も、上限（limits）の範囲で使ってください。"])
+
+
+def _load(lm, batch_id):
+    """This batch's load stage and the three-stage results (details: load_model.json)."""
+    if not lm:
+        return None
+    here = next((x for x in lm["stages"] if x["batch"] == batch_id), None)
+    return dict(stage=here and here["load"], label=here and here["label"], file="load_model.json",
+                claim=lm["claim"], inertia=lm["inertia"], stiffness_N_m_per_rad=lm["stiffness_N_m_per_rad"],
+                load_dependence=lm["load_dependence"])
 
 
 def _thin(t, *ys, n=MAX_PLOT_POINTS):

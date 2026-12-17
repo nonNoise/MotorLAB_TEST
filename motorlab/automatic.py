@@ -214,6 +214,12 @@ class Batch:
         folder = r.root / self.id
         folder.mkdir(exist_ok=True)
         data = dict(self.view(), approval=self.approval, model_ref=r.hw.ref, measurement_scope="current_batch")
+        load_model = None
+        if not self.active:
+            # The three load stages together; the inertia estimate replaces "算出不可".
+            load_model = loads.load_model(r.root, data)
+            self.load_estimate = load_model.get("inertia")
+            data = dict(self.view(), approval=self.approval, model_ref=r.hw.ref, measurement_scope="current_batch")
         first = not (folder / "summary.json").exists()
         write_json(folder / "summary.json", data)
         if first:
@@ -222,10 +228,11 @@ class Batch:
             write_json(folder / "System_Model.json", dict(batch=self.id, model_ref=r.hw.ref, termination=self.termination,
                                                           items=data["system_model"], tests=self.summaries,
                                                           failures=data["failures"]))
+            write_json(folder / "load_model.json", load_model)
             if self.ctx:
                 write_json(folder / "motor_model.json", export.motor_model(
                     self.id, datetime.now(timezone.utc).isoformat(), self.ctx, self.summaries,
-                    self.identification, r.hw.ref))
+                    self.identification, r.hw.ref, load_model))
                 try:
                     plots = export.plots(self.ctx, self.summaries, self.records)
                 except (ValueError, KeyError, TypeError, IndexError, ZeroDivisionError) as exc:

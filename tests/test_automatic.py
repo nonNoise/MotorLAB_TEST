@@ -276,6 +276,27 @@ def test_load_stages_like_the_demo(rig, monkeypatch):
     assert first["next"]["kind"] == "symmetric"
     summary = json.loads((b.r.root / ids["single"] / "summary.json").read_text(encoding="utf8"))
     assert "片側おもり" in summary["load_label"] and "50 g" in summary["load_label"]
+    # The three stages are kept as JSON for control design.
+    folder = b.r.root / ids["single"]
+    lm = json.loads((folder / "load_model.json").read_text(encoding="utf8"))
+    assert lm["schema"] == "motorlab.load_model.v1"
+    assert [s["kind"] for s in lm["stages"]] == ["none", "symmetric", "single"]
+    assert all(s["model"] and s["model"]["transfer_function"]["den"] for s in lm["stages"])
+    assert lm["stages"][1]["load"]["added_inertia_kg_m2"] == pytest.approx(2 * .05 * .03 ** 2)
+    assert abs(lm["inertia"]["value_kg_m2"] - j0) / j0 < .25 and lm["stiffness_N_m_per_rad"] > 0
+    assert lm["claim"]["all_stages_measured"] and lm["claim"]["inertia_estimated"]
+    assert lm["claim"]["identified"] == lm["claim"]["all_stages_validated"]
+    assert lm["load_dependence"][0]["natural_frequency_hz_change_pct"] < 0  # more inertia, slower
+    assert any(e.get("gravity_sag_rad") for e in lm["estimates"])
+    mm = json.loads((folder / "motor_model.json").read_text(encoding="utf8"))
+    assert mm["load"]["stage"]["kind"] == "single" and mm["load"]["inertia"] == lm["inertia"]
+    items = {x["key"]: x for x in json.loads((folder / "System_Model.json").read_text(encoding="utf8"))["items"]}
+    assert items["inertia"]["source"] == "load_test" and items["inertia"]["value"] > 0
+    first_lm = json.loads((b.r.root / ids["none"] / "load_model.json").read_text(encoding="utf8"))
+    assert not first_lm["claim"]["identified"] and first_lm["inertia"] is None
+    (folder / "load_model.json").unlink()  # older batch: built on request
+    server.load_model_file(ids["single"])
+    assert json.loads((folder / "load_model.json").read_text(encoding="utf8"))["inertia"] == lm["inertia"]
     pdf = b.r.root / ids["single"] / "results.pdf"
     batch_pdf.render(b.r.root / ids["single"], pdf)
     assert pdf.read_bytes().startswith(b"%PDF")

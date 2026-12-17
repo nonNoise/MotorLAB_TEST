@@ -478,7 +478,7 @@ function renderHardware(s){
       const rpm=x=>rev?(x*60/rev).toPrecision(4)+' rpm':x+' pulse/s';
       const params=[c.amplitude&&`振幅 ${c.amplitude} pulse`,c.rate&&`速度 ${rpm(c.rate)}`,c.f0_mhz&&`${c.f0_mhz/1000}${c.f1_mhz!==c.f0_mhz?' → '+c.f1_mhz/1000:''} Hz`,c.duration&&`信号 ${c.duration} ms`,c.samples&&`${c.samples} 点`].filter(Boolean).join(' ／ ');
       const done=a.route.filter(n=>{const k=Object.keys(a.names).find(k=>a.names[k].startsWith(String(n).padStart(2,'0')));return ['done','failed','skipped'].includes(a.status[k]);}).length;
-      const labels={ethercat:'EtherCAT',measured:'計測',derived:'導出',identified:'同定・検証済',candidate:'同定候補',unknown:'未取得',not_derivable:'算出不可'};
+      const labels={ethercat:'EtherCAT',measured:'計測',derived:'導出',identified:'同定・検証済',candidate:'同定候補',unknown:'未取得',not_derivable:'算出不可',none:'検出なし',not_applicable:'該当なし'};
       const show=v=>v==null?'—':typeof v==='number'?Number(v.toPrecision(5)):typeof v==='object'?JSON.stringify(v).slice(0,90)+(JSON.stringify(v).length>90?'…':''):v;
       const model=(a.system_model||[]).filter(x=>!x.key.startsWith('sdo:')&&x.key!=='object_dictionary'&&x.source!=='not_derivable');
       panel.innerHTML=`<div class="auto-grid"><aside class="panel auto-controls">
@@ -500,7 +500,7 @@ function renderHardware(s){
         </div></div>
         <section class="panel auto-results"><h3>システムモデル（計測・導出・同定）</h3>
         <div class="report-table-wrap"><table class="model-table"><thead><tr><th>項目</th><th>値</th><th>単位</th><th>取得元</th></tr></thead><tbody>
-        ${model.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(show(x.value))}</td><td>${esc(x.unit||'')}</td><td>${labels[x.source]||esc(x.source)}</td></tr>`).join('')}
+        ${model.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(show(x.value))}</td><td>${esc(x.unit||'')}</td><td>${labels[x.source]||esc(x.source)}${['none','not_applicable','unknown'].includes(x.source)&&x.detail?'<small class="model-why">'+esc(x.detail)+'</small>':''}</td></tr>`).join('')}
         </tbody></table></div>
         ${a.failures.length?'<details><summary>不合格・中断の走行</summary>'+a.failures.map(f=>'<p>'+esc(f.label)+' ／ '+esc(f.reason)+'</p>').join('')+'</details>':''}
         ${a.skipped.length?'<details><summary>省略・注記</summary>'+a.skipped.map(x=>'<p>'+esc(x)+'</p>').join('')+'</details>':''}

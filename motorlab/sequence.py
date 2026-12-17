@@ -739,9 +739,14 @@ def model_items(summaries, c, item):
     s = lambda k: summaries.get(k) or {}
     out = []
 
-    def add(key, name, value, unit, source, detail=None):
-        out.append(item(key, name, value, unit, source if value is not None else "unknown",
-                        detail if value is not None else (detail or "未計測")))
+    def add(key, name, value, unit, source, detail=None, empty=None):
+        # empty: (source, detail) when the test ran but there is no value:
+        # "none" = looked for and not found, "not_applicable" = does not apply.
+        if value is None and empty:
+            source, detail = empty
+        elif value is None:
+            source, detail = "unknown", detail or "未計測"
+        out.append(item(key, name, value, unit, source, detail))
 
     sc = s("scale")
     add("pulses_per_rev_measured", "1回転あたりの実移動量", sc.get("pulses_per_rev_measured"), "pulse/rev", "measured",
@@ -761,7 +766,10 @@ def model_items(summaries, c, item):
     add("max_stable_speed", "最高安定速度（スイープ内）", sw.get("max_stable_rpm"), "rpm", "measured")
     add("speed_ripple", "速度リップル最大（606Ch標準偏差）", sw.get("max_ripple_pct"), "%", "measured",
         f'{sw.get("max_ripple_rpm") or 0:.4g} rpm で最大')
-    add("resonance_speed", "共振候補速度（リップル増大）", sw.get("resonance_rpm") or None, "rpm", "derived")
+    n_sweep = len(sw.get("points") or [])
+    add("resonance_speed", "共振候補速度（リップル増大）", sw.get("resonance_rpm") or None, "rpm", "derived",
+        empty=n_sweep and ("none", f'スイープ {n_sweep} 点でリップルの山なし'
+                           + ("（点が少ないと見逃すことがあります。標準・詳細で確認）" if n_sweep < 5 else "")))
     rc = s("rpm")
     for end, name in (("min", "最低rpmチェック"), ("max", "最高rpmチェック")):
         chk = rc.get(end + "_check")
@@ -778,20 +786,28 @@ def model_items(summaries, c, item):
     add("step_rise", "立上り時間 10–90%", first.get("rise_s"), "s", "measured")
     add("step_overshoot", "オーバーシュート", first.get("overshoot_pct"), "%", "measured")
     add("step_settling", "整定時間", first.get("settling_s"), "s", "measured")
-    add("step_nonlinearity", "振幅による立上りの変化（大/小）", st.get("nonlinearity_rise_ratio"), "倍", "derived")
+    n_step = len(st.get("sizes") or [])
+    add("step_nonlinearity", "振幅による立上りの変化（大/小）", st.get("nonlinearity_rise_ratio"), "倍", "derived",
+        empty=n_step and ("not_applicable", "振幅が1つのため比較なし（粗い）。標準・詳細で測定"
+                          if n_step < 2 else "立上りを測れた振幅が2つ未満"))
     fr = s("freq")
     add("frequency_response", "周波数応答（ゲイン・位相）", fr.get("points") or None, "Hz, 1, dB, deg", "measured",
         f'{len(fr.get("points") or [])} 点')
     add("bandwidth", "位置制御帯域（−3 dB）", fr.get("bandwidth_hz"), "Hz", "derived", fr.get("bandwidth_note"))
+    peak = max(fr.get("points") or [], key=lambda p: p["gain"], default=None)
     add("resonance", "共振周波数（ゲインピーク）", fr.get("resonance_hz"), "Hz", "derived",
-        f'{fr.get("resonance_db") or 0:.2f} dB')
+        f'{fr.get("resonance_db") or 0:.2f} dB',
+        empty=peak and ("none", f'ゲインの山なし（最大 {peak["gain_db"]:.2f} dB at {peak["frequency_hz"]:.3g} Hz、'
+                                f'基準 +0.42 dB）。よく減衰した応答'))
     idn = s("ident")
     validated = s("validate").get("ok")
     src = "identified" if validated else "candidate"
     add("model_order", "同定モデルの次数", idn.get("order"), "", src, idn.get("source"))
     add("gain", "応答ゲイン", idn.get("gain"), "1", src)
     add("delay", "むだ時間（モデル）", idn.get("delay_s"), "s", src)
-    add("time_constant", "時定数", idn.get("time_constant_s"), "s", src)
+    add("time_constant", "時定数", idn.get("time_constant_s"), "s", src,
+        empty=idn.get("order") in (0, 2) and ("not_applicable", f'{idn["order"]}次モデルのため時定数なし'
+                                             + ("。固有周波数・減衰比を参照" if idn["order"] == 2 else "")))
     add("damping_ratio", "減衰比", idn.get("damping_ratio"), "1", src)
     add("natural_frequency", "固有周波数", idn.get("natural_frequency_hz"), "Hz", src)
     add("transfer_function", "伝達関数", idn.get("transfer_function"), "", src)

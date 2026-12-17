@@ -129,3 +129,4 @@
 .level-select label:first-child span{border-left:0}
 .level-select input:checked+span{background:#167565;color:#fff;font-weight:600}
 .level-select input:focus-visible+span{outline:2px solid #167565;outline-offset:-3px}
+.model-why{display:block;color:#6d7f74;font-size:11px;line-height:1.4;margin-top:2px}

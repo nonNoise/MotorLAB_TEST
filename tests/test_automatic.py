@@ -241,6 +241,13 @@ def test_levels_cut_runs_and_still_identify(rig, detail, runs):
     assert batch.identification == "VALIDATED"
     assert abs(b.state.position) < 50
     assert len(batch.history) - 2 <= runs + 2
+    items = {x["key"]: x for x in batch.system_model()}
+    assert items["time_constant"]["source"] == "not_applicable" and "2次" in items["time_constant"]["detail"]
+    assert items["resonance"]["source"] == "none"
+    if detail == "coarse":
+        assert items["step_nonlinearity"]["source"] == "not_applicable" and "粗い" in items["step_nonlinearity"]["detail"]
+    else:
+        assert items["step_nonlinearity"]["value"] is not None
 
 
 def test_validation_is_skipped_without_a_model(rig):

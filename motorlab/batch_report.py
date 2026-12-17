@@ -22,7 +22,8 @@ def begin(root,folder,data):
 
 
 LABELS = {"ethercat": "EtherCAT", "measured": "計測", "derived": "計測から導出", "identified": "同定・検証済",
-          "candidate": "同定候補（未検証）", "unknown": "未取得", "not_derivable": "算出不可"}
+          "candidate": "同定候補（未検証）", "unknown": "未取得", "not_derivable": "算出不可",
+          "none": "検出なし", "not_applicable": "該当なし"}
 STATUS = {"done": "合格", "failed": "不合格（記録して続行）", "skipped": "省略", "running": "実行中",
           "interrupted": "中断"}
 

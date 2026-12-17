@@ -324,7 +324,8 @@ def auto_results():
                         completed=data.get("completed"), message=data.get("message"),
                         identification=data.get("identification"), level=data.get("level"),
                         runs=data.get("batch_runs"), tests=len(data.get("tests") or []),
-                        has_model=(path.parent / "motor_model.json").is_file()))
+                        has_model=(path.parent / "motor_model.json").is_file(),
+                        simulated=bool(data.get("simulated"))))
     return out
 
 

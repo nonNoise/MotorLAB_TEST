@@ -85,7 +85,7 @@ function drawLoadComparison(id){
     const flow=loadFlow([here,'結果'],c.columns.filter(x=>x.completed!==false).map(x=>x.kind));
     box.innerHTML=`<h3>負荷による違い</h3>${flow}${next}${table}${derived}${file}`;
     if(n)$('next-load').onclick=()=>{
-      localStorage.setItem('motorlab-next-load',n.kind);
+      localStorage.setItem('motorlab-next-load',n.kind);chooseLoad(n.kind);
       if(savedResult)closeSavedResult();
       action('setup_reset');
     };
@@ -124,7 +124,7 @@ function renderArchive(){
     const verdict={VALIDATED:'一致度 良好',REJECTED:'一致度 ずれあり'};
     list.innerHTML='<div class="report-table-wrap"><table class="model-table archive-table"><thead><tr><th>保存日時</th><th>検証</th><th>内容</th><th></th></tr></thead><tbody>'+items.map(x=>`<tr>
       <td>${esc(x.saved_at.replace('T',' '))}</td><td>${esc(verdict[x.identification]||'未検証')}${x.completed?'':'（中断）'}</td>
-      <td>${esc(x.message||'')}<small class="model-why">細かさ ${esc(x.level||'—')} ／ ${x.tests} 試験 ／ ${x.runs??'—'} 走</small></td>
+      <td>${x.simulated?'<b class="demo-tag">デモ</b> ':''}${esc(x.message||'')}<small class="model-why">細かさ ${esc(x.level||'—')} ／ ${x.tests} 試験 ／ ${x.runs??'—'} 走</small></td>
       <td class="archive-actions"><button class="button secondary" data-open="${esc(x.id)}">14 結果を開く</button>
         ${x.has_model?`<a href="/api/runs/${x.id}/motor_model.json" download="motor_model_${x.id}.json">モデルJSON</a> · `:''}<a href="/api/runs/${x.id}/report.html" target="_blank" rel="noopener">レポート</a></td></tr>`).join('')+'</tbody></table></div>';
     list.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>openSavedResult(b.dataset.open));
@@ -152,7 +152,7 @@ function render(){
   $('duration-label').textContent=`${s.config.duration_s.toFixed(1)} s`;$('fixture-label').textContent=fixtureNames[s.test.fixture];
   $('run-id').textContent=s.run_id||'RUN —';$('sample-count').textContent=s.sample_count.toLocaleString()+' samples';
   $('phase-list').innerHTML=['準備・調整','開始','計測中','保存・解析','結果',s.state==='COMPLETE'?'レポート':'次の試験'].map((n,i)=>`<div class="phase ${i===phaseIndex[s.state]?'active':i<phaseIndex[s.state]?'done':''}"><b>${i<phaseIndex[s.state]?'✓':i+1}</b>${n}</div>`).join('');
-  $('test-list').innerHTML=`<li class="${!s.setup_complete?'active':''}"><span class="test-number">${s.setup_complete?'✓':'00'}</span><div><strong>セットアップ・機器確認</strong><small>${s.backend==='igh'?'IgH / EtherCAT':'デモ / 模擬機器'}</small></div></li>`+s.tests.map((t,i)=>`<li class="${s.setup_complete&&i===s.test_index?'active':''}"><span class="test-number">${i<s.test_index||s.state==='COMPLETE'?'✓':String(i+1).padStart(2,'0')}</span><div><strong>${esc(t.name)}</strong><small>${t.id} · ${s.state==='COMPLETE'?'完了':s.setup_complete&&i===s.test_index?'現在の試験':i<s.test_index?'完了':'待機'}</small></div></li>`).join('');
+  $('test-list').innerHTML=`<li class="${!s.setup_complete?'active':''}"><span class="test-number">${s.setup_complete?'✓':'00'}</span><div><strong>セットアップ・機器確認</strong><small>${s.simulated?'デモ / 模擬軸':s.backend==='igh'?'IgH / EtherCAT':'デモ / 模擬機器'}</small></div></li>`+s.tests.map((t,i)=>`<li class="${s.setup_complete&&i===s.test_index?'active':''}"><span class="test-number">${i<s.test_index||s.state==='COMPLETE'?'✓':String(i+1).padStart(2,'0')}</span><div><strong>${esc(t.name)}</strong><small>${t.id} · ${s.state==='COMPLETE'?'完了':s.setup_complete&&i===s.test_index?'現在の試験':i<s.test_index?'完了':'待機'}</small></div></li>`).join('');
   document.querySelector('.section-label').firstChild.textContent=s.backend==='igh'?'ETHERCAT TEST SEQUENCE ':'DEMO TEST SEQUENCE ';
   $('suite-count').textContent=s.backend==='igh'?3+(s.hardware?.experiments?.length||0):s.tests.length;
   if(s.backend==='igh'){
@@ -368,8 +368,10 @@ function diagnostics(d){
     <button class="button secondary" id="diagnostic-download">診断JSONを保存</button></div></details>`;
 }
 
+// The demo runs the same IgH path on a simulated axis: backend 'igh', simulated true.
+const runMode=s=>s.simulated?'demo':s.backend;
 function renderCommissioning(s){
-  if($('backend').dataset.current!==s.backend){$('backend').value=s.backend;$('backend').dataset.current=s.backend;}
+  if($('backend').dataset.current!==runMode(s)){$('backend').value=runMode(s);$('backend').dataset.current=runMode(s);}
   const fixtures=$('fixture-id');
   const fixtureKey=JSON.stringify(s.fixtures);
   if(fixtures.dataset.key!==fixtureKey){
@@ -383,9 +385,9 @@ function renderCommissioning(s){
   }
   const locked=!!s.turn_start||busy||!online||!s.can_control||['RUNNING','SAVING','SAVE_FAILED'].includes(s.state);
   $('apply-backend').disabled=locked;$('backend').disabled=locked;
-  $('discover').disabled=$('backend').value!==s.backend||locked||s.setup_complete;
+  $('discover').disabled=$('backend').value!==runMode(s)||locked||s.setup_complete;
   $('setup-confirm').textContent=s.backend==='demo'?'確認完了・OK → 01へ':'任意 · 01の通信確認へ';
-  $('setup-confirm').disabled=$('backend').value!==s.backend||locked||s.setup_complete||(s.backend==='igh'&&!s.discovery?.ok);
+  $('setup-confirm').disabled=$('backend').value!==runMode(s)||locked||s.setup_complete||(s.backend==='igh'&&!s.discovery?.ok);
   $('scan-options').hidden=s.backend==='demo'||s.setup_complete;
   $('fixture-select').hidden=!s.fixtures.length;
   $('feedback-rpm').disabled=$('min-rpm').disabled=$('discover').disabled;
@@ -420,14 +422,13 @@ function renderCommissioning(s){
   $('backend').querySelector('[value=igh]').disabled=!s.igh?.available;
   $('backend').querySelector('[value=igh]').hidden=!s.igh?.available;
   $('backend-availability').textContent=s.igh?.reason||'';
-  $('setup-guide').hidden=s.backend==='demo'||!!s.turn_start;
+  $('setup-guide').hidden=s.backend==='demo'||!!s.simulated||!!s.turn_start;
   $('setup-confirm').hidden=!!s.turn_start;
   $('setup-reset').hidden=!s.setup_complete;
   if(s.turn_start)$('scan-options').hidden=true;
   $('setup-reset').disabled=locked||!s.setup_complete;
   $('setup-status').textContent=s.setup_complete?'確認完了':'未完了';
   if($('setup-guide').dataset.completed!==String(s.setup_complete)){$('setup-guide').open=false;$('setup-guide').dataset.completed=String(s.setup_complete);}
-  document.querySelector('.page-footer').lastElementChild.textContent=s.backend==='igh'?'IgH · CSP':'SIMULATED · NO PHYSICAL I/O';
   const d=s.discovery;
   const key=JSON.stringify([s.backend,d]);
   if($('discovery-result').dataset.key!==key){
@@ -439,7 +440,7 @@ function renderCommissioning(s){
       link.download='MotorLab-00.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
     };
   }
-  const pending=$('backend').value!==s.backend;
+  const pending=$('backend').value!==runMode(s);
   $('apply-backend').hidden=!pending;
   $('apply-backend').closest('.backend-controls').nextElementSibling.hidden=!pending;
   $('backend-availability').hidden=!pending&&s.igh?.available;
@@ -492,10 +493,12 @@ function renderCommissioning(s){
   if(pending)$('backend-availability').textContent='選択したモードはまだ適用されていません。上の「モードを適用」を押してください。';
   document.querySelector('.content-grid').hidden=!s.setup_complete||s.backend==='igh';
   $('phase-list').hidden=!s.setup_complete||(s.backend==='igh'&&!s.automatic);
-  document.querySelector('.demo-badge').textContent=s.backend==='igh'?'IgH · EtherCAT':'SIMULATED';
-  document.querySelector('.demo-notice').textContent=s.backend==='igh'?(s.setup_complete?s.message:'IgHモード：CM4上の機器情報を読み取ります。機器確認が完了するまで01へ進めません。'):'DEMO：画面・操作確認用の合成データです。実機の検出・運転は行いません。';
-  document.querySelector('.device-id').innerHTML=s.backend==='igh'?`<span>DUT / 接続確認対象</span><strong>${esc(d?.devices?.[0]?.name||'未識別')}</strong><small>CM4 / 単軸 CSP</small>`:'<span>DUT / 模擬個体</span><strong>TLC57E · DEMO-001</strong><small>CSP・CSV相当の模擬応答</small>';
-  document.querySelector('.sidebar-bottom').textContent=s.backend==='igh'?'IgH EtherCAT / 実機試験':'Python デモエンジン / 合成データ';
+  const real=s.backend==='igh'&&!s.simulated;
+  document.querySelector('.demo-badge').textContent=real?'IgH · EtherCAT':'SIMULATED';
+  document.querySelector('.demo-notice').textContent=real?(s.setup_complete?s.message:'IgHモード：CM4上の機器情報を読み取ります。機器確認が完了するまで01へ進めません。'):'DEMO：実機と同じ自動計測（00 スキャン → 01〜13 → 14 結果 → おもり2段）を模擬軸で行います。結果は合成データで、実機の検出・運転は行いません。';
+  document.querySelector('.device-id').innerHTML=real?`<span>DUT / 接続確認対象</span><strong>${esc(d?.devices?.[0]?.name||'未識別')}</strong><small>CM4 / 単軸 CSP</small>`:'<span>DUT / 模擬軸</span><strong>TLC57-E 相当 · DEMO</strong><small>40 Hz・減衰比0.7・むだ時間2 ms の模擬位置ループ</small>';
+  document.querySelector('.page-footer').lastElementChild.textContent=real?'IgH · CSP':'SIMULATED · NO PHYSICAL I/O';
+  document.querySelector('.sidebar-bottom').textContent=real?'IgH EtherCAT / 実機試験':'デモ / 模擬軸・合成データ';
 }
 $('backend').addEventListener('change',()=>{if(state)renderCommissioning(state);});
 $('apply-backend').addEventListener('click',()=>action('backend',{backend:$('backend').value}));
@@ -660,7 +663,7 @@ function renderHardware(s){
           <div class="results-verdict ${verdict[2]}"><span>モデル一致度 R²</span><strong>${verdict[1]}</strong><small>${verdict[0]}</small></div>
           <div class="results-summary">
             ${failed?'<div class="auto-failure" role="alert">'+esc([a.failure_class,a.message].filter(Boolean).join(" ／ "))+'</div>':'<h2>'+esc(a.message)+'</h2>'}
-            <p class="results-load">負荷：<b>${esc(a.load_label||'無負荷')}</b></p>
+            ${a.simulated?'<p class="results-demo">デモ（模擬軸）の合成データです。実測値ではありません。</p>':''}<p class="results-load">負荷：<b>${esc(a.load_label||'無負荷')}</b></p>
             <p class="results-tf">${esc(item('transfer_function').value||'同定モデルなし')}</p>
             <p>細かさ ${esc(a.level||'')} ／ 最低 ${rpm(a.min_rpm_pps)} ／ 最高 ${rpm(a.max_rpm_pps)} ／ 走行 ${a.batch_runs} 本${a.failures.length?' ／ アラーム・注意の走行 '+a.failures.length+' 件':''}</p>
             <p id="drive-status"></p>

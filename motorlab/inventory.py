@@ -9,6 +9,13 @@ from copy import deepcopy
 from .models import MODELS, KEYS, field, lookup, record_scan, fingerprint, active_model
 
 SCANNER=MODELS.parent/"build"/"motorlab-scan"
+# The demo's simulated axis answers SDO uploads instead of the ethercat CLI.
+SIMULATORS={}
+
+
+def _run(argv,**kw):
+    sim=SIMULATORS.get(argv[0])
+    return sim.run(argv) if sim else subprocess.run(argv,**kw)
 
 
 def native_scan(device,model,deadline):
@@ -60,7 +67,7 @@ def read_details(tool,device,model,deadline,only=None,*,use_native=True):
             errors.append("scan time budget reached")
             return None
         try:
-            proc=subprocess.run([tool,cmd,"-m",str(device["master"]),"-p",str(device["position"]),*extra],
+            proc=_run([tool,cmd,"-m",str(device["master"]),"-p",str(device["position"]),*extra],
                                 capture_output=True,timeout=min(1.5,remaining),env={**os.environ,"LC_ALL":"C"})
         except (OSError,subprocess.TimeoutExpired) as exc:
             errors.append(str(exc))
@@ -189,7 +196,7 @@ def dump_dictionary(tool,device,budget=120):
         if remaining<=0:
             return None
         try:
-            proc=subprocess.run([tool,*args[:1],"-m",str(device["master"]),"-p",str(device["position"]),*args[1:]],
+            proc=_run([tool,*args[:1],"-m",str(device["master"]),"-p",str(device["position"]),*args[1:]],
                                 capture_output=True,timeout=min(2,remaining),env={**os.environ,"LC_ALL":"C"})
         except (OSError,subprocess.TimeoutExpired) as exc:
             errors.append(f"{' '.join(args)}: {exc}")

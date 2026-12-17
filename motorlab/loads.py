@@ -113,6 +113,8 @@ def base_inertia(base, loaded, dj):
 
 def _same_drive(a, b):
     ra, rb = a.get("model_ref") or {}, b.get("model_ref") or {}
+    if bool(a.get("simulated")) != bool(b.get("simulated")):
+        return False  # demo results never mix with measurements
     return (ra.get("key"), json.dumps(ra.get("asset"), sort_keys=True)) == (rb.get("key"), json.dumps(rb.get("asset"), sort_keys=True))
 
 

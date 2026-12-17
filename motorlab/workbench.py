@@ -4,7 +4,9 @@ import threading
 from .hardware import Hardware, NAMES, HOLD_COUNTS, identity
 from datetime import datetime, timezone
 
-from .commissioning import probe_demo, probe_igh, igh_availability
+from .commissioning import probe_igh, igh_availability
+from . import simulator
+from . import inventory as inventory_module
 from .runner import DemoRunner, Conflict
 from .inventory import inventory, dump_dictionary
 from .models import asset_folder
@@ -45,11 +47,22 @@ class WorkbenchRunner(DemoRunner):
         self.automatic=self.auto_offer=None
         self.turn_start=None
         self.turn_result=None
-        self.backend = "demo"
+        # Demo = the same IgH path (00 scan, AUTO 01-13, 14, load stages) on a
+        # simulated axis; IgH is never touched while simulated is True.
+        self.backend = "igh"
+        self.simulated = True
+        self.sim = simulator.Simulator()
+        inventory_module.SIMULATORS[simulator.TOOL] = self.sim
         self.setup_complete = False
         self.discovery = None
         super().__init__(root)
         self.fixtures={}
+
+    def _probe(self):
+        return self.sim.probe() if self.simulated else probe_igh()
+
+    def _hardware(self):
+        return Hardware(self.sim if self.simulated else None)
 
     def action(self, client, action, payload):
         with self.lock:
@@ -82,6 +95,8 @@ class WorkbenchRunner(DemoRunner):
                 confirm(plan,payload)
                 plan=dict(plan,tests=select_tests(self.preview.model,payload.get("tests")),level=select_level(payload.get("level")),
                           load=loads.select(payload.get("load")))
+                if self.simulated:
+                    self.sim.load=plan["load"]
                 if payload.get("manual_probe"):
                     if plan["fixture"] or not plan["motion"]:
                         raise Conflict("02Aは無負荷で保持可能な場合のみ選択できます。")
@@ -97,6 +112,8 @@ class WorkbenchRunner(DemoRunner):
                 self.auto_offer=None
             if action in ("turn_start","turn_end","turn_cancel"):
                 refs=(self.discovery or {}).get("inventory",[])
+                if self.simulated:
+                    raise Conflict("デモ（模擬軸）では手回し測定はできません。")
                 if (self.backend!="igh" or self.setup_complete or not self.preview or len(refs)!=1 or
                         not refs[0]["known"] or not self.discovery["ok"] or payload.get("manual_confirmed") is not True):
                     raise Conflict("工程00で機器と手回しの条件を確認してください。")
@@ -112,7 +129,7 @@ class WorkbenchRunner(DemoRunner):
                         raise Conflict("開始位置から測定してください。")
                     if self.turn_start and self.turn_start.get("invalid"):
                         raise Conflict("接続変更後は中止して再スキャンしてください。")
-                    check=probe_igh()
+                    check=self._probe()
                     if not check["ok"] or identity(check)!=identity(self.discovery):
                         if self.turn_start:
                             self.turn_start["invalid"]=True
@@ -120,7 +137,7 @@ class WorkbenchRunner(DemoRunner):
                         raise Conflict("接続状態が変わりました。手回しを中止し、再スキャンしてください。")
                     point=handturn.read_point(check)
                     if action=="turn_start":
-                        fresh=Hardware()
+                        fresh=self._hardware()
                         self.turn_start=point
                         self.turn_result=None
                         self.preview=fresh
@@ -133,12 +150,17 @@ class WorkbenchRunner(DemoRunner):
             if action in ("backend", "setup_reset"):
                 if self.state in ("RUNNING", "SAVING", "SAVE_FAILED"):
                     raise Conflict("停止と保存の完了後に切り替えてください。")
-                backend = payload.get("backend") if action == "backend" else self.backend
+                backend = payload.get("backend") if action == "backend" else ("demo" if self.simulated else "igh")
                 if backend not in ("demo", "igh"):
                     raise Conflict("デモまたはIgHを選択してください。")
                 if backend == "igh" and not igh_availability()["available"]:
                     raise Conflict("この環境ではIgHを利用できません。デモを選択してください。")
-                fixtures=registry(self.root) if backend=="igh" else {}
+                fixtures=registry(self.root)
+                simulated=backend=="demo"
+                backend="igh"
+                self.simulated=simulated
+                self.sim=simulator.Simulator()
+                inventory_module.SIMULATORS[simulator.TOOL]=self.sim
                 self.preview = None
                 self.hw = None
                 self.turn_result=None
@@ -160,7 +182,7 @@ class WorkbenchRunner(DemoRunner):
                     self.turn_result=None
                 changed=False
                 prior = self.discovery
-                self.discovery = probe_demo() if self.backend == "demo" else probe_igh()
+                self.discovery = self._probe()
                 self.discovery = dict(self.discovery)
                 if self.backend=="igh":
                     if action=="setup_confirm" and prior and prior.get("inventory") and self.discovery["ok"]:
@@ -199,13 +221,14 @@ class WorkbenchRunner(DemoRunner):
                             self.discovery["inventory"]=prior["inventory"]
                     else:
                         try:
-                            self.discovery["inventory"]=inventory(self.root,self.discovery,payload.get("asset_id",""))
+                            self.discovery["inventory"]=inventory(self.root,self.discovery,
+                                simulator.ASSET if self.simulated else payload.get("asset_id",""))
                             self.read_dictionary()
                         except OSError as exc:
                             self.discovery.update(ok=False,code="SAVE",message=f"スキャン保存失敗 {exc}")
                 self.revision = uuid.uuid4().hex
                 previous = self.preview
-                self.preview = Hardware() if self.backend=="igh" and self.discovery["ok"] else None
+                self.preview = self._hardware() if self.backend=="igh" and self.discovery["ok"] else None
                 if self.preview and self.discovery.get("inventory"):
                     self.preview.scanned=self.discovery["inventory"][0]["settings"]
                 if changed:
@@ -353,7 +376,7 @@ class WorkbenchRunner(DemoRunner):
         with self.lock:
             result = super().snapshot(client)
             result.update(fixtures=list(self.fixtures.values()),auto_offer=self.auto_offer,automatic=self.automatic.view() if self.automatic else None)
-            result.update(backend=self.backend, setup_complete=self.setup_complete,
+            result.update(backend=self.backend, simulated=self.simulated, setup_complete=self.setup_complete,
                           turn_start=self.turn_start,turn_result=self.turn_result,
                           discovery=self.discovery, motion_available=self.backend == "demo",
                           igh=igh_availability())

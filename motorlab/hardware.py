@@ -145,7 +145,9 @@ def link_timeout(r):
     return AUTO_LINK_TIMEOUT_S if a is not None and a.active else 1
 
 class Hardware:
-    def __init__(self):
+    def __init__(self, io=None):
+        # io: the demo's simulated axis (simulator.Simulator); None for IgH.
+        self.io = io
         self.series = None
         self.suggestions={}
         self.model = MODEL
@@ -344,7 +346,7 @@ class Hardware:
             limits = self.current_limits()
             if self.kind:
                 self.check_scan(self.profile)
-            if not path.is_socket():
+            if self.io is None and not path.is_socket():
                 problem = "Cのソケットが見つかりません。Pythonと同じユーザーで ./build/motorlabd を起動し、両端末のパスを確認してください。"
         except OSError as exc:
             problem = f"Cのソケットを確認できません。ユーザーとアクセス権を確認してください。{exc}"
@@ -380,7 +382,7 @@ class Hardware:
         # so it must not mark the axis as stop-unconfirmed (blocked).
         if getattr(r,"automatic",None) and time.monotonic()-r.last_seen>link_timeout(r):
             raise Conflict("操作画面の応答がないため開始を取り消しました。")
-        check = probe_igh()
+        check = self.io.probe() if self.io else probe_igh()
         if self.ref and self.ref["template_sha256"]!=fingerprint(self.model):
             raise Conflict("機種モデルが変わりました。再起動して再確認してください。")
         if not check["ok"] or identity(check) != identity(r.discovery) or settings()!=self.base_profile:
@@ -417,7 +419,7 @@ class Hardware:
         session_hold = self.session_hold and self.kind==1
         self.meta = dict(model_key=self.model["key"],model_sha256=fingerprint(self.model),model_ref=self.ref,
                          session_hold=session_hold,effective_limits=dict(zip(LIMIT_KEYS,args[2:5])) if self.kind else None,
-                         simulated=False,backend="igh",run_id=self.run_id,profile=self.profile,
+                         simulated=self.io is not None,backend="demo" if self.io else "igh",run_id=self.run_id,profile=self.profile,
                          device=check["devices"][0],test=NAMES[self.kind],target_count=self.target_count,status="INCOMPLETE",
                          started_at=datetime.now(timezone.utc).isoformat(),confirmations=r.events.copy())
         if getattr(getattr(r,"automatic",None),"probing",False):
@@ -441,7 +443,7 @@ class Hardware:
                 options["signal_plan"]=self.signal
             if getattr(r,"automatic",None):
                 options["automatic"]=True
-            self.process = Engine(r.session_id,self.run_id,args,**options)
+            self.process = (self.io.engine if self.io else Engine)(r.session_id,self.run_id,args,**options)
         except Conflict as exc:
             rejected=isinstance(exc,StartRejected)
             self.blocked=not rejected

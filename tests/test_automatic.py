@@ -564,3 +564,50 @@ def test_drive_diagnostics():
     warning = report([row(0, 0x12b7), row(1)], None, 0, 2)
     assert warning["state"] == "NO_FAULT" and warning["warning"]
     assert report([row(0, wkc=0)], None, 0, 1)["state"] == "UNKNOWN"
+
+
+def test_demo_runs_the_same_auto_on_a_simulated_axis(tmp_path, monkeypatch):
+    """デモ: 00 scan, AUTO 01-13 and 14 on the simulated axis; output marked as synthetic."""
+    from motorlab import simulator, loads
+    monkeypatch.setattr(simulator, "SPEED", 1e9)
+    monkeypatch.setattr(hardware, "Engine", None)       # the C engine is never used
+    monkeypatch.setattr(workbench, "probe_igh", None)   # nor the IgH probe
+    r = workbench.WorkbenchRunner(tmp_path)
+    assert r.simulated and r.snapshot("operator-001")["simulated"]
+
+    def act(name, **kw):
+        return r.action("operator-001", name, dict(revision=r.revision, **kw))
+    ids = {}
+    for kind, load in (("none", None), ("symmetric", dict(kind="symmetric", mass_g=50, radius_mm=30))):
+        act("setup_reset")
+        act("discover", characterize=True)
+        assert r.discovery["ok"] and r.discovery["simulated"] and r.auto_offer
+        act("auto_start", auto_token=r.auto_offer["token"], level="coarse",
+            tests=["scale", "step", "freq", "ident", "validate"], **({"load": load} if load else {}))
+        for _ in range(2000):
+            if not r.automatic.active:
+                break
+            if r.hw.process:
+                r.hw.reader.join()
+            r.last_seen = time.monotonic()
+            r.automatic.due = 0
+            r.tick()
+        batch = r.automatic
+        assert batch.completed, batch.message
+        ids[kind] = batch.id
+        folder = tmp_path / batch.id
+        assert json.loads((folder / "summary.json").read_text(encoding="utf8"))["simulated"]
+        for name in ("motor_model.json", "load_model.json", "System_Model.json"):
+            data = json.loads((folder / name).read_text(encoding="utf8"))
+            assert data["simulated"] and "実測値ではありません" in data["notice"]
+        run = json.loads((tmp_path / batch.history[-1]["run"] / "result.json").read_text(encoding="utf8"))
+        assert run["simulated"] and run["backend"] == "demo"
+    s = json.loads((tmp_path / ids["none"] / "summary.json").read_text(encoding="utf8"))
+    assert s["summaries"]["ident"]["natural_frequency_hz"] == pytest.approx(40, rel=.25)
+    # More inertia with the weights, like on the machine; demo never mixes with measurements.
+    lm = json.loads((tmp_path / ids["symmetric"] / "load_model.json").read_text(encoding="utf8"))
+    assert [x["kind"] for x in lm["stages"]] == ["none", "symmetric"]
+    assert lm["load_dependence"][0]["natural_frequency_hz_change_pct"] < 0
+    assert not loads._same_drive(dict(s, simulated=False), s)
+    with pytest.raises(Conflict):
+        act("turn_start", manual_confirmed=True)

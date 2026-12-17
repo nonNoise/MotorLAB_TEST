@@ -139,12 +139,15 @@ def write_results_pdf(folder):
         tmp.unlink(missing_ok=True)
         return False
 
+DEMO_NOTICE = "デモ（模擬軸）の合成データです。実測値ではありません。"
+
 class Batch:
     def __init__(self, r, plan):
         self.id = "AUTO-" + uuid.uuid4().hex
         self.plan = dict(plan)
         self.tests = list(plan.get("tests") or sequence.KEYS)
         self.root = r.root
+        self.simulated = bool(getattr(r, "simulated", False))
         inv = (r.discovery or {}).get("inventory") or [{}]
         self.sdo_objects = (inv[0].get("details") or {}).get("sdo_objects", {})
         self.object_dictionary = inv[0].get("object_dictionary")
@@ -198,6 +201,7 @@ class Batch:
                     drive_status=self.drive_status, identification=self.identification,
                     fixture=self.plan.get("fixture"), min_rpm_pps=self.plan.get("min_rpm_pps"),
                     load=self.plan.get("load") or dict(kind="none"), load_label=loads.label(self.plan.get("load")),
+                    simulated=self.simulated,
                     max_rpm_pps=self.plan.get("max_rpm_pps"),
                     level=sequence.LEVELS[self.plan.get("level") or sequence.DEFAULT_LEVEL]["label"],
                     pulses_per_rev=(self.plan.get("motion") or {}).get("pulses_per_rev"),
@@ -225,14 +229,16 @@ class Batch:
         if first:
             batch_report.begin(r.root, folder, data)
         if not self.active:
+            # Demo output says so in every file: synthetic, never a measurement.
+            demo = dict(simulated=True, notice=DEMO_NOTICE) if self.simulated else {}
             write_json(folder / "System_Model.json", dict(batch=self.id, model_ref=r.hw.ref, termination=self.termination,
                                                           items=data["system_model"], tests=self.summaries,
-                                                          failures=data["failures"]))
-            write_json(folder / "load_model.json", load_model)
+                                                          failures=data["failures"], **demo))
+            write_json(folder / "load_model.json", dict(load_model, **demo))
             if self.ctx:
-                write_json(folder / "motor_model.json", export.motor_model(
+                write_json(folder / "motor_model.json", dict(export.motor_model(
                     self.id, datetime.now(timezone.utc).isoformat(), self.ctx, self.summaries,
-                    self.identification, r.hw.ref, load_model))
+                    self.identification, r.hw.ref, load_model), **demo))
                 try:
                     plots = export.plots(self.ctx, self.summaries, self.records)
                 except (ValueError, KeyError, TypeError, IndexError, ZeroDivisionError) as exc:

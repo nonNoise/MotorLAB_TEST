@@ -262,6 +262,7 @@ def render(folder, destination):
     story = [P("MotorLab 計測結果（14 結果）", head),
              P(f'{a.get("id", folder.name)} ／ 細かさ {a.get("level") or "—"} ／ 最低 {rpm(a.get("min_rpm_pps"))} ／ 最高 {rpm(a.get("max_rpm_pps"))} ／ 走行 {a.get("batch_runs", "—")} 本', small),
              Spacer(1, 6),
+             *([P("デモ（模擬軸）の合成データです。実測値ではありません。", sub)] if a.get("simulated") else []),
              P(a.get("message") or "", sub),
              P(f'負荷：{a.get("load_label") or "無負荷"}', body),
              P(f'モデル一致度：{fit}', body),

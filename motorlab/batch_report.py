@@ -78,6 +78,7 @@ td,th{{padding:9px;border-bottom:1px solid #dbe4de;text-align:left;vertical-alig
 @media print{{body{{font-size:10px}}div{{overflow:visible}}}}</style>
 <header>MotorLab　/　EtherCAT　·　{escape(data["id"])}<h1>計測レポート</h1>
 {escape(data["model_ref"]["asset"])}　／　{escape((data["fixture"] or dict(name="無負荷"))["name"])}
+{"<p><b>デモ（模擬軸）の合成データです。実測値ではありません。</b></p>" if data.get("simulated") else ""}
 <p>{escape(data.get("failure_class") or "")} {escape(data["message"])}</p>
 <b>モデル一致度　{escape(fit_text(summaries.get("validate")))}</b>　／　{escape((ident or {}).get("transfer_function") or "モデル未同定")}</header>
 <h2>試験結果</h2><div><table><thead><tr><th>試験</th><th>判定</th><th>主な値</th></tr></thead><tbody>{tests}</tbody></table></div>

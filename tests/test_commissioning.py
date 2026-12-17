@@ -35,18 +35,12 @@ def test_gate_and_switch_reset(availability, tmp_path, monkeypatch):
     for name in ("confirm", "start", "next"):
         with pytest.raises(Conflict):
             act(r, name, step=0)
+    # The demo is the IgH path on a simulated axis.
+    assert r.simulated and r.snapshot("operator-001")["simulated"]
     act(r, "setup_confirm")
-    assert r.setup_complete
-    for step in range(4):
-        act(r, "confirm", step=step)
-    act(r, "start")
-    with pytest.raises(Conflict):
-        act(r, "backend", backend="igh")
-    act(r, "stop")
-    saved = r.root / r.run_id / "result.json"
+    assert r.setup_complete and r.hw.io is r.sim
     act(r, "backend", backend="igh")
-    assert not r.setup_complete and not r.acks and not r.history
-    assert saved.is_file()
+    assert not r.setup_complete and not r.acks and not r.history and not r.simulated
     with patch("motorlab.workbench.probe_igh", return_value=dict(ok=True)):
         act(r, "discover")
     with patch("motorlab.workbench.probe_igh", return_value=dict(ok=False)):
@@ -121,7 +115,7 @@ def test_environment_selection(tmp_path, system, executable, available):
         else:
             with pytest.raises(Conflict):
                 act(r, "backend", backend="igh")
-            assert r.backend == "demo"
+            assert r.simulated
             act(r, "setup_confirm")
             assert r.setup_complete
 

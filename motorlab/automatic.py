@@ -189,6 +189,7 @@ class Batch:
                     pulses_per_rev=(self.plan.get("motion") or {}).get("pulses_per_rev"),
                     **self._run_progress(),
                     waiting_for_screen=self.waiting_for_screen,
+                    briefs={k: sequence.test_brief(k, self.summaries.get(k)) for k in self.tests},
                     system_model=self.system_model())
 
     def system_model(self):
@@ -455,5 +456,5 @@ class Batch:
     def _complete(self, r):
         self.key = None
         bad = [k for k in self.tests if self.status.get(k) in ("failed", "skipped")]
-        msg = "自動計測終了" + (f" ／ 不合格・省略 {len(bad)} 試験（記録して続行）" if bad else "")
+        msg = "自動計測終了" + (f" ／ 目安に届かない・省略 {len(bad)} 試験（結果はすべて記録）" if bad else "")
         self.finish(r, msg)

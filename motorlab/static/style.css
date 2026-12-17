@@ -164,3 +164,11 @@
 .archive-table td{vertical-align:middle}
 .archive-actions{white-space:nowrap;text-align:right;font-size:12px}
 .archive-actions .button{padding:7px 10px;margin-right:8px}
+.results-verdict small{display:block;font-size:11px;margin-top:2px}
+.results-verdict.warn{background:#fbf1de;color:#93611f}
+.results-tests li{align-items:flex-start}
+.results-tests li div{min-width:0}
+.results-tests li strong{display:block;font-weight:600}
+.results-tests li small{display:block;color:#5f7268;font-size:11px;line-height:1.5;margin-top:2px}
+.results-tests .st-failed b{background:#fbf1de;color:#93611f}
+.results-tests ul{grid-template-columns:repeat(auto-fill,minmax(420px,1fr))}

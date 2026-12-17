@@ -206,6 +206,23 @@ def test_saved_results_are_listed(rig, monkeypatch):
     assert saved["id"] == batch.id and not saved["active"] and saved["system_model"]
 
 
+def test_results_are_kept_when_the_model_misses_the_guide(rig, monkeypatch):
+    b = rig
+    # An unreachable guide: 12 cannot meet it, everything is still reported.
+    monkeypatch.setattr(sequence, "validation_r2", lambda: .99999)
+    b.start(level="coarse")
+    batch = b.run()
+    assert batch.completed and batch.identification == "REJECTED"
+    assert "目安に届かない" in batch.message and "不合格" not in batch.message
+    briefs = batch.view()["briefs"]
+    assert all(briefs[k] for k in sequence.KEYS), briefs
+    assert "R²" in briefs["validate"] and "e^(" in briefs["ident"] and "rpm" in briefs["sweep"]
+    m = json.loads((b.r.root / batch.id / "motor_model.json").read_text(encoding="utf8"))
+    assert m["model"]["order"] == 2 and m["validation"]["min_r2"] < .99999
+    html = (b.r.root / batch.id / "report.html").read_text(encoding="utf8")
+    assert "モデル一致度" in html and "参考値" in html and briefs["scale"].split(" ")[0] in html
+
+
 def test_selected_tests_and_rpm_range(rig):
     b = rig
     b.act("discover", characterize=True, feedback_rpm="600", min_rpm="10")

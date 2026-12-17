@@ -55,7 +55,7 @@ function renderArchive(){
   const list=$('auto-archive-list');
   fetch('/api/auto-results').then(r=>r.json()).then(items=>{
     if(!items.length){list.innerHTML='<p class="tiny">保存済みのAUTO結果はありません。</p>';return;}
-    const verdict={VALIDATED:'合格',REJECTED:'不合格'};
+    const verdict={VALIDATED:'一致度 良好',REJECTED:'一致度 ずれあり'};
     list.innerHTML='<div class="report-table-wrap"><table class="model-table archive-table"><thead><tr><th>保存日時</th><th>検証</th><th>内容</th><th></th></tr></thead><tbody>'+items.map(x=>`<tr>
       <td>${esc(x.saved_at.replace('T',' '))}</td><td>${esc(verdict[x.identification]||'未検証')}${x.completed?'':'（中断）'}</td>
       <td>${esc(x.message||'')}<small class="model-why">細かさ ${esc(x.level||'—')} ／ ${x.tests} 試験 ／ ${x.runs??'—'} 走</small></td>
@@ -104,10 +104,10 @@ function render(){
     $('phase-list').innerHTML=phases.map((t,i)=>`<div class="phase ${i===index?'active':i<index?'done':''}"><b>${i<index?'✓':i+1}</b>${t}</div>`).join('');
     const keys=['comm','hold',...a.tests];
     $('suite-count').textContent=keys.length;
-    const mark={done:'✓',failed:'✗',skipped:'–',interrupted:'■'};
+    const mark={done:'✓',failed:'△',skipped:'–',interrupted:'■'};
     $('test-list').innerHTML='<li><span class="test-number">✓</span><strong>00 スキャン・全SDO読取</strong></li>'+keys.map(k=>{
       const st=a.status[k];
-      return `<li class="${a.key===k&&a.active?'active':''}"><span class="test-number">${mark[st]||a.names[k].slice(0,2)}</span><div><strong>${esc(a.names[k])}</strong><small>${st==='failed'?'不合格（記録して続行）':st==='skipped'?'省略':st==='done'?'完了':st==='running'?'実行中':'待機'}</small></div></li>`;}).join('')+`<li class="${a.active?'':'active'}"><span class="test-number">14</span><div><strong>14 結果</strong><small>${a.active?'計測後に表示':'グラフ・モデル・ダウンロード'}</small></div></li>`;
+      return `<li class="${a.key===k&&a.active?'active':''}"><span class="test-number">${mark[st]||a.names[k].slice(0,2)}</span><div><strong>${esc(a.names[k])}</strong><small>${st==='failed'?'完了・目安に届かず':st==='skipped'?'省略':st==='done'?'完了':st==='running'?'実行中':'待機'}</small></div></li>`;}).join('')+`<li class="${a.active?'':'active'}"><span class="test-number">14</span><div><strong>14 結果</strong><small>${a.active?'計測後に表示':'グラフ・モデル・ダウンロード'}</small></div></li>`;
     const current=$('test-list').querySelector('.active');
     if(current)$('test-list').scrollTop=current.offsetTop-$('test-list').offsetTop-84;
   }
@@ -509,14 +509,14 @@ function renderHardware(s){
       const rpm=x=>rev?(x*60/rev).toPrecision(4)+' rpm':x+' pulse/s';
       const params=[c.amplitude&&`振幅 ${c.amplitude} pulse`,c.rate&&`速度 ${rpm(c.rate)}`,c.f0_mhz&&`${c.f0_mhz/1000}${c.f1_mhz!==c.f0_mhz?' → '+c.f1_mhz/1000:''} Hz`,c.duration&&`信号 ${c.duration} ms`,c.samples&&`${c.samples} 点`].filter(Boolean).join(' ／ ');
       const done=a.route.filter(n=>{const k=Object.keys(a.names).find(k=>a.names[k].startsWith(String(n).padStart(2,'0')));return ['done','failed','skipped'].includes(a.status[k]);}).length;
-      const labels={ethercat:'EtherCAT',measured:'計測',derived:'導出',identified:'同定・検証済',candidate:'同定候補',unknown:'未取得',not_derivable:'算出不可',none:'検出なし',not_applicable:'該当なし'};
+      const labels={ethercat:'EtherCAT',measured:'計測',derived:'導出',identified:'同定・検証済',candidate:'同定（一致度は目安未満・参考）',unknown:'未取得',not_derivable:'算出不可',none:'検出なし',not_applicable:'該当なし'};
       const show=v=>v==null?'—':typeof v==='number'?Number(v.toPrecision(5)):typeof v==='object'?JSON.stringify(v).slice(0,90)+(JSON.stringify(v).length>90?'…':''):v;
       const model=(a.system_model||[]).filter(x=>!x.key.startsWith('sdo:')&&x.key!=='object_dictionary'&&x.source!=='not_derivable');
       const modelTable=`<section class="panel auto-results"><h3>システムモデル（計測・導出・同定）</h3>
         <div class="report-table-wrap"><table class="model-table"><thead><tr><th>項目</th><th>値</th><th>単位</th><th>取得元</th></tr></thead><tbody>
         ${model.map(x=>`<tr><td>${esc(x.name)}</td><td>${esc(show(x.value))}</td><td>${esc(x.unit||'')}</td><td>${labels[x.source]||esc(x.source)}${['none','not_applicable','unknown'].includes(x.source)&&x.detail?'<small class="model-why">'+esc(x.detail)+'</small>':''}</td></tr>`).join('')}
         </tbody></table></div>
-        ${a.failures.length?'<details><summary>不合格・中断の走行 '+a.failures.length+' 件</summary>'+a.failures.map(f=>'<p>'+esc(f.label)+' ／ '+esc(f.reason)+'</p>').join('')+'</details>':''}
+        ${a.failures.length?'<details><summary>アラーム・目安に届かなかった走行 '+a.failures.length+' 件（値は記録済み）</summary>'+a.failures.map(f=>'<p>'+esc(f.label)+' ／ '+esc(f.reason)+'</p>').join('')+'</details>':''}
         ${a.skipped.length?'<details><summary>省略・注記</summary>'+a.skipped.map(x=>'<p>'+esc(x)+'</p>').join('')+'</details>':''}
         </section>`;
       const historyList=`<details class="panel auto-history"><summary>全走行・データ出力　${a.history.length} 件</summary>
@@ -539,17 +539,19 @@ function renderHardware(s){
         ${a.batch_planned?`<div class="auto-progress"><span>全体</span><progress value="${a.batch_runs}" max="${a.batch_planned}"></progress><b>${a.batch_runs} / ${a.batch_planned} 走</b></div>`:''}
         <p><strong>${esc(a.label)}</strong><br>${esc(params)}</p>
         <p>細かさ ${esc(a.level||'')} ／ 最低 ${rpm(a.min_rpm_pps)} ／ 最高 ${rpm(a.max_rpm_pps)}</p>
-        ${a.failures.length?`<p>不合格・中断の走行 ${a.failures.length} 件（記録して続行）</p>`:''}
+        ${a.failures.length?`<p>アラーム・注意の走行 ${a.failures.length} 件（記録して続行）</p>`:''}
         </aside><div class="auto-main">${wave}</div></div>${modelTable}${historyList}`;
       }else{
         // 14: results page after 13 (or after an interruption).
         const item=k=>(a.system_model||[]).find(x=>x.key===k)||{};
         const num=(k,d=3)=>{const v=item(k).value;return typeof v==='number'?Number(v.toPrecision(d)):'—';};
-        const verdict=({VALIDATED:['合格','ok'],REJECTED:['不合格','ng']})[a.identification]||['未検証','none'];
-        const mark={done:'✓',failed:'✗',skipped:'–',interrupted:'■'};
+        // 12 as information: how well the model predicts unseen runs.
+        const vr=a.summaries?.validate?.min_r2, thr=a.summaries?.validate?.threshold_r2??.9;
+        const verdict=vr==null?['未検証','—','none']:vr<thr?[`目安 ${thr} 未満・参考値`,vr.toFixed(3),'warn']:vr>=.95?['良い',vr.toFixed(3),'ok']:['おおむね合う',vr.toFixed(3),'ok'];
+        const mark={done:'✓',failed:'△',skipped:'–',interrupted:'■'};
         const keys=['comm','hold',...a.tests];
         panel.innerHTML=`<section class="panel results-head">
-          <div class="results-verdict ${verdict[1]}"><span>モデル検証</span><strong>${verdict[0]}</strong></div>
+          <div class="results-verdict ${verdict[2]}"><span>モデル一致度 R²</span><strong>${verdict[1]}</strong><small>${verdict[0]}</small></div>
           <div class="results-summary">
             ${failed?'<div class="auto-failure" role="alert">'+esc([a.failure_class,a.message].filter(Boolean).join(" ／ "))+'</div>':'<h2>'+esc(a.message)+'</h2>'}
             <p class="results-tf">${esc(item('transfer_function').value||'同定モデルなし')}</p>
@@ -570,8 +572,10 @@ function renderHardware(s){
              ['検証 R²',num('validation',4),''],['再現性',num('repeatability'),'pulse']]
             .map(([n,v,u])=>`<div class="metric"><div class="metric-label">${n}</div><div class="metric-value">${v}<small>${u}</small></div></div>`).join('')}
         </section>
-        <section class="panel results-tests"><h3>試験の結果</h3><ul>${keys.map(k=>{const st=a.status[k];
-          return `<li class="st-${st||'none'}"><b>${mark[st]||'·'}</b>${esc(a.names[k])}</li>`;}).join('')}</ul></section>
+        <section class="panel results-tests"><h3>試験の結果</h3><p class="tiny">△ は目安に届かなかった試験です。値はすべて記録・表示しています。</p><ul>${keys.map(k=>{const st=a.status[k];
+          const notes=a.failures.filter(f=>f.test===k).length;
+          return `<li class="st-${st||'none'}"><b>${mark[st]||'·'}</b><div><strong>${esc(a.names[k])}</strong>
+            <small>${esc((a.briefs||{})[k]||(st==='skipped'?'省略':''))}${notes?` ／ アラーム・注意の走行 ${notes} 件`:''}</small></div></li>`;}).join('')}</ul></section>
         <section class="panel auto-plots"><div class="panel-title"><h3>結果グラフ</h3></div>
           <div class="plot-grid" id="result-plots" data-batch="${a.id}"><p class="tiny">グラフを読み込み中…</p></div></section>
         ${modelTable}
@@ -750,10 +754,10 @@ function drawResultPlots(id){
         base('指令速度 (rpm)','実測速度 (rpm)',{xaxis:{type:'log'},yaxis:{type:'log'},rest:{yaxis2:{overlaying:'y',side:'right',showgrid:false,title:{text:'%'}}}})]);
     }
     if(p.accel?.length){
-      const box=card('08 加速度限界','速度ごとに合格した最大加速度と、最初に不合格になった加速度');
+      const box=card('08 加速度限界','速度ごとに問題なく出せた最大加速度と、最初に限界を超えた加速度');
       const x=p.accel.map(a=>a.rpm.toPrecision(4)+' rpm');
-      jobs.push([box,[{type:'bar',x,y:p.accel.map(a=>a.max_ok_rev_s2),name:'合格最大',marker:{color:colors[0]}},
-        {type:'bar',x,y:p.accel.map(a=>a.first_fail_rev_s2),name:'最初の不合格',marker:{color:colors[1]}}],
+      jobs.push([box,[{type:'bar',x,y:p.accel.map(a=>a.max_ok_rev_s2),name:'出せた最大',marker:{color:colors[0]}},
+        {type:'bar',x,y:p.accel.map(a=>a.first_fail_rev_s2),name:'最初に限界を超えた',marker:{color:colors[1]}}],
         base('速度','加速度 (rev/s²)',{yaxis:{type:'log'}})]);
     }
     if(p.deadband?.length){

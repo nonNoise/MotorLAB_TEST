@@ -733,6 +733,62 @@ def score_validation(x, c):
     x["metrics"].update(r2=r2_score(y, yhat), rmse_pulse=float(np.sqrt(np.mean((y - yhat) ** 2))))
 
 
+def _g(v, unit="", d=4):
+    if v is None:
+        return "—"
+    if isinstance(v, float):
+        v = float(f"{v:.{d}g}")
+    return f"{v}{(' ' + unit) if unit else ''}"
+
+
+def test_brief(key, sm):
+    """One line of what a test measured, shown whether or not it met its check."""
+    if not sm:
+        return ""
+    if sm.get("note") and len(sm) <= 2:
+        return sm["note"]
+    if key == "scale":
+        return f'1回転 {_g(sm.get("pulses_per_rev_measured"), "pulse")} ／ 方向 {sm.get("direction") or "—"} ／ 往復差 {_g(sm.get("return_error_pulse"), "pulse")}'
+    if key == "deadband":
+        return f'最小動作 {_g(sm.get("first_motion_pulse"), "pulse")} ／ 最小追従 {_g(sm.get("min_tracking_pulse"), "pulse")} ／ ロストモーション {_g(sm.get("lost_motion_pulse"), "pulse")}'
+    if key == "repeat":
+        return f'再現性 {_g(sm.get("repeatability_pulse"), "pulse")} ／ 反転差 {_g(sm.get("reversal_pulse"), "pulse")}'
+    if key == "sweep":
+        return (f'安定 {_g(sm.get("min_stable_rpm"))}〜{_g(sm.get("max_stable_rpm"), "rpm")} ／ リップル最大 {_g(sm.get("max_ripple_pct"), "%", 3)}'
+                f' ／ 安定 {sum(1 for p in sm.get("points") or [] if p.get("stable"))}/{len(sm.get("points") or [])} 点')
+    if key == "rpm":
+        out = []
+        for end, name in (("min", "最低"), ("max", "最高")):
+            chk = sm.get(end + "_check")
+            if chk:
+                meas = [m for m in chk["measured_rpm"] if m is not None]
+                out.append(f'{name} {_g(chk["rpm"], "rpm")} → 実測 {"・".join(_g(abs(m), "", 4) for m in meas) or "—"} rpm'
+                           f'（{"安定" if chk["stable"] else "不安定"}）')
+        return " ／ ".join(out)
+    if key == "accel":
+        parts = [f'{_g(x["rpm"], "rpm")}: {_g(x["max_ok_rev_s2"], "rev/s²", 3)}' for x in sm.get("speeds") or []]
+        return f'最大 {_g(sm.get("max_accel_rev_s2"), "rev/s²", 3)}' + (" ／ " + "、".join(parts) if parts else "")
+    if key in ("step", "drift"):
+        r = (sm.get("sizes") or [{}])[0]
+        line = (f'{_g(r.get("size"), "pulse")}: 初動 {_g(r.get("delay_s") and r["delay_s"] * 1000, "ms", 3)} ／ 立上り {_g(r.get("rise_s") and r["rise_s"] * 1000, "ms", 3)}'
+                f' ／ オーバーシュート {_g(r.get("overshoot_pct"), "%", 3)} ／ 整定 {_g(r.get("settling_s") and r["settling_s"] * 1000, "ms", 3)}')
+        if key == "drift" and sm.get("change_from_09"):
+            ch = sm["change_from_09"]
+            line += f' ／ 09からの変化 立上り {_g(ch.get("rise_s") and ch["rise_s"] * 1000, "ms", 2)}・最終偏差 {_g(ch.get("final_error_pulse"), "pulse", 2)}'
+        return line
+    if key == "freq":
+        return (f'−3 dB帯域 {_g(sm.get("bandwidth_hz"), "Hz", 3)}' + ("" if sm.get("bandwidth_hz") else f'（{sm.get("bandwidth_note")}）')
+                + f' ／ 共振 {_g(sm.get("resonance_hz"), "Hz", 3)} ／ {len(sm.get("points") or [])} 点')
+    if key == "ident":
+        return (f'{sm.get("transfer_function") or "—"} ／ 学習 R² {_g(sm.get("training_r2"), "", 3)}'
+                if sm.get("ok") else sm.get("note") or "")
+    if key == "validate":
+        runs = sm.get("runs") or []
+        return (" ／ ".join(f'{x["kind"]} R² {_g(x["r2"], "", 3)}' for x in runs)
+                + f'（目安 {_g(sm.get("threshold_r2"), "", 2)} 以上）') if runs else sm.get("note") or ""
+    return ""
+
+
 # ---------------------------------------------------------------- system model rows
 def model_items(summaries, c, item):
     rev = c["rev"]

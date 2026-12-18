@@ -9,6 +9,7 @@ where they started, so nothing accumulates across the batch.
 Row layout from the C engine:
     (index, t_ns, command, position, velocity, statusword, mode, 603Fh, wkc, late_ns)
 """
+import cmath
 import json
 import math
 
@@ -28,7 +29,7 @@ TESTS = (
     ("rpm", "07", "最低・最高rpmチェック"),
     ("accel", "08", "加速度限界"),
     ("step", "09", "ステップ応答（振幅・正逆）"),
-    ("freq", "10", "周波数応答（対数正弦）"),
+    ("freq", "10", "周波数応答（対数正弦・繰り返し）"),
     ("ident", "11", "モデル同定（09・10のデータから）"),
     ("validate", "12", "独立検証（チャープ・三角波）"),
     ("drift", "13", "最後にもう一度（変化の確認）"),
@@ -45,13 +46,13 @@ FREQ_RANGE_HZ = (.5, 100.)
 LEVELS = {
     "fine": dict(label="詳細", deadband_ratio=1.5, repeat_cycles=5, sweep_points=10,
                  accel_rises=(1000, 500, 250, 125, 64, 32, 16, 8, 4), accel_fractions=(.25, .5, 1),
-                 step_sizes=(400, 100, 20), freq_points=12),
+                 step_sizes=(400, 100, 20), freq_points=12, freq_repeats=3),
     "standard": dict(label="標準", deadband_ratio=2, repeat_cycles=3, sweep_points=6,
                      accel_rises=(1000, 250, 64, 16, 4), accel_fractions=(.5, 1),
-                     step_sizes=(400, 20), freq_points=8),
+                     step_sizes=(400, 20), freq_points=8, freq_repeats=2),
     "coarse": dict(label="粗い", deadband_ratio=3, repeat_cycles=2, sweep_points=3,
                    accel_rises=(500, 125, 32, 8), accel_fractions=(1,),
-                   step_sizes=(100,), freq_points=6),
+                   step_sizes=(100,), freq_points=6, freq_repeats=2),
 }
 DEFAULT_LEVEL = "standard"
 RUN_OVERHEAD_S = 4
@@ -183,12 +184,16 @@ def sine_amplitude(c, f_hz):
     return int(max(8 * c["q"], cap))
 
 
-def sine(c, f_mhz):
+def freq_repeats(c):
+    return level(c).get("freq_repeats", 1)
+
+
+def sine(c, f_mhz, repeat=0):
     f = f_mhz / 1000
     rise = max(50, math.ceil(2000 / f))          # two-cycle taper
     flat = max(1000, math.ceil(5000 / f))        # five full cycles
     return spec("Sine", duration=2 * rise + flat, post=300, rise=rise, amplitude=sine_amplitude(c, f),
-                f0=f_mhz, frequency_hz=f)
+                f0=f_mhz, frequency_hz=f, repeat=repeat)
 
 
 def accel_speeds(c):
@@ -221,7 +226,7 @@ def plan_static(key, c):
         return [spec("Step", duration=1000, rise=2, amplitude=s * n, size=n, dir=s)
                 for n in step_amplitudes(c) for s in (1, -1)]
     if key == "freq":
-        return [sine(c, f) for f in frequencies(c)]
+        return [sine(c, f, r) for r in range(freq_repeats(c)) for f in frequencies(c)]
     if key == "validate":
         if not c.get("model"):
             return []
@@ -466,35 +471,159 @@ def _describe(order, coef, tau):
     return model
 
 
-def fit_frequency(points):
-    """Fit K e^{-s tau} / P(s), P of order 0, 1 or 2, to measured H(jw)."""
+PRIOR_DOF = 4
+
+
+def _weights(points):
+    """1/σ of each point's relative error from the repeated runs (1 without repeats)."""
+    sig = []
+    for p in points:
+        g, ph = p.get("gain_std_db"), p.get("phase_std_deg")
+        if p.get("n", 1) < 2 or g is None or ph is None:
+            return np.ones(len(points))
+        sig.append(math.hypot(g * math.log(10) / 20, math.radians(ph)))
+    # A spread from 2-3 runs is itself uncertain: pool each point's variance
+    # with the median over all points (PRIOR_DOF runs' worth) before weighting.
+    n = np.array([p["n"] - 1 for p in points], float)
+    var = np.array(sig) ** 2
+    var = (n * var + PRIOR_DOF * np.median(var)) / (n + PRIOR_DOF)
+    sig = np.maximum(np.sqrt(var), .01)  # 1 % floor: one quiet point must not take over the fit
+    wt = 1 / sig
+    return wt / np.mean(wt)
+
+
+def _params(order, coef, tau):
+    a0 = coef[0]
+    if order == 0:
+        return np.array([math.log(1 / a0), tau])
+    if order == 1:
+        return np.array([math.log(1 / a0), math.log(coef[1] / a0), tau])
+    return np.array([math.log(1 / a0), math.log(math.sqrt(a0 / coef[2])), coef[1] / (2 * math.sqrt(a0 * coef[2])), tau])
+
+
+def _response(order, p, s):
+    K, tau = math.exp(p[0]), p[-1]
+    if order == 0:
+        den = 1
+    elif order == 1:
+        den = math.exp(p[1]) * s + 1
+    else:
+        wn = math.exp(p[1])
+        den = (s * s + 2 * p[2] * wn * s + wn * wn) / (wn * wn)
+    return K * np.exp(-s * tau) / den
+
+
+def _model(order, p):
+    model = dict(order=order, gain=math.exp(p[0]), delay_s=float(p[-1]))
+    if order == 1:
+        model["time_constant_s"] = math.exp(p[1])
+    if order == 2:
+        wn = math.exp(p[1])
+        model.update(natural_frequency_rad_s=wn, natural_frequency_hz=wn / (2 * math.pi), damping_ratio=float(p[2]))
+    return model
+
+
+def _refine(order, p, s, H, wt):
+    """Levenberg-Marquardt on the weighted relative error |Hm-H|/|H|.
+    The grid fit linearises the problem and steps the delay by 0.25 ms;
+    this moves all parameters together to the least-squares optimum."""
+    def res(q):
+        e = wt * (_response(order, q, s) - H) / np.abs(H)
+        return np.r_[e.real, e.imag]
+
+    def valid(q):
+        return q[-1] >= 0 and (order < 2 or q[2] > 0) and np.all(np.isfinite(q))
+
+    r = res(p)
+    cost, lam = float(r @ r), 1e-3
+    for _ in range(100):
+        J = np.empty((len(r), len(p)))
+        for i in range(len(p)):
+            h = 1e-6 * max(1e-3, abs(p[i]))
+            dp = p.copy()
+            dp[i] += h
+            J[:, i] = (res(dp) - r) / h
+        JtJ, g = J.T @ J, J.T @ r
+        while lam < 1e8:
+            step = np.linalg.solve(JtJ + lam * np.diag(np.diag(JtJ) + 1e-12), -g)
+            q = p + step
+            if valid(q):
+                rq = res(q)
+                if float(rq @ rq) < cost:
+                    p, r, cost, lam = q, rq, float(rq @ rq), max(lam / 10, 1e-9)
+                    break
+            lam *= 10
+        else:
+            break
+        if np.max(np.abs(step)) < 1e-9:
+            break
+    return p
+
+
+def fit_frequency(points, order=None):
+    """Fit K e^{-s tau} / P(s), P of order 0, 1 or 2, to measured H(jw).
+    A linearised grid over the delay picks the order and a start point, then
+    the parameters are refined together. Points with repeats are weighted
+    by 1/σ of their spread."""
     if len(points) < 4:
         return None
     w = np.array([2 * np.pi * p["frequency_hz"] for p in points])
     H = np.array([p["gain"] * np.exp(1j * np.radians(p["phase_deg"])) for p in points])
+    wt = _weights(points)
     s = 1j * w
     best = {}
-    for order in (0, 1, 2):
+    for o in ((order,) if order is not None else (0, 1, 2)):
         for tau in np.arange(0, .03, .00025):
             Hc = H * np.exp(1j * w * tau)
-            cols = [np.ones_like(s), s, s * s][:order + 1]
-            M = np.column_stack(cols) * np.abs(Hc)[:, None]
-            b = (1 / Hc) * np.abs(Hc)
+            cols = [np.ones_like(s), s, s * s][:o + 1]
+            M = np.column_stack(cols) * (np.abs(Hc) * wt)[:, None]
+            b = (1 / Hc) * np.abs(Hc) * wt
             coef = np.linalg.lstsq(np.vstack([M.real, M.imag]), np.r_[b.real, b.imag], rcond=None)[0]
             if np.any(coef <= 0):
                 continue
             Hm = np.exp(-s * tau) / (np.column_stack(cols) @ coef)
-            error = float(np.mean(np.abs(Hm - H) ** 2 / np.abs(H) ** 2))
-            if order not in best or error < best[order][0]:
-                best[order] = (error, coef, tau)
+            error = float(np.mean(wt ** 2 * np.abs(Hm - H) ** 2 / np.abs(H) ** 2))
+            if o not in best or error < best[o][0]:
+                best[o] = (error, coef, tau)
     if not best:
         return None
     lowest = min(v[0] for v in best.values())
-    order = min(o for o, v in best.items() if v[0] <= 1.2 * lowest + 1e-4)  # simplest adequate model
-    error, coef, tau = best[order]
-    model = _describe(order, coef, tau)
-    model.update(source="周波数応答", fit_error=error)
+    o = min(k for k, v in best.items() if v[0] <= 1.2 * lowest + 1e-4)  # simplest adequate model
+    _, coef, tau = best[o]
+    p = _params(o, coef, tau)
+    try:
+        p = _refine(o, p, s, H, wt)
+    except np.linalg.LinAlgError:
+        pass
+    model = _model(o, p)
+    rel = np.abs(_response(o, p, s) - H) / np.abs(H)
+    model.update(source="周波数応答", fit_error=float(np.mean(rel ** 2)), fit_rms_pct=float(100 * np.sqrt(np.mean(rel ** 2))),
+                 weighted=bool(np.ptp(wt) > 0))
     return model
+
+
+SPREAD_KEYS = ("gain", "delay_s", "time_constant_s", "natural_frequency_hz", "damping_ratio")
+
+
+def fit_spread(points, order):
+    """Fit each repeat of 10 on its own: the 1σ spread of the parameters."""
+    n = max((len(p.get("samples") or []) for p in points), default=0)
+    fits = []
+    for r in range(n):
+        pts = [dict(frequency_hz=p["frequency_hz"], gain=x["gain"], phase_deg=x["phase_deg"])
+               for p in points for x in p.get("samples") or [] if x["repeat"] == r]
+        m = fit_frequency(pts, order)
+        if m and m["order"] == order:
+            fits.append(m)
+    if len(fits) < 2:
+        return None
+    out = dict(repeats=len(fits), note="10を巡ごとに別々に同定したときのばらつき（1σ）")
+    for k in SPREAD_KEYS:
+        v = [m[k] for m in fits if m.get(k) is not None]
+        if len(v) == len(fits):
+            out[k] = float(np.std(v, ddof=1))
+            out[k + "_each"] = [float(x) for x in v]
+    return out
 
 
 def fit_step(step_summary):
@@ -667,13 +796,30 @@ def summarize(key, recs, c, summaries):
             out["change_from_09"] = changes or None
         return out
     if key == "freq":
-        points = sorted([dict(frequency_hz=m["frequency_hz"], gain=m["gain"], gain_db=20 * math.log10(m["gain"]),
-                              phase_deg=m["phase_deg"], amplitude_pulse=m["amplitude_pulse"], run=x["run"])
-                         for x in recs for m in [x["metrics"]] if m.get("gain")], key=lambda p: p["frequency_hz"])
+        groups = {}
+        for x in recs:
+            m = x["metrics"]
+            if m.get("gain"):
+                groups.setdefault(round(m["frequency_hz"], 6), []).append((x, m))
+        points = []
+        for f, g in sorted(groups.items()):
+            Hs = np.array([m["gain"] * np.exp(1j * math.radians(m["phase_deg"])) for _, m in g])
+            Hm = complex(np.mean(Hs))  # average the complex response, then spread around it
+            rel = np.degrees(np.angle(Hs / Hm))
+            gdb = 20 * np.log10(np.abs(Hs))
+            p = dict(frequency_hz=f, gain=abs(Hm), gain_db=20 * math.log10(abs(Hm)), phase_deg=math.degrees(cmath.phase(Hm)),
+                     amplitude_pulse=float(np.mean([m["amplitude_pulse"] for _, m in g])), run=g[0][0]["run"], n=len(g))
+            if len(g) > 1:
+                p.update(gain_std_db=float(np.std(gdb, ddof=1)), phase_std_deg=float(np.std(rel, ddof=1)))
+            p["samples"] = [dict(repeat=x["spec"]["tag"].get("repeat", 0), run=x["run"], gain=m["gain"], gain_db=float(d),
+                                 rel_phase_deg=float(r)) for (x, m), d, r in zip(g, gdb, rel)]
+            points.append(p)
         if points:  # unwrap phase along frequency
             ph = np.degrees(np.unwrap(np.radians([p["phase_deg"] for p in points])))
             for p, value in zip(points, ph):
                 p["phase_deg"] = float(value)
+                for x in p["samples"]:
+                    x["phase_deg"] = float(value + x.pop("rel_phase_deg"))
         bw = None
         limit = 1 / math.sqrt(2)
         for a, b in zip(points, points[1:]):
@@ -683,7 +829,10 @@ def summarize(key, recs, c, summaries):
                 break
         peak = max(points, key=lambda p: p["gain"], default=None)
         res = peak if peak and peak["gain"] > 1.05 else None
-        return dict(ok=len(points) >= 4, points=points, bandwidth_hz=bw,
+        spread = [p for p in points if p.get("n", 1) > 1]
+        return dict(ok=len(points) >= 4, points=points, bandwidth_hz=bw, repeats=max((p["n"] for p in points), default=0),
+                    gain_std_db_max=max((p["gain_std_db"] for p in spread), default=None),
+                    phase_std_deg_max=max((p["phase_std_deg"] for p in spread), default=None),
                     bandwidth_note=None if bw else ("−3 dBに届かず（帯域は最高試験周波数以上）" if points else "未計測"),
                     resonance_hz=res and res["frequency_hz"], resonance_db=res and res["gain_db"])
     if key == "validate":
@@ -706,6 +855,8 @@ def identify(c, summaries, records):
         model = fit_step(summaries["step"])
     if model is None:
         return dict(ok=False, note="09・10のデータが不足し同定できません"), None
+    if model.get("source") == "周波数応答":
+        model["uncertainty"] = fit_spread(summaries["freq"]["points"], model["order"])
     model["discrete"] = discretize(model)
     model["transfer_function"] = transfer_function(model)
     scores = []
@@ -778,10 +929,21 @@ def test_brief(key, sm):
         return line
     if key == "freq":
         return (f'−3 dB帯域 {_g(sm.get("bandwidth_hz"), "Hz", 3)}' + ("" if sm.get("bandwidth_hz") else f'（{sm.get("bandwidth_note")}）')
-                + f' ／ 共振 {_g(sm.get("resonance_hz"), "Hz", 3)} ／ {len(sm.get("points") or [])} 点')
+                + f' ／ 共振 {_g(sm.get("resonance_hz"), "Hz", 3)} ／ {len(sm.get("points") or [])} 点'
+                + (f' × {sm["repeats"]}巡（ばらつき最大 ±{_g(sm.get("gain_std_db_max"), "dB", 2)}・±{_g(sm.get("phase_std_deg_max"), "°", 2)}）'
+                   if (sm.get("repeats") or 0) > 1 else ""))
     if key == "ident":
-        return (f'{sm.get("transfer_function") or "—"} ／ 学習 R² {_g(sm.get("training_r2"), "", 3)}'
-                if sm.get("ok") else sm.get("note") or "")
+        if not sm.get("ok"):
+            return sm.get("note") or ""
+        line = f'{sm.get("transfer_function") or "—"} ／ 学習 R² {_g(sm.get("training_r2"), "", 3)}'
+        u = sm.get("uncertainty") or {}
+        parts = [f'{name} {_g(sm.get(k) and sm[k] * k_, unit, 3)} ±{_g(u.get(k) and u[k] * k_, "", 2)}'
+                 for k, name, unit, k_ in (("natural_frequency_hz", "固有周波数", "Hz", 1), ("damping_ratio", "減衰比", "", 1),
+                                           ("delay_s", "むだ時間", "ms", 1000), ("time_constant_s", "時定数", "ms", 1000))
+                 if sm.get(k) is not None and u.get(k) is not None]
+        if parts:
+            line += f' ／ {"・".join(parts)}（{u["repeats"]}巡のばらつき 1σ）'
+        return line
     if key == "validate":
         runs = sm.get("runs") or []
         return (" ／ ".join(f'{x["kind"]} R² {_g(x["r2"], "", 3)}' for x in runs)
@@ -860,12 +1022,15 @@ def model_items(summaries, c, item):
     src = "identified" if validated else "candidate"
     add("model_order", "同定モデルの次数", idn.get("order"), "", src, idn.get("source"))
     add("gain", "応答ゲイン", idn.get("gain"), "1", src)
-    add("delay", "むだ時間（モデル）", idn.get("delay_s"), "s", src)
+    u = idn.get("uncertainty") or {}
+    spread = lambda k, unit, scale=1: (f'ばらつき ±{u[k] * scale:.2g} {unit}（10を{u["repeats"]}巡、1σ）'
+                                       if u.get(k) is not None else None)
+    add("delay", "むだ時間（モデル）", idn.get("delay_s"), "s", src, spread("delay_s", "ms", 1000))
     add("time_constant", "時定数", idn.get("time_constant_s"), "s", src,
         empty=idn.get("order") in (0, 2) and ("not_applicable", f'{idn["order"]}次モデルのため時定数なし'
                                              + ("。固有周波数・減衰比を参照" if idn["order"] == 2 else "")))
-    add("damping_ratio", "減衰比", idn.get("damping_ratio"), "1", src)
-    add("natural_frequency", "固有周波数", idn.get("natural_frequency_hz"), "Hz", src)
+    add("damping_ratio", "減衰比", idn.get("damping_ratio"), "1", src, spread("damping_ratio", ""))
+    add("natural_frequency", "固有周波数", idn.get("natural_frequency_hz"), "Hz", src, spread("natural_frequency_hz", "Hz"))
     add("transfer_function", "伝達関数", idn.get("transfer_function"), "", src)
     add("discrete_model", "離散時間モデル（1 ms, ZOH）", idn.get("discrete"), "A,B,C,遅れ", src)
     add("validation", "独立検証 R²（最小）", s("validate").get("min_r2"), "1", "measured",

@@ -471,6 +471,8 @@ class Batch:
                   f'{tag["frequency_hz"]:.3g} Hz' if "frequency_hz" in tag else tag.get("kind", ""))
         if "accel_pps2" in tag:
             detail += f' {tag["accel_pps2"] / self.ctx["rev"]:.4g} rev/s²'
+        if "frequency_hz" in tag and sequence.freq_repeats(self.ctx) > 1:
+            detail += f'（{tag.get("repeat", 0) + 1}/{sequence.freq_repeats(self.ctx)}巡目）'
         sign = {1: " 正", -1: " 逆"}.get(tag.get("dir"), "")
         self.label = f"{sequence.NAMES[self.key]} · {len(done) + 1}走目 {detail}{sign}"
         h.series = dict(recipe=self.key, custom=True, shape=spec["shape"], index=0, results=[], config={},

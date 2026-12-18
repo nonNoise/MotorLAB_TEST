@@ -63,6 +63,7 @@ def motor_model(batch_id, created_at, ctx, summaries, identification, model_ref,
             natural_frequency_rad_s=_f(idn.get("natural_frequency_rad_s")),
             natural_frequency_hz=_f(idn.get("natural_frequency_hz")),
             damping_ratio=_f(idn.get("damping_ratio")), time_constant_s=_f(idn.get("time_constant_s")),
+            uncertainty=idn.get("uncertainty"), fit_rms_pct=_f(idn.get("fit_rms_pct")),
             transfer_function=dict(num=num, den=den, delay_s=_f(idn["delay_s"]), text=idn.get("transfer_function"),
                                    note="G(s) = num(s)/den(s) · e^(-delay_s·s)、係数は s の降べき"),
             state_space=dict(_state_space(idn), delay_s=_f(idn["delay_s"]),
@@ -98,7 +99,8 @@ def motor_model(batch_id, created_at, ctx, summaries, identification, model_ref,
             step=dict(amplitude_rad=_f(pulse(step.get("size"))), first_motion_s=_f(step.get("delay_s")),
                       rise_s=_f(step.get("rise_s")), overshoot_pct=_f(step.get("overshoot_pct")),
                       settling_s=_f(step.get("settling_s")))),
-        frequency_response=[dict(frequency_hz=p["frequency_hz"], gain=p["gain"], phase_deg=p["phase_deg"])
+        frequency_response=[dict(frequency_hz=p["frequency_hz"], gain=p["gain"], phase_deg=p["phase_deg"], repeats=p.get("n", 1),
+                                 gain_std_db=_f(p.get("gain_std_db")), phase_std_deg=_f(p.get("phase_std_deg")))
                             for p in fr.get("points") or []],
         validation=dict(min_r2=_f(va.get("min_r2")), threshold_r2=_f(va.get("threshold_r2")),
                         runs=[dict(kind=x["kind"], r2=_f(x["r2"])) for x in va.get("runs") or []]),
@@ -149,7 +151,9 @@ def plots(ctx, summaries, records):
     fr = summaries.get("freq") or {}
     pts = fr.get("points") or []
     out["freq"] = dict(f=[p["frequency_hz"] for p in pts], gain_db=[p["gain_db"] for p in pts],
-                       phase=[p["phase_deg"] for p in pts], bandwidth_hz=fr.get("bandwidth_hz"))
+                       phase=[p["phase_deg"] for p in pts], bandwidth_hz=fr.get("bandwidth_hz"),
+                       gain_std_db=[p.get("gain_std_db") for p in pts], phase_std_deg=[p.get("phase_std_deg") for p in pts],
+                       repeats=fr.get("repeats"))
     if model and pts:
         f = np.geomspace(min(pts[0]["frequency_hz"], .5), max(pts[-1]["frequency_hz"], 100), 120)
         num, den = _tf(model)

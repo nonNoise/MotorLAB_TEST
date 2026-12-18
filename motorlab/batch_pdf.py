@@ -57,20 +57,26 @@ def _fmt(v):
     return f"{v:g}"
 
 
-def chart(title, series, xlabel, ylabel, w=88 * mm, h=62 * mm, logx=False, logy=False, xcats=None):
-    """series: dicts with x, y, name, color, dash, marker, bar. xcats: {x: label} for a category axis."""
+CHART_W, CHART_H = 180 * mm, 105 * mm  # one chart across the page, two to a page
+
+
+def chart(title, series, xlabel, ylabel, w=CHART_W, h=CHART_H, logx=False, logy=False, xcats=None):
+    """series: dicts with x, y, name, color, dash, marker, bar. xcats: {x: label} for a category axis.
+    Text and lines scale with the chart (k = 1 at the old half-width size)."""
+    k = min(1.5, max(1., w / (88 * mm)))
+    fs = lambda v: v * k
     d = Drawing(w, h)
     d.add(Rect(0, 0, w, h, strokeColor=GRID, fillColor=None, strokeWidth=.6))
-    d.add(String(6, h - 12, title, fontName=FONT, fontSize=8.5, fillColor=INK))
+    d.add(String(6, h - fs(13), title, fontName=FONT, fontSize=fs(8.5), fillColor=INK))
     names = [s for s in series if s.get("name")]
-    legend_w = sum(pdfmetrics.stringWidth(s["name"], FONT, 6) + 17 for s in names)
-    legend_y = h - 12 if legend_w + pdfmetrics.stringWidth(title, FONT, 8.5) + 20 < w else h - 23
-    left, right, bottom, top = 34, w - 8, 30, legend_y - 12
+    legend_w = sum(pdfmetrics.stringWidth(s["name"], FONT, fs(6)) + 17 for s in names)
+    legend_y = h - fs(13) if legend_w * k + pdfmetrics.stringWidth(title, FONT, fs(8.5)) + 20 < w else h - fs(25)
+    left, right, bottom, top = fs(36), w - 10, fs(32), legend_y - fs(12)
     pts = [(x, y) for s in series for x, y in zip(s["x"], s["y"])
            if x is not None and y is not None and math.isfinite(x) and math.isfinite(y)
            and (not logx or x > 0) and (not logy or y > 0)]
     if not pts:
-        d.add(String(w / 2, h / 2, "データなし", fontName=FONT, fontSize=8, fillColor=GREY, textAnchor="middle"))
+        d.add(String(w / 2, h / 2, "データなし", fontName=FONT, fontSize=fs(8), fillColor=GREY, textAnchor="middle"))
         return d
     tx = (lambda v: math.log10(v)) if logx else (lambda v: v)
     ty = (lambda v: math.log10(v)) if logy else (lambda v: v)
@@ -102,20 +108,20 @@ def chart(title, series, xlabel, ylabel, w=88 * mm, h=62 * mm, logx=False, logy=
     for v in xticks:
         if x0 - 1e-9 <= tx(v) <= x1 + 1e-9:
             d.add(Line(X(v), bottom, X(v), top, strokeColor=GRID, strokeWidth=.4))
-            d.add(String(X(v), bottom - 8, _fmt(v), fontName=FONT, fontSize=6, fillColor=GREY, textAnchor="middle"))
+            d.add(String(X(v), bottom - fs(9), _fmt(v), fontName=FONT, fontSize=fs(6), fillColor=GREY, textAnchor="middle"))
     for v in yticks:
         if y0 - 1e-9 <= ty(v) <= y1 + 1e-9:
             d.add(Line(left, Y(v), right, Y(v), strokeColor=GRID, strokeWidth=.4))
-            d.add(String(left - 3, Y(v) - 2, _fmt(v), fontName=FONT, fontSize=6, fillColor=GREY, textAnchor="end"))
+            d.add(String(left - fs(3), Y(v) - fs(2), _fmt(v), fontName=FONT, fontSize=fs(6), fillColor=GREY, textAnchor="end"))
     for v, label in (xcats or {}).items():
-        d.add(String(X(v), bottom - 8, label, fontName=FONT, fontSize=6.5, fillColor=INK, textAnchor="middle"))
+        d.add(String(X(v), bottom - fs(9), label, fontName=FONT, fontSize=fs(6.5), fillColor=INK, textAnchor="middle"))
     d.add(Line(left, bottom, right, bottom, strokeColor=GREY, strokeWidth=.6))
     d.add(Line(left, bottom, left, top, strokeColor=GREY, strokeWidth=.6))
-    d.add(String((left + right) / 2, 4, xlabel, fontName=FONT, fontSize=6.5, fillColor=INK, textAnchor="middle"))
-    yl = String(0, 0, ylabel, fontName=FONT, fontSize=6.5, fillColor=INK, textAnchor="middle")
+    d.add(String((left + right) / 2, fs(4), xlabel, fontName=FONT, fontSize=fs(6.5), fillColor=INK, textAnchor="middle"))
+    yl = String(0, 0, ylabel, fontName=FONT, fontSize=fs(6.5), fillColor=INK, textAnchor="middle")
     from reportlab.graphics.shapes import Group
     g = Group(yl)
-    g.transform = (0, 1, -1, 0, 9, (bottom + top) / 2)
+    g.transform = (0, 1, -1, 0, fs(9), (bottom + top) / 2)
     d.add(g)
     nb = sum(1 for s in series if s.get("bar"))
     bi = 0
@@ -125,7 +131,7 @@ def chart(title, series, xlabel, ylabel, w=88 * mm, h=62 * mm, logx=False, logy=
               if x is not None and y is not None and math.isfinite(x) and math.isfinite(y)
               and (not logx or x > 0) and (not logy or y > 0)]
         if s.get("bar"):
-            bw = min(14, (right - left) / max(1, len(s["x"])) / (nb + 1))
+            bw = min(14 * k, (right - left) / max(1, len(s["x"])) / (nb + 1))
             for px, py in xy:
                 base = Y(10 ** y0) if logy else Y(max(0, (10 ** y0 if logy else y0)))
                 ox = px - nb * bw / 2 + bi * bw
@@ -133,25 +139,31 @@ def chart(title, series, xlabel, ylabel, w=88 * mm, h=62 * mm, logx=False, logy=
             bi += 1
             continue
         if len(xy) > 1 and not s.get("marker_only"):
-            pl = PolyLine([c for p in xy for c in p], strokeColor=col, strokeWidth=s.get("width", 1))
+            pl = PolyLine([c for p in xy for c in p], strokeColor=col, strokeWidth=s.get("width", 1) * k)
             if s.get("dash"):
                 pl.strokeDashArray = [2, 1.5]
             d.add(pl)
+        if s.get("err"):  # ±1σ bars, same units as y
+            for x, y, e in zip(s["x"], s["y"], s["err"]):
+                if e and x is not None and y is not None and (not logx or x > 0):
+                    d.add(Line(X(x), Y(y - e), X(x), Y(y + e), strokeColor=col, strokeWidth=.7 * k))
+                    d.add(Line(X(x) - 2 * k, Y(y - e), X(x) + 2 * k, Y(y - e), strokeColor=col, strokeWidth=.7 * k))
+                    d.add(Line(X(x) - 2 * k, Y(y + e), X(x) + 2 * k, Y(y + e), strokeColor=col, strokeWidth=.7 * k))
         if s.get("marker"):
             for px, py in xy:
-                d.add(Circle(px, py, 1.4, fillColor=col, strokeColor=None))
+                d.add(Circle(px, py, 1.4 * k, fillColor=col, strokeColor=None))
     # legend, right-aligned on the title line
     lx = w - 6
     for s in reversed(names):
-        tw = pdfmetrics.stringWidth(s["name"], FONT, 6)
+        tw = pdfmetrics.stringWidth(s["name"], FONT, fs(6))
         lx -= tw
-        d.add(String(lx, legend_y, s["name"], fontName=FONT, fontSize=6, fillColor=INK))
-        lx -= 11
-        line = Line(lx, legend_y + 2, lx + 8, legend_y + 2, strokeColor=s.get("color", SERIES[0]), strokeWidth=1.6)
+        d.add(String(lx, legend_y, s["name"], fontName=FONT, fontSize=fs(6), fillColor=INK))
+        lx -= fs(11)
+        line = Line(lx, legend_y + fs(2), lx + fs(8), legend_y + fs(2), strokeColor=s.get("color", SERIES[0]), strokeWidth=1.6)
         if s.get("dash"):
             line.strokeDashArray = [2, 1.5]
         d.add(line)
-        lx -= 6
+        lx -= fs(6)
     return d
 
 
@@ -169,8 +181,10 @@ def charts(p):
     fr = p.get("freq") or {}
     if fr.get("f"):
         m = fr.get("model") or {}
-        g = [dict(x=fr["f"], y=fr["gain_db"], name="実測", color=SERIES[0], marker=True)]
-        ph = [dict(x=fr["f"], y=fr["phase"], name="実測", color=SERIES[0], marker=True)]
+        rep = fr.get("repeats") or 1
+        name = f"実測（{rep}巡の平均 ±1σ）" if rep > 1 else "実測"
+        g = [dict(x=fr["f"], y=fr["gain_db"], name=name, color=SERIES[0], marker=True, err=fr.get("gain_std_db"))]
+        ph = [dict(x=fr["f"], y=fr["phase"], name=name, color=SERIES[0], marker=True, err=fr.get("phase_std_deg"))]
         if m:
             g.append(dict(x=m["f"], y=m["gain_db"], name="モデル", color=SERIES[1], dash=True))
             ph.append(dict(x=m["f"], y=m["phase"], name="モデル", color=SERIES[1], dash=True))
@@ -313,12 +327,10 @@ def render(folder, destination):
         dr = charts(p)
         if dr:
             story += [PageBreak(), P("結果グラフ", sub)]
-            for i in range(0, len(dr), 2):
-                pair = dr[i:i + 2] + ([""] if len(dr[i:i + 2]) == 1 else [])
-                g = Table([pair], colWidths=[91 * mm, 91 * mm])
-                g.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 2),
-                                       ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
-                story.append(g)
+            for i, dw in enumerate(dr):  # one chart per row, two per page
+                if i and i % 2 == 0:
+                    story.append(PageBreak())
+                story += [dw, Spacer(1, 6 * mm)]
     else:
         story.append(P("グラフデータ（plots.json）がないため、グラフは含まれません。", small))
     model = a.get("system_model") or []
@@ -327,7 +339,7 @@ def render(folder, destination):
         for x in model:
             val = _cell(x.get("value"))
             rows.append([P(x.get("name") or x.get("key"), small), P(val, small), P(x.get("unit") or "", small),
-                         P(x.get("detail") or SOURCES.get(x.get("source"), x.get("source") or ""), small)])
+                         P("・".join(v for v in (SOURCES.get(x.get("source"), x.get("source") or ""), x.get("detail")) if v), small)])
         t = Table(rows, colWidths=[55 * mm, 60 * mm, 20 * mm, 45 * mm], repeatRows=1)
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e7efe9")),
                                ("LINEBELOW", (0, 0), (-1, -1), .3, GRID), ("VALIGN", (0, 0), (-1, -1), "TOP")]))

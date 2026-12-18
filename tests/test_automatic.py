@@ -369,7 +369,7 @@ def test_run_progress_in_view(rig):
     assert v["batch_runs"] == v["batch_planned"] == len(b.r.automatic.history) - 2
 
 
-@pytest.mark.parametrize("detail,runs", [("standard", 76), ("coarse", 46)])
+@pytest.mark.parametrize("detail,runs", [("standard", 84), ("coarse", 52)])
 def test_levels_cut_runs_and_still_identify(rig, detail, runs):
     b = rig
     plan = b.r.auto_offer
@@ -545,6 +545,35 @@ def test_frequency_fit_recovers_known_model():
     assert m["delay_s"] == pytest.approx(.003, abs=.0005)
 
 
+def test_refinement_leaves_the_delay_grid_and_repeats_give_a_spread():
+    wn, z, tau = 2 * np.pi * 40, .7, .00213  # delay between two 0.25 ms grid steps
+    resp = lambda f: (lambda s: wn * wn * np.exp(-s * tau) / (s * s + 2 * z * wn * s + wn * wn))(2j * np.pi * f)
+    exact = [dict(frequency_hz=f, gain=abs(resp(f)), phase_deg=np.degrees(np.angle(resp(f)))) for f in np.geomspace(.5, 100, 6)]
+    m = sequence.fit_frequency(exact)
+    assert m["delay_s"] == pytest.approx(tau, abs=2e-6)
+    assert m["natural_frequency_hz"] == pytest.approx(40, rel=1e-3) and m["damping_ratio"] == pytest.approx(.7, rel=1e-3)
+    # 10 repeated: two sweeps with slightly different stiffness -> averaged points, spread, per-sweep fits
+    c = sequence.context(10000, 4000, 1, 100, 100000, "coarse")
+    recs, run = [], 0
+    for r, k in enumerate((1.02, .98)):
+        for f in np.geomspace(.5, 100, 6):
+            s = 2j * np.pi * f
+            w2 = wn * wn * k
+            H = w2 * np.exp(-s * tau) / (s * s + 2 * z * wn * s + w2)
+            run += 1
+            recs.append(dict(run=run, spec=dict(tag=dict(repeat=r)),
+                             metrics=dict(frequency_hz=f, gain=abs(H), phase_deg=np.degrees(np.angle(H)), amplitude_pulse=100)))
+    sm = sequence.summarize("freq", recs, c, {})
+    assert sm["repeats"] == 2 and len(sm["points"]) == 6 and sm["gain_std_db_max"] > 0
+    assert all(p["n"] == 2 and len(p["samples"]) == 2 for p in sm["points"])
+    ident, model = sequence.identify(c, {"freq": sm}, {})
+    u = ident["uncertainty"]
+    assert u["repeats"] == 2 and len(u["natural_frequency_hz_each"]) == 2
+    assert u["natural_frequency_hz"] == pytest.approx(abs(np.diff(u["natural_frequency_hz_each"])[0]) / np.sqrt(2))
+    assert 0 < u["natural_frequency_hz"] < 2 and "巡のばらつき" in sequence.test_brief("ident", ident)
+    assert "2巡" in sequence.test_brief("freq", sm)
+
+
 def test_plans_return_to_start():
     c = sequence.context(10000, 4000, 0, 166, 166666)
     for key in ("scale", "deadband", "repeat", "sweep", "rpm", "step", "freq", "drift"):
@@ -604,6 +633,11 @@ def test_demo_runs_the_same_auto_on_a_simulated_axis(tmp_path, monkeypatch):
         assert run["simulated"] and run["backend"] == "demo"
     s = json.loads((tmp_path / ids["none"] / "summary.json").read_text(encoding="utf8"))
     assert s["summaries"]["ident"]["natural_frequency_hz"] == pytest.approx(40, rel=.25)
+    # 10 runs twice; the simulated axis varies a little per run, so there is a spread
+    assert s["summaries"]["freq"]["repeats"] == 2 and s["summaries"]["ident"]["uncertainty"]["repeats"] == 2
+    mm = json.loads((tmp_path / ids["none"] / "motor_model.json").read_text(encoding="utf8"))
+    assert mm["model"]["uncertainty"]["natural_frequency_hz"] > 0
+    assert mm["frequency_response"][0]["repeats"] == 2 and mm["frequency_response"][0]["gain_std_db"] is not None
     # More inertia with the weights, like on the machine; demo never mixes with measurements.
     lm = json.loads((tmp_path / ids["symmetric"] / "load_model.json").read_text(encoding="utf8"))
     assert [x["kind"] for x in lm["stages"]] == ["none", "symmetric"]

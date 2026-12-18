@@ -5,7 +5,9 @@ The axis is a PD position loop around an inertia: 40 Hz, damping 0.7 with
 no load, 2 ms dead time, 4000 count/rev encoder, 10000 pulse/rev command.
 The chosen load adds its point-mass inertia (m·r²), so the identified
 model and the inertia estimate change like on the machine. Gravity of the
-one-sided weight is not simulated. All data is synthetic."""
+one-sided weight is not simulated. Each run varies a little like a real
+axis (loop stiffness ±RUN_SPREAD, encoder noise), so repeated runs spread.
+All data is synthetic."""
 import math
 import threading
 import time
@@ -25,6 +27,8 @@ WN0, ZETA0, DELAY = 2 * math.pi * 40, .7, .002
 KP = J0 * WN0 ** 2
 KD = 2 * ZETA0 * math.sqrt(KP * J0)
 REV, ENC = 10000, 4000
+RUN_SPREAD = .01              # 1σ run-to-run change of the loop stiffness
+NOISE = .3                    # 1σ position noise before quantization, in counts
 # Same pace as the machine: each run waits the engine start (PREOP -> OP,
 # enable; sequence.RUN_OVERHEAD_S) and then plays back in real time, so the
 # demo takes as long as the estimate on the start panel. Tests raise SPEED.
@@ -35,9 +39,9 @@ DEVICE = dict(master=0, position=0, name="TLC57-E（デモ・模擬軸）", vend
 SDO = {"0x6502": 165, "0x230C": ENC, "0x2301": 2, "0x2302": REV}
 
 
-def plant(load):
+def plant(load, stiffness=1.):
     j = J0 + loads.added_inertia(load)
-    m = dict(order=2, gain=1., delay_s=DELAY, natural_frequency_rad_s=math.sqrt(KP / j),
+    m = dict(order=2, gain=1., delay_s=DELAY, natural_frequency_rad_s=math.sqrt(KP * stiffness / j),
              damping_ratio=KD / (2 * math.sqrt(KP * j)))
     m["discrete"] = sequence.discretize(m)
     return m
@@ -87,9 +91,10 @@ class Engine:
     def read(self, rows):
         s = self.signal
         x = sequence.command(s) if s else np.zeros(self.total)
-        y = sequence.simulate(plant(self.sim.load), x) if s else x
+        rng = np.random.default_rng()
+        y = sequence.simulate(plant(self.sim.load, 1 + RUN_SPREAD * rng.standard_normal()), x) if s else x
         q = REV / ENC
-        yq = np.rint(np.rint(y / q) * q)
+        yq = np.rint(np.rint(y / q + (NOISE * rng.standard_normal(len(y)) if s else 0)) * q)
         v = np.gradient(y) * 1000
         base = self.sim.position
         ready = time.monotonic() + sequence.RUN_OVERHEAD_S / SPEED

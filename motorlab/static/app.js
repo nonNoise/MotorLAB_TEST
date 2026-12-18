@@ -843,11 +843,13 @@ function drawResultPlots(id){
     if(p.freq?.f?.length){
       const m=p.freq.model;
       const g=card('10 周波数応答・ゲイン',p.freq.bandwidth_hz?`−3 dB帯域 ${p.freq.bandwidth_hz.toPrecision(3)} Hz`:'');
-      jobs.push([g,[{x:p.freq.f,y:p.freq.gain_db,name:'実測',mode:'markers+lines',line:{color:colors[0]}},
+      const rep=p.freq.repeats>1?`実測（${p.freq.repeats}巡の平均 ±1σ）`:'実測';
+      const bar=v=>v&&v.some(x=>x!=null)?{type:'data',array:v.map(x=>x??0),visible:true,thickness:1.2,width:4}:undefined;
+      jobs.push([g,[{x:p.freq.f,y:p.freq.gain_db,name:rep,mode:'markers+lines',line:{color:colors[0]},error_y:bar(p.freq.gain_std_db)},
         ...(m?[{x:m.f,y:m.gain_db,name:'モデル',mode:'lines',line:{color:colors[1],dash:'dot'}}]:[])],
         base('周波数 (Hz)','ゲイン (dB)',{xaxis:{type:'log'}})]);
       const ph=card('10 周波数応答・位相','位相遅れはむだ時間と帯域で決まります');
-      jobs.push([ph,[{x:p.freq.f,y:p.freq.phase,name:'実測',mode:'markers+lines',line:{color:colors[0]}},
+      jobs.push([ph,[{x:p.freq.f,y:p.freq.phase,name:rep,mode:'markers+lines',line:{color:colors[0]},error_y:bar(p.freq.phase_std_deg)},
         ...(m?[{x:m.f,y:m.phase,name:'モデル',mode:'lines',line:{color:colors[1],dash:'dot'}}]:[])],
         base('周波数 (Hz)','位相 (deg)',{xaxis:{type:'log'}})]);
     }
